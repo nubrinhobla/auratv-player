@@ -48,6 +48,8 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
   int _dayOffset = 0; // 0 = Hoje, -1..-7 = Voltar até 7 dias (Catch-Up)
   IptvItem? _focusedChannel;
   EpgProgram? _focusedProgram;
+  int _focusedRowIdx = 0;
+  final FocusNode _epgFocusNode = FocusNode();
 
   final DateFormat _timeFmt = DateFormat('HH:mm');
 
@@ -178,6 +180,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
     _gridHorizontalCtrl.dispose();
     _channelVerticalCtrl.dispose();
     _gridVerticalCtrl.dispose();
+    _epgFocusNode.dispose();
     super.dispose();
   }
 
@@ -202,8 +205,34 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
           (progs.isNotEmpty ? progs.first : null);
     }
 
-    return Padding(
-      padding: const EdgeInsets.only(top: 86),
+    return KeyboardListener(
+      focusNode: _epgFocusNode,
+      autofocus: true,
+      onKeyEvent: (event) {
+        if (event is! KeyDownEvent) return;
+        final k = event.logicalKey;
+        if (k == LogicalKeyboardKey.arrowDown) {
+          _moveEpgSelection(rowDelta: 1, programDelta: 0, channels: visibleChannels, epgMap: appState.epgByChannel);
+        } else if (k == LogicalKeyboardKey.arrowUp) {
+          _moveEpgSelection(rowDelta: -1, programDelta: 0, channels: visibleChannels, epgMap: appState.epgByChannel);
+        } else if (k == LogicalKeyboardKey.arrowRight) {
+          _moveEpgSelection(rowDelta: 0, programDelta: 1, channels: visibleChannels, epgMap: appState.epgByChannel);
+        } else if (k == LogicalKeyboardKey.arrowLeft) {
+          _moveEpgSelection(rowDelta: 0, programDelta: -1, channels: visibleChannels, epgMap: appState.epgByChannel);
+        } else if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.select || k == LogicalKeyboardKey.numpadEnter) {
+          if (_focusedChannel != null) widget.onPlayChannel(_focusedChannel!);
+        } else if (k == LogicalKeyboardKey.keyN) {
+          setState(() {
+            _dayOffset = 0;
+            _recomputeWindow();
+          });
+          _jumpToNow(animate: true);
+        } else if (k == LogicalKeyboardKey.keyR && _focusedChannel != null && _focusedProgram != null) {
+          ref.read(dvrControllerProvider.notifier).scheduleFromEpg(_focusedChannel!, _focusedProgram!);
+        }
+      },
+      child: Padding(
+      padding: const EdgeInsets.only(top: 24),
       child: Column(
         children: [
           _buildProgramPreviewHeader(),
@@ -220,6 +249,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
           ),
         ],
       ),
+    ),
     );
   }
 
@@ -506,6 +536,70 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
         ],
       ),
     );
+  }
+
+  void _moveEpgSelection({
+    required int rowDelta,
+    required int programDelta,
+    required List<IptvItem> channels,
+    required Map<String, List<EpgProgram>> epgMap,
+  }) {
+    if (channels.isEmpty) return;
+    final nextRow = (_focusedRowIdx + rowDelta).clamp(0, channels.length - 1);
+    final ch = channels[nextRow];
+    final progs = EpgService.programsForChannel(ch, epgMap)
+        .where((p) => p.end.isAfter(_timelineStart) && p.start.isBefore(_timelineEnd))
+        .toList();
+
+    EpgProgram? nextProg;
+    if (progs.isNotEmpty) {
+      if (rowDelta != 0) {
+        final anchorTime = _focusedProgram?.start ?? _now;
+        nextProg = progs.firstWhere(
+          (p) => !p.end.isBefore(anchorTime),
+          orElse: () => progs.first,
+        );
+      } else if (programDelta != 0 && _focusedProgram != null) {
+        final curIdx = progs.indexWhere((p) => p.start == _focusedProgram!.start);
+        final nextIdx = ((curIdx < 0 ? 0 : curIdx) + programDelta).clamp(0, progs.length - 1);
+        nextProg = progs[nextIdx];
+      } else {
+        nextProg = EpgService.currentProgram(progs, _now) ?? progs.first;
+      }
+    }
+
+    setState(() {
+      _focusedRowIdx = nextRow;
+      _focusedChannel = ch;
+      _focusedProgram = nextProg;
+    });
+
+    // Auto-scroll vertical suave para o canal focado
+    if (_gridVerticalCtrl.hasClients) {
+      final targetY = (nextRow * _rowHeight - _rowHeight).clamp(
+        0.0,
+        _gridVerticalCtrl.position.maxScrollExtent,
+      );
+      _gridVerticalCtrl.animateTo(
+        targetY,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+      );
+    }
+
+    // Auto-scroll horizontal suave para o programa focado
+    if (nextProg != null && _gridHorizontalCtrl.hasClients) {
+      final progLeft = nextProg.start.difference(_timelineStart).inMinutes * _pixelsPerMinute;
+      final targetX = (progLeft - 140).clamp(
+        0.0,
+        _gridHorizontalCtrl.position.maxScrollExtent,
+      );
+      _gridHorizontalCtrl.animateTo(
+        targetX,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
+      );
+    }
   }
 
   Widget _buildTimelineBody(
@@ -806,6 +900,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
       width: width - 6,
       height: _rowHeight - 14,
       child: _EpgProgramTile(
+        externallySelected: _focusedChannel?.id == channel.id && _focusedProgram?.start == prog.start,
         program: prog,
         isLive: isLive,
         isPast: isPast,
@@ -826,6 +921,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
 
 class _EpgProgramTile extends StatefulWidget {
   final EpgProgram program;
+  final bool externallySelected;
   final bool isLive;
   final bool isPast;
   final bool hasCatchup;
@@ -836,6 +932,7 @@ class _EpgProgramTile extends StatefulWidget {
 
   const _EpgProgramTile({
     required this.program,
+    this.externallySelected = false,
     required this.isLive,
     required this.isPast,
     required this.hasCatchup,
@@ -853,7 +950,7 @@ class _EpgProgramTileState extends State<_EpgProgramTile> {
   bool _focused = false;
   bool _hovered = false;
 
-  bool get _active => _focused || _hovered;
+  bool get _active => widget.externallySelected || _focused || _hovered;
 
   @override
   Widget build(BuildContext context) {

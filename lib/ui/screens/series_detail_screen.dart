@@ -151,6 +151,7 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                         const SizedBox(height: 22),
                         if (activeSeason != null && activeSeason.episodes.isNotEmpty)
                           FilledButton.icon(
+                            autofocus: true,
                             onPressed: () => _playEpisode(activeSeason, 0),
                             style: FilledButton.styleFrom(
                               backgroundColor: const Color(0xFFF5F5F7),

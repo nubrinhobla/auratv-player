@@ -62,6 +62,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   Timer? _progressSaveTimer;
   bool _resumedInitial = false;
   bool _closing = false;
+  final FocusNode _playerKeyFocusNode = FocusNode();
   final List<StreamSubscription> _subs = [];
 
   @override
@@ -216,6 +217,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
 
   @override
   void dispose() {
+    _playerKeyFocusNode.dispose();
     _saveCurrentProgress();
     _progressSaveTimer?.cancel();
     _hudTimer?.cancel();
@@ -301,7 +303,8 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
         }
       },
       child: KeyboardListener(
-        focusNode: FocusNode()..requestFocus(),
+        focusNode: _playerKeyFocusNode,
+        autofocus: true,
         onKeyEvent: (event) {
           if (event is! KeyDownEvent) return;
           _bumpHud();

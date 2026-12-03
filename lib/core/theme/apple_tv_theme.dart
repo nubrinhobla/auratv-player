@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 
-/// Design System inspirado no Apple TV (tvOS 17/18) com superfícies
-/// translúcidas (Liquid Glass), tipografia limpa e hierarquia cinematográfica.
 class AppleTvColors {
   static const Color obsidian = Color(0xFF050608);
   static const Color cinemaSurface = Color(0xFF0D0F15);
@@ -9,7 +7,7 @@ class AppleTvColors {
   static const Color glassFill = Color(0x24FFFFFF);
   static const Color glassFillFocused = Color(0x3DFFFFFF);
   static const Color glassBorder = Color(0x29FFFFFF);
-  static const Color glassBorderFocused = Color(0xCCFFFFFF);
+  static const Color glassBorderFocused = Color(0xE6FFFFFF);
 
   static const Color textPrimary = Color(0xFFF5F7FA);
   static const Color textSecondary = Color(0xB3E5E9F2);
@@ -23,11 +21,23 @@ class AppleTvColors {
 }
 
 class AppleTvTheme {
+  static WidgetStateProperty<BorderSide?> _focusRingSide([Color defaultColor = Colors.transparent]) =>
+      WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.focused)) {
+          return const BorderSide(color: Colors.white, width: 2.5);
+        }
+        return defaultColor == Colors.transparent
+            ? null
+            : BorderSide(color: defaultColor, width: 1.0);
+      });
+
   static ThemeData dark() {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
       scaffoldBackgroundColor: AppleTvColors.obsidian,
+      focusColor: const Color(0x38FFFFFF),
+      hoverColor: const Color(0x1CFFFFFF),
       colorScheme: const ColorScheme.dark(
         surface: AppleTvColors.cinemaSurface,
         primary: AppleTvColors.accentBlue,
@@ -35,6 +45,34 @@ class AppleTvTheme {
         onSurface: AppleTvColors.textPrimary,
       ),
       fontFamily: 'SF Pro Display',
+      filledButtonTheme: FilledButtonThemeData(
+        style: ButtonStyle(
+          side: _focusRingSide(),
+          overlayColor: WidgetStateProperty.resolveWith((states) =>
+              states.contains(WidgetState.focused) ? Colors.white24 : null),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: ButtonStyle(
+          side: _focusRingSide(AppleTvColors.glassBorder),
+          overlayColor: WidgetStateProperty.resolveWith((states) =>
+              states.contains(WidgetState.focused) ? Colors.white24 : null),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: ButtonStyle(
+          side: _focusRingSide(),
+          overlayColor: WidgetStateProperty.resolveWith((states) =>
+              states.contains(WidgetState.focused) ? Colors.white24 : null),
+        ),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: ButtonStyle(
+          side: _focusRingSide(),
+          overlayColor: WidgetStateProperty.resolveWith((states) =>
+              states.contains(WidgetState.focused) ? Colors.white30 : null),
+        ),
+      ),
       textTheme: const TextTheme(
         displayMedium: TextStyle(
           fontSize: 42,

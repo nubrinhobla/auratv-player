@@ -29,6 +29,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   int _tabIndex = 0;
   int _heroIndex = 0;
   bool _sidebarOpen = true;
+  final FocusNode _homeFocusNode = FocusNode();
   String _selectedCategory = 'Todas';
 
   static const _navItems = [
@@ -41,6 +42,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     SidebarNavItem('Multi-View', Icons.grid_view_rounded, 6),
     SidebarNavItem('Ajustes', Icons.settings_outlined, 7),
   ];
+
+  @override
+  void dispose() {
+    _homeFocusNode.dispose();
+    super.dispose();
+  }
 
   void _openPlayer(IptvItem item) {
     Navigator.of(context).push(
@@ -339,7 +346,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final appState = ref.watch(appStateProvider);
 
     return KeyboardListener(
-      focusNode: FocusNode(),
+      focusNode: _homeFocusNode,
       onKeyEvent: (e) {
         if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.tab) {
           setState(() => _sidebarOpen = !_sidebarOpen);
@@ -354,22 +361,34 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               child: AnimatedPadding(
                 duration: const Duration(milliseconds: 240),
                 curve: Curves.easeOutCubic,
-                padding: EdgeInsets.only(left: _sidebarOpen && _tabIndex >= 1 ? 266 : 0),
+                padding: EdgeInsets.only(left: _sidebarOpen && _tabIndex >= 4 ? 266 : 0),
                 child: switch (_tabIndex) {
                   1 => CategoryBrowserScreen(
                       contentType: MediaContentType.live,
                       onSelectItem: _openItemSmart,
                       onSelectSeries: _openSeries,
+                      onBackToMainMenu: () => setState(() {
+                        _tabIndex = 0;
+                        _sidebarOpen = true;
+                      }),
                     ),
                   2 => CategoryBrowserScreen(
                       contentType: MediaContentType.movie,
                       onSelectItem: _openItemSmart,
                       onSelectSeries: _openSeries,
+                      onBackToMainMenu: () => setState(() {
+                        _tabIndex = 0;
+                        _sidebarOpen = true;
+                      }),
                     ),
                   3 => CategoryBrowserScreen(
                       contentType: MediaContentType.series,
                       onSelectItem: _openItemSmart,
                       onSelectSeries: _openSeries,
+                      onBackToMainMenu: () => setState(() {
+                        _tabIndex = 0;
+                        _sidebarOpen = true;
+                      }),
                     ),
                   4 => EpgTimelineScreen(onPlayChannel: _openPlayer),
                   5 => DvrLibraryScreen(onPlayRecording: _openPlayer),
@@ -381,7 +400,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             ),
 
             // Top-left floating pill to reopen sidebar when collapsed (exact video 00:09 "← Apple TV+" pill)
-            if (!_sidebarOpen)
+            if (!_sidebarOpen && (_tabIndex == 0 || _tabIndex >= 4))
               Positioned(
                 top: 22,
                 left: 26,
@@ -421,7 +440,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               ),
 
             // Floating Frosted-Glass Left Sidebar (exact image_48199f.jpg)
-            if (_sidebarOpen)
+            if (_sidebarOpen && (_tabIndex == 0 || _tabIndex >= 4))
               Positioned(
                 top: 0,
                 bottom: 0,

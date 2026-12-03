@@ -161,6 +161,7 @@ class _MovieDetailScreenState extends ConsumerState<MovieDetailScreen> {
                           Row(
                             children: [
                               FilledButton.icon(
+                                autofocus: true,
                                 onPressed: _startPlayback,
                                 style: FilledButton.styleFrom(
                                   backgroundColor: const Color(0xFFF5F5F7),
