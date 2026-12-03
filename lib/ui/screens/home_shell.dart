@@ -1,16 +1,18 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/iptv_models.dart';
 import '../../core/storage/playlist_repository.dart';
 import '../../core/theme/apple_tv_theme.dart';
 import '../widgets/apple_tv_focus_card.dart';
-import '../widgets/glass_pill_nav.dart';
+import '../widgets/apple_tv_sidebar.dart';
 import '../widgets/storage_backup_panel.dart';
 import 'cinema_player_screen.dart';
 import 'dvr_library_screen.dart';
 import 'epg_timeline_screen.dart';
-import 'multiview_screen.dart';
 import 'global_search_screen.dart';
+import 'multiview_screen.dart';
 import 'profile_switcher_screen.dart';
 import 'series_detail_screen.dart';
 
@@ -23,11 +25,29 @@ class HomeShell extends ConsumerStatefulWidget {
 
 class _HomeShellState extends ConsumerState<HomeShell> {
   int _tabIndex = 0;
-  static const _tabs = ['Início', 'TV ao Vivo', 'Filmes', 'Séries', 'Guia EPG', 'DVR', 'Ajustes'];
+  int _heroIndex = 0;
+  bool _sidebarOpen = true;
+
+  static const _navItems = [
+    SidebarNavItem('Início', Icons.play_circle_outline_rounded, 0),
+    SidebarNavItem('TV ao Vivo', Icons.live_tv_rounded, 1),
+    SidebarNavItem('Filmes', Icons.movie_outlined, 2),
+    SidebarNavItem('Séries', Icons.tv_rounded, 3),
+    SidebarNavItem('Guia EPG', Icons.view_timeline_rounded, 4),
+    SidebarNavItem('DVR', Icons.fiber_manual_record_outlined, 5),
+    SidebarNavItem('Multi-View', Icons.grid_view_rounded, 6),
+    SidebarNavItem('Ajustes', Icons.settings_outlined, 7),
+  ];
 
   void _openPlayer(IptvItem item) {
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => CinemaPlayerScreen(item: item)),
+    );
+  }
+
+  void _openSeries(SeriesShow show) {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => SeriesDetailScreen(show: show)),
     );
   }
 
@@ -48,12 +68,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     );
   }
 
-  void _openSeries(SeriesShow show) {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => SeriesDetailScreen(show: show)),
-    );
-  }
-
   void _showAddSourceDialog() {
     final nameCtrl = TextEditingController(text: 'Minha Lista IPTV');
     final urlCtrl = TextEditingController();
@@ -61,13 +75,14 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final userCtrl = TextEditingController();
     final passCtrl = TextEditingController();
     final macCtrl = TextEditingController(text: '00:1A:79:00:00:01');
-    String mode = 'm3u'; // m3u, xtream, stalker
+    String mode = 'm3u';
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          backgroundColor: AppleTvColors.cinemaSurface,
+          backgroundColor: const Color(0xFF1C1C1E),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
           title: const Text('Adicionar Fonte IPTV'),
           content: SizedBox(
             width: 500,
@@ -175,110 +190,132 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   Widget build(BuildContext context) {
     final appState = ref.watch(appStateProvider);
 
-    return Scaffold(
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: switch (_tabIndex) {
-              3 => _buildSeriesCatalogView(appState),
-              4 => EpgTimelineScreen(onPlayChannel: _openPlayer),
-              5 => DvrLibraryScreen(onPlayRecording: _openPlayer),
-              6 => _buildSettingsView(appState),
-              _ => _buildCatalogView(appState),
-            },
-          ),
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: GlassPillNav(
-              tabs: _tabs,
-              selectedIndex: _tabIndex,
-              onSelected: (i) => setState(() => _tabIndex = i),
-              onAddSource: _showAddSourceDialog,
-              onOpenSearch: _openSearch,
-              onOpenProfiles: _openProfiles,
-              activeUser: appState.activeUser,
+    return KeyboardListener(
+      focusNode: FocusNode(),
+      onKeyEvent: (e) {
+        if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.tab) {
+          setState(() => _sidebarOpen = !_sidebarOpen);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
+          children: [
+            // Full-bleed main canvas (Apple TV+ style)
+            Positioned.fill(
+              child: AnimatedPadding(
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOutCubic,
+                padding: EdgeInsets.only(left: _sidebarOpen && _tabIndex >= 4 ? 266 : 0),
+                child: switch (_tabIndex) {
+                  3 => _buildSeriesCatalogView(appState),
+                  4 => EpgTimelineScreen(onPlayChannel: _openPlayer),
+                  5 => DvrLibraryScreen(onPlayRecording: _openPlayer),
+                  6 => const MultiViewScreen(),
+                  7 => _buildAppleTvSettingsView(appState),
+                  _ => _buildAppleTvHomeView(appState),
+                },
+              ),
             ),
-          ),
-          if (appState.isLoading)
-            Positioned(
-              bottom: 24,
-              right: 32,
-              child: Card(
-                color: AppleTvColors.elevatedCard,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+
+            // Top-left floating pill to reopen sidebar when collapsed (exact video 00:09 "← Apple TV+" pill)
+            if (!_sidebarOpen)
+              Positioned(
+                top: 22,
+                left: 26,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => setState(() => _sidebarOpen = true),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                        decoration: BoxDecoration(
+                          color: const Color(0x881C1C1E),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: const Color(0x33FFFFFF)),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.menu_rounded, size: 17, color: Colors.white),
+                            SizedBox(width: 8),
+                            Text(
+                              'AuraTV',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      const SizedBox(width: 12),
-                      Text(appState.statusMessage ?? 'Sincronizando IPTV...'),
-                    ],
+                    ),
                   ),
                 ),
               ),
-            ),
-        ],
+
+            // Floating Frosted-Glass Left Sidebar (exact image_48199f.jpg)
+            if (_sidebarOpen)
+              Positioned(
+                top: 0,
+                bottom: 0,
+                left: 0,
+                child: AppleTvSidebar(
+                  items: _navItems,
+                  selectedIndex: _tabIndex,
+                  onSelected: (i) {
+                    setState(() {
+                      _tabIndex = i;
+                      _heroIndex = 0;
+                    });
+                  },
+                  activeUser: appState.activeUser,
+                  playlists: appState.profiles,
+                  onOpenProfiles: _openProfiles,
+                  onOpenSearch: _openSearch,
+                  onAddSource: _showAddSourceDialog,
+                  onCollapse: () => setState(() => _sidebarOpen = false),
+                ),
+              ),
+
+            if (appState.isLoading)
+              Positioned(
+                bottom: 24,
+                right: 32,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                      color: const Color(0xCC1C1C1E),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          ),
+                          const SizedBox(width: 12),
+                          Text(appState.statusMessage ?? 'Sincronizando...'),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildSeriesCatalogView(AppState appState) {
-    final byGroup = <String, List<SeriesShow>>{};
-    for (final s in appState.visibleSeries) {
-      byGroup.putIfAbsent(s.groupTitle, () => []).add(s);
-    }
-
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(44, 112, 44, 64),
-      children: [
-        Text('Séries', style: Theme.of(context).textTheme.displayMedium),
-        const SizedBox(height: 8),
-        const Text(
-          'Selecione uma série para escolher temporadas e episódios em 4K HDR.',
-          style: TextStyle(color: AppleTvColors.textSecondary),
-        ),
-        const SizedBox(height: 24),
-        for (final entry in byGroup.entries) ...[
-          Padding(
-            padding: const EdgeInsets.only(top: 16, bottom: 14),
-            child: Text(entry.key, style: Theme.of(context).textTheme.headlineMedium),
-          ),
-          SizedBox(
-            height: 184,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: entry.value.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 22),
-              itemBuilder: (_, idx) {
-                final show = entry.value[idx];
-                return AppleTvFocusCard(
-                  item: IptvItem(
-                    id: show.id,
-                    title: show.title,
-                    streamUrl: '',
-                    groupTitle: '${show.seasons.length} temp. • ${show.groupTitle}',
-                    contentType: MediaContentType.series,
-                    logoUrl: show.posterUrl,
-                    qualityBadges: show.qualityBadges,
-                  ),
-                  onSelect: () => _openSeries(show),
-                );
-              },
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _buildCatalogView(AppState appState) {
+  Widget _buildAppleTvHomeView(AppState appState) {
     final sourceItems = appState.visibleItems;
     final filtered = switch (_tabIndex) {
       1 => sourceItems.where((i) => i.contentType == MediaContentType.live).toList(),
@@ -286,26 +323,30 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       _ => sourceItems,
     };
 
-    final hero = filtered.isNotEmpty ? filtered.first : null;
+    final heroPool = filtered.take(5).toList();
+    final activeHero =
+        heroPool.isNotEmpty ? heroPool[_heroIndex % heroPool.length] : null;
+    final leftPad = _sidebarOpen ? 290.0 : 52.0;
+
     final byGroup = <String, List<IptvItem>>{};
     for (final item in filtered) {
       byGroup.putIfAbsent(item.groupTitle, () => []).add(item);
     }
 
     return ListView(
-      padding: const EdgeInsets.only(bottom: 64),
+      padding: const EdgeInsets.only(bottom: 72),
       children: [
-        if (hero != null) _buildHeroBanner(hero),
-        if (_tabIndex == 0 && appState.continueWatchingItems.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(44, 24, 44, 14),
-            child: Text('Continuar Assistindo', style: Theme.of(context).textTheme.headlineMedium),
-          ),
+        if (activeHero != null)
+          _buildFullBleedHeroCarousel(activeHero, heroPool, leftPad, appState),
+
+        // Continue Watching shelf (exact Apple TV+ look)
+        if (appState.continueWatchingItems.isNotEmpty) ...[
+          _ShelfHeader('Continue Assistindo', leftPad),
           SizedBox(
-            height: 184,
+            height: 226,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 44, vertical: 10),
+              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 8),
               itemCount: appState.continueWatchingItems.length,
               separatorBuilder: (_, __) => const SizedBox(width: 22),
               itemBuilder: (_, idx) {
@@ -320,44 +361,99 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             ),
           ),
         ],
-        if (_tabIndex == 0 && appState.favoriteItems.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(44, 24, 44, 14),
-            child: Text('Meus Favoritos', style: Theme.of(context).textTheme.headlineMedium),
-          ),
+
+        // Large Portrait Poster Shelf ("Destaques no AuraTV" — video 00:51)
+        if (_tabIndex == 0 && filtered.isNotEmpty) ...[
+          _ShelfHeader('Destaques em 4K HDR', leftPad),
           SizedBox(
-            height: 184,
+            height: 332,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 44, vertical: 10),
-              itemCount: appState.favoriteItems.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 22),
+              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
+              itemCount: filtered.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 24),
               itemBuilder: (_, idx) {
-                final it = appState.favoriteItems[idx];
+                final it = filtered[idx];
                 return AppleTvFocusCard(
                   item: it,
-                  watchProgressRatio: appState.activeUser.watchHistory[it.id]?.ratio,
-                  isFavorite: true,
+                  width: 224,
+                  height: 306,
+                  isPortraitPoster: true,
                   onSelect: () => _openPlayer(it),
                 );
               },
             ),
           ),
         ],
-        const SizedBox(height: 12),
-        for (final entry in byGroup.entries) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(44, 24, 44, 14),
-            child: Text(
-              entry.key,
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-          ),
+
+        // Top 10 Numbered Shelf (video 01:44)
+        if (filtered.isNotEmpty) ...[
+          _ShelfHeader(_tabIndex == 1 ? 'Top Canais ao Vivo' : 'Top 10 no AuraTV', leftPad),
           SizedBox(
-            height: 184,
+            height: 230,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 44, vertical: 10),
+              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 8),
+              itemCount: filtered.take(10).length,
+              separatorBuilder: (_, __) => const SizedBox(width: 22),
+              itemBuilder: (_, idx) {
+                final it = filtered[idx];
+                return AppleTvFocusCard(
+                  item: it,
+                  rankNumber: idx + 1,
+                  isFavorite: appState.activeUser.favoriteIds.contains(it.id),
+                  onSelect: () => _openPlayer(it),
+                );
+              },
+            ),
+          ),
+        ],
+
+        // Vibrant Gradient Category Cards ("Explore por categoria" — video 06:32)
+        if (_tabIndex == 0) ...[
+          _ShelfHeader('Explore por categoria', leftPad),
+          SizedBox(
+            height: 152,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 8),
+              children: [
+                _CategoryGradientCard(
+                  title: 'TV ao Vivo\nem 4K 60fps',
+                  colors: const [Color(0xFF0A84FF), Color(0xFF32D2FF)],
+                  onTap: () => setState(() => _tabIndex = 1),
+                ),
+                const SizedBox(width: 18),
+                _CategoryGradientCard(
+                  title: 'Guia EPG\nTimeline 7d',
+                  colors: const [Color(0xFFD98A1A), Color(0xFFE5B84B)],
+                  onTap: () => setState(() => _tabIndex = 4),
+                ),
+                const SizedBox(width: 18),
+                _CategoryGradientCard(
+                  title: 'Filmes &\nDolby Atmos',
+                  colors: const [Color(0xFF8E2DE2), Color(0xFFFF2D55)],
+                  onTap: () => setState(() => _tabIndex = 2),
+                ),
+                const SizedBox(width: 18),
+                _CategoryGradientCard(
+                  title: 'Gravações\nDVR',
+                  colors: const [Color(0xFF1D976C), Color(0xFF38EF7D)],
+                  onTap: () => setState(() => _tabIndex = 5),
+                ),
+              ],
+            ),
+          ),
+        ],
+
+        // Category Shelves from user playlists
+        for (final entry in byGroup.entries) ...[
+          _ShelfHeader(entry.key, leftPad),
+          SizedBox(
+            height: 226,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 8),
               itemCount: entry.value.length,
               separatorBuilder: (_, __) => const SizedBox(width: 22),
               itemBuilder: (_, idx) {
@@ -376,150 +472,497 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     );
   }
 
-  Widget _buildHeroBanner(IptvItem hero) {
-    return Container(
-      height: 440,
-      decoration: const BoxDecoration(
-        gradient: RadialGradient(
-          center: Alignment(0.4, -0.3),
-          radius: 1.35,
-          colors: [
-            Color(0xFF1A2847),
-            Color(0xFF0A0D16),
-            AppleTvColors.obsidian,
-          ],
-        ),
-      ),
-      padding: const EdgeInsets.fromLTRB(48, 130, 48, 36),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.end,
+  Widget _buildFullBleedHeroCarousel(
+    IptvItem hero,
+    List<IptvItem> pool,
+    double leftPad,
+    AppState appState,
+  ) {
+    final bgUrl = hero.backdropUrl ?? hero.logoUrl;
+    final isFav = appState.activeUser.favoriteIds.contains(hero.id);
+
+    return SizedBox(
+      height: 540,
+      child: Stack(
+        fit: StackFit.expand,
         children: [
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final badge in hero.qualityBadges)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: AppleTvColors.glassFill,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: AppleTvColors.glassBorder),
+          // Full-bleed edge-to-edge cinematic backdrop
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 500),
+            child: Container(
+              key: ValueKey(hero.id),
+              decoration: const BoxDecoration(
+                gradient: RadialGradient(
+                  center: Alignment(0.3, -0.2),
+                  radius: 1.2,
+                  colors: [Color(0xFF283554), Color(0xFF0A0B0F)],
+                ),
+              ),
+              child: bgUrl != null && bgUrl.isNotEmpty
+                  ? Image.network(
+                      bgUrl,
+                      fit: BoxFit.cover,
+                      width: double.infinity,
+                      height: double.infinity,
+                      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                    )
+                  : null,
+            ),
+          ),
+          // Apple TV+ soft left & bottom vignette
+          Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                colors: [Color(0xD6000000), Color(0x52000000), Colors.transparent],
+              ),
+            ),
+          ),
+          Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.transparent, Color(0x33000000), Colors.black],
+                stops: [0.0, 0.58, 1.0],
+              ),
+            ),
+          ),
+          // Bottom-left Apple TV+ Hero Content
+          Positioned(
+            left: leftPad,
+            right: 56,
+            bottom: 44,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final b in hero.qualityBadges)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.18),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          b,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  hero.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 46,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -1.3,
+                    height: 1.05,
+                    color: Colors.white,
                   ),
+                ),
+                const SizedBox(height: 10),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 540),
                   child: Text(
-                    badge,
+                    hero.synopsis ?? 'Assista agora em qualidade máxima 4K HDR com áudio espacial.',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: AppleTvColors.textPrimary,
+                      fontSize: 15,
+                      height: 1.4,
+                      color: Color(0xD8FFFFFF),
                     ),
                   ),
                 ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Text(hero.title, style: Theme.of(context).textTheme.displayMedium),
-          const SizedBox(height: 10),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 640),
-            child: Text(
-              hero.synopsis ?? 'Reprodução nativa 4K HDR com áudio espacial 5.1 / 7.1 / Dolby Atmos.',
-              style: Theme.of(context).textTheme.bodyMedium,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
+                const SizedBox(height: 22),
+                // Signature Apple TV+ White Play Pill + Circular Glass Buttons (video 00:09)
+                Row(
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () => _openPlayer(hero),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFFF5F5F7),
+                        foregroundColor: const Color(0xFF111114),
+                        padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 16),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      icon: const Icon(Icons.play_arrow_rounded, size: 24),
+                      label: const Text(
+                        'Reproduzir',
+                        style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    _HeroCircleButton(
+                      icon: isFav ? Icons.check_rounded : Icons.add_rounded,
+                      tooltip: isFav ? 'Nos Favoritos' : 'Adicionar aos Favoritos',
+                      onTap: () => ref.read(appStateProvider.notifier).toggleFavorite(hero.id),
+                    ),
+                    const SizedBox(width: 10),
+                    _HeroCircleButton(
+                      icon: Icons.chevron_right_rounded,
+                      tooltip: 'Próximo Destaque',
+                      onTap: () => setState(() => _heroIndex = (_heroIndex + 1) % pool.length),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 24),
-          Row(
-            children: [
-              FilledButton.icon(
-                onPressed: () => _openPlayer(hero),
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppleTvColors.textPrimary,
-                  foregroundColor: AppleTvColors.obsidian,
-                  padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
-                icon: const Icon(Icons.play_arrow_rounded, size: 24),
-                label: const Text(
-                  'Reproduzir',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                ),
+          // Bottom-center Carousel Dots (exact image_48199f.jpg)
+          if (pool.length > 1)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 16,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (int i = 0; i < pool.length; i++)
+                    GestureDetector(
+                      onTap: () => setState(() => _heroIndex = i),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        margin: const EdgeInsets.symmetric(horizontal: 4),
+                        width: i == (_heroIndex % pool.length) ? 18 : 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: i == (_heroIndex % pool.length)
+                              ? Colors.white
+                              : Colors.white38,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                      ),
+                    ),
+                ],
               ),
-              const SizedBox(width: 14),
-              OutlinedButton.icon(
-                onPressed: () => setState(() => _tabIndex = 4),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppleTvColors.textPrimary,
-                  side: const BorderSide(color: AppleTvColors.glassBorder),
-                  padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
-                icon: const Icon(Icons.view_timeline_rounded),
-                label: const Text('Abrir Guia EPG'),
-              ),
-              const SizedBox(width: 14),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const MultiViewScreen()),
-                ),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppleTvColors.textPrimary,
-                  side: const BorderSide(color: AppleTvColors.glassBorder),
-                  padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-                icon: const Icon(Icons.grid_view_rounded),
-                label: const Text('Multi-View'),
-              ),
-            ],
-          ),
+            ),
         ],
       ),
     );
   }
 
-  Widget _buildSettingsView(AppState appState) {
+  Widget _buildSeriesCatalogView(AppState appState) {
+    final leftPad = _sidebarOpen ? 290.0 : 52.0;
+    final byGroup = <String, List<SeriesShow>>{};
+    for (final s in appState.visibleSeries) {
+      byGroup.putIfAbsent(s.groupTitle, () => []).add(s);
+    }
+
+    return ListView(
+      padding: EdgeInsets.fromLTRB(leftPad, 44, 48, 64),
+      children: [
+        const Text(
+          'Séries',
+          style: TextStyle(fontSize: 40, fontWeight: FontWeight.w800, letterSpacing: -1.0),
+        ),
+        const SizedBox(height: 24),
+        for (final entry in byGroup.entries) ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 12, bottom: 14),
+            child: Text(entry.key, style: Theme.of(context).textTheme.headlineMedium),
+          ),
+          SizedBox(
+            height: 226,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: entry.value.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 22),
+              itemBuilder: (_, idx) {
+                final show = entry.value[idx];
+                return AppleTvFocusCard(
+                  item: IptvItem(
+                    id: show.id,
+                    title: show.title,
+                    streamUrl: '',
+                    groupTitle: '${show.seasons.length} temp. • ${show.groupTitle}',
+                    contentType: MediaContentType.series,
+                    logoUrl: show.posterUrl,
+                    backdropUrl: show.backdropUrl,
+                    qualityBadges: show.qualityBadges,
+                  ),
+                  onSelect: () => _openSeries(show),
+                );
+              },
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// Tela de Ajustes no layout split-screen do Apple TV+ (video 04:19 & 14:38)
+  Widget _buildAppleTvSettingsView(AppState appState) {
     final s = appState.avSettings;
     final notifier = ref.read(appStateProvider.notifier);
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(48, 112, 48, 48),
+    return Row(
       children: [
-        Text('Áudio, Vídeo e Motor Nativo', style: Theme.of(context).textTheme.displayMedium),
-        const SizedBox(height: 24),
-        SwitchListTile(
-          title: const Text('Audio Passthrough (HDMI / WASAPI Exclusive)'),
-          subtitle: const Text('Envia Dolby Atmos (E-AC-3 JOC), TrueHD, AC-3, DTS e DTS-HD MA sem perda ao receiver/soundbar.'),
-          value: s.audioPassthrough,
-          onChanged: (v) => notifier.updateAvSettings(s.copyWith(audioPassthrough: v)),
+        // Coluna esquerda: marca d'água sutil de engrenagem + resumo
+        Expanded(
+          flex: 4,
+          child: Container(
+            color: const Color(0xFF0E0F12),
+            padding: const EdgeInsets.all(48),
+            child: const Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.settings_rounded, size: 170, color: Color(0x1CFFFFFF)),
+                SizedBox(height: 24),
+                Text(
+                  'Ajustes do AuraTV',
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+                ),
+                SizedBox(height: 10),
+                Text(
+                  'Configure motor de vídeo 4K/HDR, passthrough de áudio 5.1/7.1/Atmos, armazenamento externo DVR e sincronização em nuvem.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Color(0x88FFFFFF), height: 1.45),
+                ),
+              ],
+            ),
+          ),
         ),
-        SwitchListTile(
-          title: const Text('Match Content Frame Rate (Android TV 14)'),
-          subtitle: const Text('Alterna automaticamente a taxa de atualização da TV (23.976 / 24 / 50 / 60 Hz) via API 34.'),
-          value: s.matchContentFrameRate,
-          onChanged: (v) => notifier.updateAvSettings(s.copyWith(matchContentFrameRate: v)),
-        ),
-        SwitchListTile(
-          title: const Text('Dolby Vision e HDR10 / HDR10+ / HLG'),
-          subtitle: const Text('Prioriza decodificação por hardware 10-bit e metadados HDR nativos.'),
-          value: s.enableDolbyVision,
-          onChanged: (v) => notifier.updateAvSettings(s.copyWith(enableDolbyVision: v)),
-        ),
-        SwitchListTile(
-          title: const Text('Usar libmpv como fallback no Android TV'),
-          subtitle: const Text('Desativado por padrão para usar AndroidX Media3 nativo (melhor Dolby Vision + HDMI Atmos).'),
-          value: s.useLibmpvFallbackOnAndroid,
-          onChanged: (v) => notifier.updateAvSettings(s.copyWith(useLibmpvFallbackOnAndroid: v)),
-        ),
-        StorageAndBackupPanel(
-          onRestored: () => ref.invalidate(appStateProvider),
+        // Coluna direita: linhas limpas estilo tvOS
+        Expanded(
+          flex: 6,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(36, 48, 48, 56),
+            children: [
+              _AppleSettingRow(
+                title: 'Contas e Perfis',
+                valueText: appState.activeUser.name,
+                onTap: _openProfiles,
+              ),
+              _AppleSettingRow(
+                title: 'Adicionar Lista IPTV (M3U / Xtream / Stalker)',
+                valueText: '${appState.profiles.length} lista(s)',
+                onTap: _showAddSourceDialog,
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(6, 22, 6, 10),
+                child: Text(
+                  'ÁUDIO E VÍDEO',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.8,
+                    color: Color(0x80FFFFFF),
+                  ),
+                ),
+              ),
+              _AppleSettingSwitchRow(
+                title: 'Decodificação por Hardware (GPU 4K/HDR)',
+                value: s.preferHardwareDecoding,
+                onChanged: (v) => notifier.updateAvSettings(s.copyWith(preferHardwareDecoding: v)),
+              ),
+              _AppleSettingSwitchRow(
+                title: 'HDMI / SPDIF Audio Passthrough (Atmos / DTS-HD)',
+                value: s.audioPassthrough,
+                onChanged: (v) => notifier.updateAvSettings(s.copyWith(audioPassthrough: v)),
+              ),
+              _AppleSettingSwitchRow(
+                title: 'Match Content Frame Rate (Android TV 14)',
+                value: s.matchContentFrameRate,
+                onChanged: (v) => notifier.updateAvSettings(s.copyWith(matchContentFrameRate: v)),
+              ),
+              _AppleSettingSwitchRow(
+                title: 'Dolby Vision & HDR10+',
+                value: s.enableDolbyVision,
+                onChanged: (v) => notifier.updateAvSettings(s.copyWith(enableDolbyVision: v)),
+              ),
+              StorageAndBackupPanel(
+                onRestored: () => ref.invalidate(appStateProvider),
+              ),
+            ],
+          ),
         ),
       ],
+    );
+  }
+}
+
+class _ShelfHeader extends StatelessWidget {
+  final String title;
+  final double leftPad;
+
+  const _ShelfHeader(this.title, this.leftPad);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(leftPad, 26, 48, 8),
+      child: Row(
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.3,
+              color: Color(0xFFF5F5F7),
+            ),
+          ),
+          const SizedBox(width: 6),
+          const Icon(Icons.chevron_right_rounded, size: 22, color: Color(0x80FFFFFF)),
+        ],
+      ),
+    );
+  }
+}
+
+class _HeroCircleButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  const _HeroCircleButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: ClipOval(
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          child: InkWell(
+            onTap: onTap,
+            child: Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.18),
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white24),
+              ),
+              child: Icon(icon, color: Colors.white, size: 22),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CategoryGradientCard extends StatelessWidget {
+  final String title;
+  final List<Color> colors;
+  final VoidCallback onTap;
+
+  const _CategoryGradientCard({
+    required this.title,
+    required this.colors,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(18),
+      onTap: onTap,
+      child: Container(
+        width: 240,
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: colors,
+          ),
+        ),
+        alignment: Alignment.bottomLeft,
+        child: Text(
+          title,
+          style: const TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.w800,
+            height: 1.15,
+            color: Colors.white,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AppleSettingRow extends StatelessWidget {
+  final String title;
+  final String valueText;
+  final VoidCallback onTap;
+
+  const _AppleSettingRow({
+    required this.title,
+    required this.valueText,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1C1C1E),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: ListTile(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(valueText, style: const TextStyle(color: Color(0x99FFFFFF))),
+            const SizedBox(width: 6),
+            const Icon(Icons.chevron_right_rounded, color: Color(0x66FFFFFF)),
+          ],
+        ),
+        onTap: onTap,
+      ),
+    );
+  }
+}
+
+class _AppleSettingSwitchRow extends StatelessWidget {
+  final String title;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  const _AppleSettingSwitchRow({
+    required this.title,
+    required this.value,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1C1C1E),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: SwitchListTile(
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+        value: value,
+        onChanged: onChanged,
+      ),
     );
   }
 }

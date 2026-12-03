@@ -5,9 +5,9 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../models/iptv_models.dart';
 import 'aura_player_engine.dart';
 
-/// Motor de reprodução de alta fidelidade baseado em libmpv (FFmpeg + libplacebo).
-/// Suporta 4K HEVC/AV1, HDR10/HDR10+/Dolby Vision (via gpu-next), e passthrough WASAPI
-/// para 5.1, 7.1, Dolby Digital Plus (Atmos), TrueHD e DTS-HD MA no Windows.
+/// Motor de reprodução Windows baseado em libmpv (media_kit).
+/// Mantém o renderizador nativo de textura do media_kit_video (sem sobrescrever `vo`)
+/// para garantir reprodução estável de HLS, MPEG-TS, DASH, MKV, MP4, 4K, HDR e áudio 5.1/7.1/Atmos.
 class WindowsMpvEngine implements AuraPlayerEngine {
   late final Player _player;
   late final VideoController _videoController;
@@ -18,16 +18,16 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   final _subTracksCtrl = StreamController<List<MediaTrackOption>>.broadcast();
 
   final List<StreamSubscription> _subs = [];
-  PlayerAudioVideoSettings _settings = const PlayerAudioVideoSettings();
+  PlayerAudioVideoSettings _settings = const PlayerAudioVideoSettings(audioPassthrough: false);
 
   bool _isPlaying = false;
-  bool _isBuffering = false;
+  bool _isBuffering = true;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   String? _error;
 
   @override
-  String get engineName => 'libmpv (gpu-next + WASAPI Passthrough)';
+  String get engineName => 'libmpv (Windows Native GPU)';
 
   @override
   Stream<PlaybackState> get stateStream => _stateCtrl.stream;
@@ -46,13 +46,14 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     _settings = settings;
     _player = Player(
       configuration: const PlayerConfiguration(
-        bufferSize: 128 * 1024 * 1024, // 128 MiB para streams IPTV 4K HDR
+        bufferSize: 64 * 1024 * 1024,
+        logLevel: MPVLogLevel.warn,
       ),
     );
     _videoController = VideoController(
       _player,
-      configuration: const VideoControllerConfiguration(
-        enableHardwareAcceleration: true,
+      configuration: VideoControllerConfiguration(
+        enableHardwareAcceleration: settings.preferHardwareDecoding,
       ),
     );
 
@@ -60,10 +61,14 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     _bindListeners();
   }
 
-  Future<void> _setMpvProperty(String key, String value) async {
-    final platform = _player.platform;
-    if (platform is NativePlayer) {
-      await platform.setProperty(key, value);
+  Future<void> _safeSetMpvProperty(String key, String value) async {
+    try {
+      final platform = _player.platform;
+      if (platform is NativePlayer) {
+        await platform.setProperty(key, value);
+      }
+    } catch (_) {
+      // Nunca interrompe o boot do player se uma propriedade opcional não existir no build do mpv
     }
   }
 
@@ -71,39 +76,33 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   Future<void> applySettings(PlayerAudioVideoSettings settings) async {
     _settings = settings;
 
-    // Video pipeline: 4K / HDR10 / Dolby Vision tone-mapping & passthrough
-    await _setMpvProperty('vo', 'gpu-next');
-    await _setMpvProperty('hwdec', settings.preferHardwareDecoding ? 'auto-safe' : 'no');
-    await _setMpvProperty(
-      'target-colorspace-hint',
-      settings.enableHdrPassthrough ? 'yes' : 'no',
-    );
-    await _setMpvProperty('hdr-compute-peak', 'yes');
-    await _setMpvProperty('tone-mapping', 'bt.2446a');
+    // Decodificação por hardware segura (d3d11va/nvdec com fallback automático para software)
+    await _safeSetMpvProperty('hwdec', settings.preferHardwareDecoding ? 'auto-safe' : 'no');
+    await _safeSetMpvProperty('tone-mapping', 'bt.2446a');
+    await _safeSetMpvProperty('hdr-compute-peak', 'yes');
 
-    // Audio pipeline: 5.1 / 7.1 / Dolby Atmos (E-AC-3 JOC) / TrueHD / DTS-HD passthrough
+    // Áudio: por padrão usa WASAPI compartilhado (funciona em qualquer PC/fone/caixa/HDMI).
+    // Só ativa passthrough SPDIF/HDMI quando o usuário ligar explicitamente nos Ajustes.
     if (settings.audioPassthrough) {
-      await _setMpvProperty('audio-spdif', 'ac3,eac3,dts,dts-hd,truehd');
-      await _setMpvProperty('audio-exclusive', 'yes');
-      await _setMpvProperty('audio-channels', 'auto');
+      await _safeSetMpvProperty('audio-spdif', 'ac3,eac3,dts,dts-hd,truehd');
+      await _safeSetMpvProperty('audio-channels', 'auto');
     } else {
-      await _setMpvProperty('audio-spdif', '');
-      await _setMpvProperty('audio-exclusive', 'no');
-      await _setMpvProperty('audio-channels', 'auto-safe');
+      await _safeSetMpvProperty('audio-spdif', '');
+      await _safeSetMpvProperty('audio-exclusive', 'no');
+      await _safeSetMpvProperty('audio-channels', 'auto-safe');
     }
 
-    // Estabilidade para streams IPTV ao vivo (HLS/MPEG-TS/DASH/RTSP)
-    await _setMpvProperty('cache', 'yes');
-    await _setMpvProperty('demuxer-max-bytes', '150MiB');
-    await _setMpvProperty('demuxer-max-back-bytes', '50MiB');
-    await _setMpvProperty('reconnect', '1');
-    await _setMpvProperty('reconnect-streamed', '1');
-    await _setMpvProperty('reconnect-delay-max', '5');
+    // Cache e resiliência para streams IPTV (HLS/TS/HTTP)
+    await _safeSetMpvProperty('cache', 'yes');
+    await _safeSetMpvProperty('demuxer-max-bytes', '80MiB');
+    await _safeSetMpvProperty('demuxer-max-back-bytes', '32MiB');
+    await _safeSetMpvProperty('network-timeout', '15');
   }
 
   void _bindListeners() {
     _subs.add(_player.stream.playing.listen((v) {
       _isPlaying = v;
+      if (v) _error = null;
       _emitState();
     }));
     _subs.add(_player.stream.buffering.listen((v) {
@@ -119,8 +118,11 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       _emitState();
     }));
     _subs.add(_player.stream.error.listen((err) {
-      _error = err;
-      _emitState();
+      if (err.trim().isNotEmpty) {
+        _error = err;
+        _isBuffering = false;
+        _emitState();
+      }
     }));
     _subs.add(_player.stream.tracks.listen((tracks) {
       final activeAudio = _player.state.track.audio;
@@ -145,7 +147,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
             .map((t) => MediaTrackOption(
                   id: t.id,
                   label: t.id == 'no'
-                      ? 'Desativada'
+                      ? 'Desativadas'
                       : (t.title ?? t.language ?? 'Legenda ${t.id}'),
                   language: t.language,
                   selected: t.id == activeSub.id,
@@ -184,7 +186,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     AudioSpatialFormat spatial = AudioSpatialFormat.stereo;
     if (codecAudio.contains('truehd')) {
       spatial = AudioSpatialFormat.dolbyTrueHd;
-    } else if (codecAudio.contains('eac3') && (channels >= 6)) {
+    } else if (codecAudio.contains('eac3') && channels >= 6) {
       spatial = AudioSpatialFormat.dolbyAtmos;
     } else if (codecAudio.contains('dts') && channels >= 8) {
       spatial = AudioSpatialFormat.dtsHdMa;
@@ -198,14 +200,15 @@ class WindowsMpvEngine implements AuraPlayerEngine {
 
     final colormatrix = (vp.colormatrix ?? '').toLowerCase();
     DynamicRangeType dr = DynamicRangeType.sdr;
-    if (colormatrix.contains('dolby') || (activeVideo.codec ?? '').toLowerCase().contains('dvhe')) {
+    if (colormatrix.contains('dolby') ||
+        (activeVideo.codec ?? '').toLowerCase().contains('dvhe')) {
       dr = DynamicRangeType.dolbyVision;
     } else if (colormatrix.contains('bt.2020') || colormatrix.contains('pq')) {
       dr = DynamicRangeType.hdr10;
     }
 
     _telemetryCtrl.add(StreamTelemetry(
-      videoCodec: (activeVideo.codec ?? 'HEVC').toUpperCase(),
+      videoCodec: (activeVideo.codec ?? 'H264').toUpperCase(),
       width: vp.w ?? 0,
       height: vp.h ?? 0,
       frameRate: 0,
@@ -220,14 +223,29 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   @override
   Future<void> open(IptvItem item) async {
     _error = null;
-    final headers = <String, String>{};
-    if (item.userAgent != null && item.userAgent!.isNotEmpty) {
-      headers['User-Agent'] = item.userAgent!;
-    }
+    _isBuffering = true;
+    _emitState();
+
+    final headers = <String, String>{
+      'User-Agent': (item.userAgent != null && item.userAgent!.isNotEmpty)
+          ? item.userAgent!
+          : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AuraTV/1.0',
+    };
     if (item.referrer != null && item.referrer!.isNotEmpty) {
       headers['Referer'] = item.referrer!;
     }
-    await _player.open(Media(item.streamUrl, httpHeaders: headers));
+
+    try {
+      await _player.open(
+        Media(item.streamUrl, httpHeaders: headers),
+        play: true,
+      );
+      await _player.setVolume(100.0);
+    } catch (e) {
+      _error = 'Falha ao abrir stream: $e';
+      _isBuffering = false;
+      _emitState();
+    }
   }
 
   @override
@@ -266,10 +284,9 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     return {
       'platform': 'Windows (libmpv)',
       'hdr10': true,
-      'dolbyVision': 'Tone-mapping / GPU-Next',
-      'atmosPassthrough': 'WASAPI Exclusive (E-AC-3 JOC / TrueHD)',
+      'dolbyVision': 'Tone-mapping HDR',
+      'atmosPassthrough': 'Opcional via HDMI/SPDIF',
       'dtsHdPassthrough': true,
-      'refreshRateMatching': 'Gerenciado pelo Display Windows',
     };
   }
 
@@ -279,6 +296,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       controller: _videoController,
       controls: NoVideoControls,
       fill: Colors.black,
+      fit: BoxFit.contain,
     );
   }
 

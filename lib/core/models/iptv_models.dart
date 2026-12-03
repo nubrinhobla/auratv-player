@@ -252,7 +252,7 @@ class PlayerAudioVideoSettings {
   final int bufferDurationMs;
 
   const PlayerAudioVideoSettings({
-    this.audioPassthrough = true,
+    this.audioPassthrough = false,
     this.matchContentFrameRate = true,
     this.preferHardwareDecoding = true,
     this.enableDolbyVision = true,
