@@ -7,6 +7,7 @@ import '../../core/storage/playlist_repository.dart';
 import '../../core/theme/apple_tv_theme.dart';
 import '../widgets/apple_tv_focus_card.dart';
 import '../widgets/apple_tv_sidebar.dart';
+import '../widgets/netflix_top10_card.dart';
 import '../widgets/storage_backup_panel.dart';
 import 'category_browser_screen.dart';
 import 'cinema_player_screen.dart';
@@ -532,31 +533,93 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     );
   }
 
-  Widget _buildAppleTvHomeView(AppState appState) {
-    final sourceItems = appState.visibleItems;
-    final filtered = switch (_tabIndex) {
-      1 => sourceItems.where((i) => i.contentType == MediaContentType.live).toList(),
-      2 => sourceItems.where((i) => i.contentType == MediaContentType.movie).toList(),
-      _ => sourceItems,
-    };
+  bool _isReleaseLabel(String group, String title) {
+    final hay = '$group $title'.toLowerCase();
+    return hay.contains('lançamento') ||
+        hay.contains('lancamento') ||
+        hay.contains('novidade') ||
+        hay.contains('estreia') ||
+        hay.contains('2026') ||
+        hay.contains('2025');
+  }
 
-    final heroPool = filtered.take(5).toList();
-    final activeHero =
-        heroPool.isNotEmpty ? heroPool[_heroIndex % heroPool.length] : null;
+  Widget _buildAppleTvHomeView(AppState appState) {
     final leftPad = _sidebarOpen ? 290.0 : 52.0;
 
-    final byGroup = <String, List<IptvItem>>{};
-    for (final item in filtered) {
-      byGroup.putIfAbsent(item.groupTitle, () => []).add(item);
+    final allMovies = appState.visibleItems
+        .where((i) => i.contentType == MediaContentType.movie)
+        .toList();
+    final allSeries = appState.visibleSeries;
+
+    // 1. Filtra Lançamentos de Filmes e Séries (com fallback limpo para filmes/séries com capa)
+    final releaseMovies = allMovies
+        .where((m) => _isReleaseLabel(m.groupTitle, m.title))
+        .toList();
+    final featuredMovies = releaseMovies.isNotEmpty ? releaseMovies : allMovies;
+
+    final releaseSeries = allSeries
+        .where((s) => _isReleaseLabel(s.groupTitle, '${s.title} ${s.year ?? ''}'))
+        .toList();
+    final featuredSeries = releaseSeries.isNotEmpty ? releaseSeries : allSeries;
+
+    // 2. Monta o Carrossel Hero SUPERIOR APENAS com Lançamentos de Filmes e Séries (nunca canais ao vivo!)
+    final heroPool = <_HeroShowcaseEntry>[];
+    final heroMoviesWithArt = featuredMovies
+        .where((m) => (m.backdropUrl ?? m.logoUrl ?? '').isNotEmpty)
+        .take(4)
+        .toList();
+    final heroSeriesWithArt = featuredSeries
+        .where((s) => (s.backdropUrl ?? s.posterUrl ?? '').isNotEmpty)
+        .take(4)
+        .toList();
+
+    final maxPairs = heroMoviesWithArt.length > heroSeriesWithArt.length
+        ? heroMoviesWithArt.length
+        : heroSeriesWithArt.length;
+    for (int i = 0; i < maxPairs && heroPool.length < 7; i++) {
+      if (i < heroMoviesWithArt.length) {
+        final m = heroMoviesWithArt[i];
+        heroPool.add(_HeroShowcaseEntry(
+          id: m.id,
+          title: m.title,
+          groupTitle: m.groupTitle,
+          backdropUrl: m.backdropUrl ?? m.logoUrl,
+          synopsis: m.synopsis,
+          qualityBadges: ['FILME • LANÇAMENTO', ...m.qualityBadges.take(3)],
+          isSeries: false,
+          movieItem: m,
+        ));
+      }
+      if (i < heroSeriesWithArt.length && heroPool.length < 7) {
+        final s = heroSeriesWithArt[i];
+        heroPool.add(_HeroShowcaseEntry(
+          id: s.id,
+          title: s.title,
+          groupTitle: s.groupTitle,
+          backdropUrl: s.backdropUrl ?? s.posterUrl,
+          synopsis: s.synopsis,
+          qualityBadges: [
+            'SÉRIE • LANÇAMENTO',
+            if (s.year != null && s.year!.isNotEmpty) s.year!,
+            ...s.qualityBadges.take(2),
+          ],
+          isSeries: true,
+          seriesShow: s,
+        ));
+      }
     }
+
+    final activeHero =
+        heroPool.isNotEmpty ? heroPool[_heroIndex % heroPool.length] : null;
 
     return ListView(
       padding: const EdgeInsets.only(bottom: 72),
       children: [
+        // HERO SUPERIOR: Somente Lançamentos de Filmes e Séries
         if (activeHero != null)
           _buildFullBleedHeroCarousel(activeHero, heroPool, leftPad, appState),
 
-        // Continue Watching shelf (exact Apple TV+ look)
+        // Continue Assistindo (se houver)
         if (appState.continueWatchingItems.isNotEmpty) ...[
           _ShelfHeader('Continue Assistindo', leftPad),
           SizedBox(
@@ -579,165 +642,176 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           ),
         ],
 
-        // Large Portrait Poster Shelf ("Destaques no AuraTV" — video 00:51)
-        if (_tabIndex == 0 && filtered.isNotEmpty) ...[
-          _ShelfHeader('Destaques em 4K HDR', leftPad),
+        // LANÇAMENTOS DE FILMES
+        if (featuredMovies.isNotEmpty) ...[
+          _ShelfHeader('Lançamentos — Filmes', leftPad),
           SizedBox(
             height: 332,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
-              itemCount: filtered.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 24),
+              itemCount: featuredMovies.take(25).length,
+              separatorBuilder: (_, __) => const SizedBox(width: 22),
               itemBuilder: (_, idx) {
-                final it = filtered[idx];
+                final m = featuredMovies[idx];
                 return AppleTvFocusCard(
-                  item: it,
-                  width: 224,
+                  item: m,
+                  width: 214,
                   height: 306,
                   isPortraitPoster: true,
-                  onSelect: () => _openItemSmart(it),
+                  isFavorite: appState.activeUser.favoriteIds.contains(m.id),
+                  onSelect: () => _openItemSmart(m),
                 );
               },
             ),
           ),
         ],
 
-        // Top 10 Numbered Shelf (video 01:44)
-        if (filtered.isNotEmpty) ...[
-          _ShelfHeader(_tabIndex == 1 ? 'Top Canais ao Vivo' : 'Top 10 no AuraTV', leftPad),
+        // LANÇAMENTOS DE SÉRIES
+        if (featuredSeries.isNotEmpty) ...[
+          _ShelfHeader('Lançamentos — Séries', leftPad),
           SizedBox(
-            height: 230,
+            height: 332,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 8),
-              itemCount: filtered.take(10).length,
+              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
+              itemCount: featuredSeries.take(25).length,
               separatorBuilder: (_, __) => const SizedBox(width: 22),
               itemBuilder: (_, idx) {
-                final it = filtered[idx];
+                final s = featuredSeries[idx];
                 return AppleTvFocusCard(
-                  item: it,
-                  rankNumber: idx + 1,
-                  isFavorite: appState.activeUser.favoriteIds.contains(it.id),
-                  onSelect: () => _openItemSmart(it),
+                  item: IptvItem(
+                    id: s.id,
+                    title: s.title,
+                    streamUrl: '',
+                    groupTitle: s.groupTitle,
+                    contentType: MediaContentType.series,
+                    logoUrl: s.posterUrl,
+                    backdropUrl: s.backdropUrl,
+                    qualityBadges: s.qualityBadges,
+                  ),
+                  width: 214,
+                  height: 306,
+                  isPortraitPoster: true,
+                  isFavorite: appState.activeUser.favoriteIds.contains(s.id),
+                  onSelect: () => _openSeries(s),
                 );
               },
             ),
           ),
         ],
 
-        // Vibrant Gradient Category Cards ("Explore por categoria" — video 06:32)
-        if (_tabIndex == 0) ...[
-          _ShelfHeader('Explore por categoria', leftPad),
+        // TOP 10 FILMES — CAPA GRANDE ESTILO NETFLIX COM NÚMERO GIGANTE
+        if (featuredMovies.isNotEmpty) ...[
+          _ShelfHeader('Top 10 Filmes', leftPad),
           SizedBox(
-            height: 152,
-            child: ListView(
+            height: 382,
+            child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 8),
-              children: [
-                _CategoryGradientCard(
-                  title: 'TV ao Vivo\nem 4K 60fps',
-                  colors: const [Color(0xFF0A84FF), Color(0xFF32D2FF)],
-                  onTap: () => setState(() => _tabIndex = 1),
-                ),
-                const SizedBox(width: 18),
-                _CategoryGradientCard(
-                  title: 'Guia EPG\nTimeline 7d',
-                  colors: const [Color(0xFFD98A1A), Color(0xFFE5B84B)],
-                  onTap: () => setState(() => _tabIndex = 4),
-                ),
-                const SizedBox(width: 18),
-                _CategoryGradientCard(
-                  title: 'Filmes &\nDolby Atmos',
-                  colors: const [Color(0xFF8E2DE2), Color(0xFFFF2D55)],
-                  onTap: () => setState(() => _tabIndex = 2),
-                ),
-                const SizedBox(width: 18),
-                _CategoryGradientCard(
-                  title: 'Gravações\nDVR',
-                  colors: const [Color(0xFF1D976C), Color(0xFF38EF7D)],
-                  onTap: () => setState(() => _tabIndex = 5),
-                ),
-              ],
+              padding: EdgeInsets.fromLTRB(leftPad, 12, 56, 12),
+              itemCount: featuredMovies.take(10).length,
+              separatorBuilder: (_, __) => const SizedBox(width: 26),
+              itemBuilder: (_, idx) {
+                final m = featuredMovies[idx];
+                return NetflixTop10Card(
+                  rank: idx + 1,
+                  title: m.title,
+                  subtitle: m.groupTitle,
+                  posterUrl: m.logoUrl ?? m.backdropUrl,
+                  badges: m.qualityBadges,
+                  onSelect: () => _openItemSmart(m),
+                );
+              },
             ),
           ),
         ],
 
-        // Filtro rápido de categorias (ideal para listas M3U grandes com dezenas de grupos)
-        if (byGroup.length > 1)
-          Padding(
-            padding: EdgeInsets.fromLTRB(leftPad, 22, 48, 4),
-            child: SingleChildScrollView(
+        // TOP 10 SÉRIES — CAPA GRANDE ESTILO NETFLIX COM NÚMERO GIGANTE
+        if (featuredSeries.isNotEmpty) ...[
+          _ShelfHeader('Top 10 Séries', leftPad),
+          SizedBox(
+            height: 382,
+            child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final cat in ['Todas', ...byGroup.keys.take(40)])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(cat),
-                        selected: _selectedCategory == cat,
-                        onSelected: (_) => setState(() => _selectedCategory = cat),
-                        selectedColor: const Color(0xFFF5F5F7),
-                        backgroundColor: const Color(0xFF1C1C1E),
-                        labelStyle: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          color: _selectedCategory == cat
-                              ? const Color(0xFF111114)
-                              : Colors.white70,
-                        ),
-                      ),
-                    ),
-                ],
+              padding: EdgeInsets.fromLTRB(leftPad, 12, 56, 12),
+              itemCount: featuredSeries.take(10).length,
+              separatorBuilder: (_, __) => const SizedBox(width: 26),
+              itemBuilder: (_, idx) {
+                final s = featuredSeries[idx];
+                return NetflixTop10Card(
+                  rank: idx + 1,
+                  title: s.title,
+                  subtitle: s.year != null && s.year!.isNotEmpty
+                      ? '${s.year} • ${s.groupTitle}'
+                      : s.groupTitle,
+                  posterUrl: s.posterUrl ?? s.backdropUrl,
+                  badges: s.qualityBadges,
+                  onSelect: () => _openSeries(s),
+                );
+              },
+            ),
+          ),
+        ],
+
+        // Explore por categoria
+        _ShelfHeader('Explore por categoria', leftPad),
+        SizedBox(
+          height: 152,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 8),
+            children: [
+              _CategoryGradientCard(
+                title: 'TV ao Vivo\nem 4K 60fps',
+                colors: const [Color(0xFF0A84FF), Color(0xFF32D2FF)],
+                onTap: () => setState(() => _tabIndex = 1),
               ),
-            ),
+              const SizedBox(width: 18),
+              _CategoryGradientCard(
+                title: 'Guia EPG\nTimeline 7d',
+                colors: const [Color(0xFFD98A1A), Color(0xFFE5B84B)],
+                onTap: () => setState(() => _tabIndex = 4),
+              ),
+              const SizedBox(width: 18),
+              _CategoryGradientCard(
+                title: 'Filmes &\nDolby Atmos',
+                colors: const [Color(0xFF8E2DE2), Color(0xFFFF2D55)],
+                onTap: () => setState(() => _tabIndex = 2),
+              ),
+              const SizedBox(width: 18),
+              _CategoryGradientCard(
+                title: 'Gravações\nDVR',
+                colors: const [Color(0xFF1D976C), Color(0xFF38EF7D)],
+                onTap: () => setState(() => _tabIndex = 5),
+              ),
+            ],
           ),
-
-        // Category Shelves (limitado para manter 60fps mesmo em listas com 50.000+ itens)
-        for (final entry in byGroup.entries
-            .where((e) => _selectedCategory == 'Todas' || e.key == _selectedCategory)
-            .take(18)) ...[
-          _ShelfHeader('${entry.key} (${entry.value.length})', leftPad),
-          SizedBox(
-            height: 226,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 8),
-              itemCount: _selectedCategory == 'Todas'
-                  ? entry.value.take(35).length
-                  : entry.value.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 22),
-              itemBuilder: (_, idx) {
-                final it = entry.value[idx];
-                return AppleTvFocusCard(
-                  item: it,
-                  watchProgressRatio: appState.activeUser.watchHistory[it.id]?.ratio,
-                  isFavorite: appState.activeUser.favoriteIds.contains(it.id),
-                  onSelect: () => _openItemSmart(it),
-                );
-              },
-            ),
-          ),
-        ],
+        ),
       ],
     );
   }
 
   Widget _buildFullBleedHeroCarousel(
-    IptvItem hero,
-    List<IptvItem> pool,
+    _HeroShowcaseEntry hero,
+    List<_HeroShowcaseEntry> pool,
     double leftPad,
     AppState appState,
   ) {
-    final bgUrl = hero.backdropUrl ?? hero.logoUrl;
     final isFav = appState.activeUser.favoriteIds.contains(hero.id);
+
+    void openHero() {
+      if (hero.isSeries && hero.seriesShow != null) {
+        _openSeries(hero.seriesShow!);
+      } else if (hero.movieItem != null) {
+        _openItemSmart(hero.movieItem!);
+      }
+    }
 
     return SizedBox(
       height: 540,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // Full-bleed edge-to-edge cinematic backdrop
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 500),
             child: Container(
@@ -749,9 +823,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   colors: [Color(0xFF283554), Color(0xFF0A0B0F)],
                 ),
               ),
-              child: bgUrl != null && bgUrl.isNotEmpty
+              child: hero.backdropUrl != null && hero.backdropUrl!.isNotEmpty
                   ? Image.network(
-                      bgUrl,
+                      hero.backdropUrl!,
                       fit: BoxFit.cover,
                       width: double.infinity,
                       height: double.infinity,
@@ -760,13 +834,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   : null,
             ),
           ),
-          // Apple TV+ soft left & bottom vignette
           Container(
             decoration: const BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,
-                colors: [Color(0xD6000000), Color(0x52000000), Colors.transparent],
+                colors: [Color(0xDE000000), Color(0x5A000000), Colors.transparent],
               ),
             ),
           ),
@@ -776,11 +849,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [Colors.transparent, Color(0x33000000), Colors.black],
-                stops: [0.0, 0.58, 1.0],
+                stops: [0.0, 0.56, 1.0],
               ),
             ),
           ),
-          // Bottom-left Apple TV+ Hero Content
           Positioned(
             left: leftPad,
             right: 56,
@@ -795,7 +867,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
                         decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.18),
+                          color: b.contains('LANÇAMENTO')
+                              ? AppleTvColors.accentBlue.withOpacity(0.9)
+                              : Colors.white.withOpacity(0.18),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
@@ -824,9 +898,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 ),
                 const SizedBox(height: 10),
                 ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 540),
+                  constraints: const BoxConstraints(maxWidth: 560),
                   child: Text(
-                    hero.synopsis ?? 'Assista agora em qualidade máxima 4K HDR com áudio espacial.',
+                    hero.synopsis ?? '${hero.groupTitle} • Disponível em máxima qualidade no AuraTV.',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -837,11 +911,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   ),
                 ),
                 const SizedBox(height: 22),
-                // Signature Apple TV+ White Play Pill + Circular Glass Buttons (video 00:09)
                 Row(
                   children: [
                     FilledButton.icon(
-                      onPressed: () => _openItemSmart(hero),
+                      onPressed: openHero,
                       style: FilledButton.styleFrom(
                         backgroundColor: const Color(0xFFF5F5F7),
                         foregroundColor: const Color(0xFF111114),
@@ -851,9 +924,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                         ),
                       ),
                       icon: const Icon(Icons.play_arrow_rounded, size: 24),
-                      label: const Text(
-                        'Reproduzir',
-                        style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+                      label: Text(
+                        hero.isSeries ? 'Ver Episódios' : 'Ver Detalhes',
+                        style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -873,7 +946,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               ],
             ),
           ),
-          // Bottom-center Carousel Dots (exact image_48199f.jpg)
           if (pool.length > 1)
             Positioned(
               left: 0,
@@ -1216,4 +1288,29 @@ class _AppleSettingSwitchRow extends StatelessWidget {
       ),
     );
   }
+}
+
+
+class _HeroShowcaseEntry {
+  final String id;
+  final String title;
+  final String groupTitle;
+  final String? backdropUrl;
+  final String? synopsis;
+  final List<String> qualityBadges;
+  final bool isSeries;
+  final IptvItem? movieItem;
+  final SeriesShow? seriesShow;
+
+  const _HeroShowcaseEntry({
+    required this.id,
+    required this.title,
+    required this.groupTitle,
+    required this.isSeries,
+    this.backdropUrl,
+    this.synopsis,
+    this.qualityBadges = const [],
+    this.movieItem,
+    this.seriesShow,
+  });
 }
