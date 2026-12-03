@@ -9,7 +9,12 @@ import 'ui/screens/home_shell.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  MediaKit.ensureInitialized();
+
+  try {
+    MediaKit.ensureInitialized();
+  } catch (e) {
+    debugPrint('MediaKit init skipped: $e');
+  }
 
   if (Platform.isWindows) {
     await windowManager.ensureInitialized();
@@ -24,6 +29,12 @@ Future<void> main() async {
       await windowManager.show();
       await windowManager.focus();
     });
+  } else if (Platform.isAndroid) {
+    await SystemChrome.setPreferredOrientations([
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   }
 
   runApp(const ProviderScope(child: AuraTvApp()));

@@ -19,6 +19,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -181,6 +182,34 @@ class Media3BridgePlugin(private val context: Context) :
                 player?.seekTo(posMs)
                 result.success(null)
             }
+            "setVolume" -> {
+                val vol = (call.argument<Number>("volume") ?: 100.0).toFloat() / 100f
+                player?.volume = vol.coerceIn(0f, 1f)
+                result.success(null)
+            }
+            "setPlaybackSpeed" -> {
+                val spd = (call.argument<Number>("speed") ?: 1.0).toFloat()
+                player?.setPlaybackSpeed(spd.coerceIn(0.5f, 2.0f))
+                result.success(null)
+            }
+            "selectAudioTrack" -> {
+                val trackId = call.argument<String>("trackId") ?: ""
+                applyTrackSelection(trackId, C.TRACK_TYPE_AUDIO)
+                result.success(null)
+            }
+            "selectSubtitleTrack" -> {
+                val trackId = call.argument<String>("trackId") ?: ""
+                if (trackId == "no") {
+                    trackSelector?.let { sel ->
+                        sel.setParameters(
+                            sel.buildUponParameters().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        )
+                    }
+                } else {
+                    applyTrackSelection(trackId, C.TRACK_TYPE_TEXT)
+                }
+                result.success(null)
+            }
             "getCapabilities" -> {
                 result.success(queryAndroidTv14Capabilities())
             }
@@ -192,6 +221,23 @@ class Media3BridgePlugin(private val context: Context) :
             }
             else -> result.notImplemented()
         }
+    }
+
+    private fun applyTrackSelection(trackId: String, trackType: Int) {
+        val parts = trackId.split("_")
+        if (parts.size != 2) return
+        val groupIdx = parts[0].toIntOrNull() ?: return
+        val trackIdx = parts[1].toIntOrNull() ?: return
+        val p = player ?: return
+        val sel = trackSelector ?: return
+        val groups = p.currentTracks.groups
+        if (groupIdx !in 0 until groups.size) return
+        val mediaGroup = groups[groupIdx].mediaTrackGroup
+        sel.setParameters(
+            sel.buildUponParameters()
+                .setTrackTypeDisabled(trackType, false)
+                .setOverrideForType(TrackSelectionOverride(mediaGroup, listOf(trackIdx)))
+        )
     }
 
     private fun queryAndroidTv14Capabilities(): Map<String, Any> {
