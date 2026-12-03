@@ -17,15 +17,40 @@ jobs:
           java-version: '17'
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.5'
           channel: 'stable'
       - name: Bootstrap Flutter & Build Android TV 14 APK
         run: |
           if [ -f "auratv/pubspec.yaml" ]; then cd auratv; fi
-          cp -r android /tmp/android_custom
+          mkdir -p /tmp/auratv_native
+          cp android/app/src/main/AndroidManifest.xml /tmp/auratv_native/
+          cp -r android/app/src/main/kotlin /tmp/auratv_native/
+          rm -rf android
           flutter create --platforms=android --org com.auratv --project-name auratv .
-          cp -rf /tmp/android_custom/* android/
-          rm -f android/app/build.gradle
+          cp -f /tmp/auratv_native/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          rm -rf android/app/src/main/kotlin
+          cp -r /tmp/auratv_native/kotlin android/app/src/main/kotlin
+          python3 - << 'PYEOF'
+          from pathlib import Path
+          kts = Path("android/app/build.gradle.kts")
+          groovy = Path("android/app/build.gradle")
+          target = kts if kts.exists() else groovy
+          text = target.read_text(encoding="utf-8")
+          text = text.replace("minSdk = flutter.minSdkVersion", "minSdk = 26")
+          text = text.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 26")
+          text = text.replace("minSdk = 21", "minSdk = 26")
+          media3 = """
+          dependencies {
+              implementation("androidx.media3:media3-exoplayer:1.5.1")
+              implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
+              implementation("androidx.media3:media3-exoplayer-dash:1.5.1")
+              implementation("androidx.media3:media3-exoplayer-rtsp:1.5.1")
+              implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
+              implementation("androidx.media3:media3-ui:1.5.1")
+              implementation("androidx.media3:media3-common:1.5.1")
+          }
+          """
+          target.write_text(text + "\n" + media3, encoding="utf-8")
+          PYEOF
           flutter pub get
           flutter build apk --release --target-platform android-arm64
           mkdir -p "$GITHUB_WORKSPACE/dist_android"
@@ -37,12 +62,11 @@ jobs:
 
   build_windows_x64:
     name: Build Windows x64 Release
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.5'
           channel: 'stable'
       - name: Bootstrap Windows runner & Build Release
         shell: pwsh
