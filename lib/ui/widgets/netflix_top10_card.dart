@@ -194,7 +194,7 @@ class _NetflixTop10CardState extends State<NetflixTop10Card> {
                                     decoration: BoxDecoration(
                                       color: widget.rank <= 3
                                           ? AppleTvColors.liveRed.withOpacity(0.92)
-                                          : Colors.black64,
+                                          : Colors.black54,
                                       borderRadius: BorderRadius.circular(6),
                                     ),
                                     child: Text(
