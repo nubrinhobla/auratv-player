@@ -13,6 +13,7 @@ import '../../core/models/iptv_models.dart';
 import '../../core/player/aura_player_engine.dart';
 import '../../core/storage/playlist_repository.dart';
 import '../../core/theme/apple_tv_theme.dart';
+import '../widgets/tv_focusable.dart';
 
 class CinemaPlayerScreen extends ConsumerStatefulWidget {
   final IptvItem item;
@@ -338,11 +339,21 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
             _engine.setVolume(_muted ? 0 : _volume);
           } else if (k == LogicalKeyboardKey.keyR) {
             _engine.open(_currentItem);
-          } else if (k == LogicalKeyboardKey.arrowRight && !_showZappingDrawer) {
-            _engine.seek(_state.position + const Duration(seconds: 10));
-          } else if (k == LogicalKeyboardKey.arrowLeft && !_showZappingDrawer) {
-            final target = _state.position - const Duration(seconds: 10);
-            _engine.seek(target.isNegative ? Duration.zero : target);
+          } else if (k == LogicalKeyboardKey.arrowUp && !_showHud && !_showZappingDrawer) {
+            if (hasNext) _switchToIndex(_queueIndex + 1);
+          } else if (k == LogicalKeyboardKey.arrowDown && !_showHud && !_showZappingDrawer) {
+            if (hasNext) _switchToIndex(_queueIndex - 1);
+          } else if (k == LogicalKeyboardKey.arrowLeft && !_showHud && !_showZappingDrawer) {
+            if (_currentItem.contentType == MediaContentType.live) {
+              _toggleZapping();
+            } else {
+              final target = _state.position - const Duration(seconds: 10);
+              _engine.seek(target.isNegative ? Duration.zero : target);
+            }
+          } else if (k == LogicalKeyboardKey.arrowRight && !_showHud && !_showZappingDrawer) {
+            if (_currentItem.contentType != MediaContentType.live) {
+              _engine.seek(_state.position + const Duration(seconds: 10));
+            }
           }
         },
         child: Scaffold(
@@ -562,12 +573,14 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                                     final count = grouped[gName]!.length;
                                     final isSelected = _selectedZappingGroup == gName;
 
-                                    return InkWell(
-                                      borderRadius: BorderRadius.circular(12),
-                                      onTap: () => setState(() {
+                                    return TvFocusable(
+                                      autofocus: idx == 0 && _selectedZappingGroup == null,
+                                      borderRadius: 12,
+                                      focusScale: 1.03,
+                                      onActivate: () => setState(() {
                                         _selectedZappingGroup = gName;
                                       }),
-                                      child: AnimatedContainer(
+                                      builder: (_, isFocused) => AnimatedContainer(
                                         duration: const Duration(milliseconds: 160),
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 12,
@@ -700,11 +713,13 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                                 final nowProg =
                                     EpgService.currentProgram(progs, now);
 
-                                return InkWell(
-                                  borderRadius: BorderRadius.circular(14),
-                                  onTap: () =>
+                                return TvFocusable(
+                                  autofocus: idx == 0,
+                                  borderRadius: 14,
+                                  focusScale: 1.03,
+                                  onActivate: () =>
                                       _playItemFromGroup(entry, selectedItems),
-                                  child: Container(
+                                  builder: (_, isFocused) => Container(
                                     padding: const EdgeInsets.all(13),
                                     decoration: BoxDecoration(
                                       color: isPlayingNow

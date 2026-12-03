@@ -81,14 +81,135 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     );
   }
 
-  void _showAddSourceDialog() {
-    final nameCtrl = TextEditingController(text: 'Minha Lista IPTV');
-    final urlCtrl = TextEditingController();
-    final epgCtrl = TextEditingController();
-    final userCtrl = TextEditingController();
-    final passCtrl = TextEditingController();
-    final macCtrl = TextEditingController(text: '00:1A:79:00:00:01');
-    String mode = 'm3u';
+  void _showManagePlaylistsDialog() {
+    showDialog(
+      context: context,
+      builder: (ctx) => Consumer(
+        builder: (ctx, dialogRef, _) {
+          final profiles = dialogRef.watch(appStateProvider).profiles;
+          return AlertDialog(
+            backgroundColor: const Color(0xFF1C1C1E),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+            title: Row(
+              children: [
+                const Expanded(child: Text('Gerenciar Listas IPTV')),
+                FilledButton.tonalIcon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _showAddSourceDialog();
+                  },
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('Nova Lista'),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 580,
+              child: profiles.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 28),
+                      child: Text(
+                        'Nenhuma lista IPTV salva ainda. Clique em "Nova Lista" para adicionar M3U, Xtream ou Stalker/MAC.',
+                        style: TextStyle(color: Colors.white70),
+                      ),
+                    )
+                  : ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: profiles.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      itemBuilder: (_, idx) {
+                        final p = profiles[idx];
+                        return Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF26262B),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: Colors.white12),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                p.type == 'xtream'
+                                    ? Icons.dns_rounded
+                                    : p.type == 'stalker'
+                                        ? Icons.router_rounded
+                                        : Icons.playlist_play_rounded,
+                                color: AppleTvColors.hdrCyan,
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      p.name,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 15,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${p.type.toUpperCase()} • ${p.url}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.white54,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Recarregar lista',
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  ref.read(appStateProvider.notifier).reloadSavedPlaylist(p);
+                                },
+                                icon: const Icon(Icons.refresh_rounded, color: Colors.white70),
+                              ),
+                              IconButton(
+                                tooltip: 'Editar lista',
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  _showAddSourceDialog(editing: p);
+                                },
+                                icon: const Icon(Icons.edit_rounded, color: AppleTvColors.accentBlue),
+                              ),
+                              IconButton(
+                                tooltip: 'Excluir lista',
+                                onPressed: () {
+                                  ref.read(appStateProvider.notifier).deletePlaylistProfile(p.id);
+                                },
+                                icon: const Icon(Icons.delete_outline_rounded, color: AppleTvColors.liveRed),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Fechar'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  void _showAddSourceDialog({PlaylistProfile? editing}) {
+    final nameCtrl = TextEditingController(text: editing?.name ?? 'Minha Lista IPTV');
+    final urlCtrl = TextEditingController(text: editing?.url ?? '');
+    final epgCtrl = TextEditingController(text: editing?.epgUrl ?? '');
+    final userCtrl = TextEditingController(text: editing?.type == 'xtream' ? (editing?.username ?? '') : '');
+    final passCtrl = TextEditingController(text: editing?.password ?? '');
+    final macCtrl = TextEditingController(text: editing?.type == 'stalker' ? (editing?.username ?? '') : '00:1A:79:00:00:01');
+    String mode = editing?.type ?? 'm3u';
 
     showDialog(
       context: context,
@@ -96,7 +217,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         builder: (ctx, setLocal) => AlertDialog(
           backgroundColor: const Color(0xFF1C1C1E),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-          title: const Text('Adicionar Fonte IPTV'),
+          title: Text(editing != null ? 'Editar Lista IPTV' : 'Adicionar Fonte IPTV'),
           content: SizedBox(
             width: 500,
             child: Column(
@@ -170,7 +291,21 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               onPressed: () {
                 Navigator.pop(ctx);
                 final notifier = ref.read(appStateProvider.notifier);
-                if (mode == 'xtream') {
+                if (editing != null) {
+                  notifier.updatePlaylistProfile(
+                    PlaylistProfile(
+                      id: editing.id,
+                      name: nameCtrl.text.trim(),
+                      type: mode,
+                      url: urlCtrl.text.trim(),
+                      username: mode == 'xtream'
+                          ? userCtrl.text.trim()
+                          : (mode == 'stalker' ? macCtrl.text.trim().toUpperCase() : null),
+                      password: mode == 'xtream' ? passCtrl.text.trim() : null,
+                      epgUrl: mode == 'm3u' ? epgCtrl.text.trim() : editing.epgUrl,
+                    ),
+                  );
+                } else if (mode == 'xtream') {
                   notifier.addXtreamProfile(
                     name: nameCtrl.text.trim(),
                     serverUrl: urlCtrl.text.trim(),
@@ -191,7 +326,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   );
                 }
               },
-              child: const Text('Importar'),
+              child: Text(editing != null ? 'Salvar Alterações' : 'Importar'),
             ),
           ],
         ),
@@ -305,7 +440,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   playlists: appState.profiles,
                   onOpenProfiles: _openProfiles,
                   onOpenSearch: _openSearch,
-                  onAddSource: _showAddSourceDialog,
+                  onAddSource: () => appState.profiles.isEmpty ? _showAddSourceDialog() : _showManagePlaylistsDialog(),
                   onCollapse: () => setState(() => _sidebarOpen = false),
                 ),
               ),
@@ -845,9 +980,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 onTap: _openProfiles,
               ),
               _AppleSettingRow(
-                title: 'Adicionar Lista IPTV (M3U / Xtream / Stalker)',
+                title: 'Gerenciar Listas IPTV (Editar / Excluir / Adicionar)',
                 valueText: '${appState.profiles.length} lista(s)',
-                onTap: _showAddSourceDialog,
+                onTap: _showManagePlaylistsDialog,
               ),
               const Padding(
                 padding: EdgeInsets.fromLTRB(6, 22, 6, 10),

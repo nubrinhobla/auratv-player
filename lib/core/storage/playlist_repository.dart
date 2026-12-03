@@ -471,6 +471,39 @@ class AppStateNotifier extends StateNotifier<AppState> {
     }
   }
 
+  Future<void> updatePlaylistProfile(PlaylistProfile updated) async {
+    final nextProfiles = state.profiles
+        .map((p) => p.id == updated.id ? updated : p)
+        .toList();
+    await _persistProfiles(nextProfiles);
+    state = state.copyWith(
+      profiles: nextProfiles,
+      statusMessage: 'Lista "${updated.name}" atualizada. Recarregando...',
+    );
+    await reloadSavedPlaylist(updated);
+  }
+
+  Future<void> deletePlaylistProfile(String profileId) async {
+    final removed = state.profiles.where((p) => p.id == profileId).firstOrNull;
+    final nextProfiles = state.profiles.where((p) => p.id != profileId).toList();
+    await _persistProfiles(nextProfiles);
+
+    if (nextProfiles.isEmpty) {
+      state = state.copyWith(
+        profiles: nextProfiles,
+        items: _demoShowcaseItems,
+        seriesShows: _demoSeriesShows,
+        statusMessage: 'Lista "${removed?.name ?? ''}" excluída.',
+      );
+    } else {
+      state = state.copyWith(
+        profiles: nextProfiles,
+        statusMessage: 'Lista "${removed?.name ?? ''}" excluída. Recarregando lista ativa...',
+      );
+      await reloadSavedPlaylist(nextProfiles.last);
+    }
+  }
+
   void clearStatusMessage() {
     state = state.copyWith(statusMessage: null);
   }

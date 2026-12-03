@@ -46,11 +46,22 @@ class _AppleTvFocusCardState extends State<AppleTvFocusCard> {
         : (widget.item.backdropUrl ?? widget.item.logoUrl);
 
     return FocusableActionDetector(
-      onShowFocusHighlight: (v) => setState(() => _focused = v),
+      onShowFocusHighlight: (v) {
+        setState(() => _focused = v);
+        if (v) {
+          Scrollable.ensureVisible(
+            context,
+            alignment: 0.35,
+            duration: const Duration(milliseconds: 190),
+            curve: Curves.easeOutCubic,
+          );
+        }
+      },
       onShowHoverHighlight: (v) => setState(() => _hovered = v),
       shortcuts: const <ShortcutActivator, Intent>{
         SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
         SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
       },
       actions: <Type, Action<Intent>>{
         ActivateIntent: CallbackAction<ActivateIntent>(

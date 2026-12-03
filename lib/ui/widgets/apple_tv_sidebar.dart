@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../../core/models/iptv_models.dart';
 import '../../core/models/user_profile_models.dart';
@@ -236,46 +237,64 @@ class _SidebarTileState extends State<_SidebarTile> {
     final active = widget.selected || _focused;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-      child: Focus(
-        onFocusChange: (v) => setState(() => _focused = v),
-        child: MouseRegion(
-          onEnter: (_) => setState(() => _hovered = true),
-          onExit: (_) => setState(() => _hovered = false),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(13),
-            onTap: widget.onTap,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              curve: Curves.easeOutCubic,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-              decoration: BoxDecoration(
-                color: active
-                    ? const Color(0xFFF5F5F7) // Apple TV+ pure-white active pill
-                    : (_hovered ? const Color(0x1EFFFFFF) : Colors.transparent),
-                borderRadius: BorderRadius.circular(13),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    widget.icon,
-                    size: 20,
-                    color: active ? const Color(0xFF111114) : const Color(0xD8FFFFFF),
-                  ),
-                  const SizedBox(width: 13),
-                  Expanded(
-                    child: Text(
-                      widget.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                        color: active ? const Color(0xFF111114) : const Color(0xEBFFFFFF),
-                      ),
+      child: FocusableActionDetector(
+        onShowFocusHighlight: (v) {
+          setState(() => _focused = v);
+          if (v) {
+            Scrollable.ensureVisible(
+              context,
+              alignment: 0.4,
+              duration: const Duration(milliseconds: 170),
+            );
+          }
+        },
+        onShowHoverHighlight: (v) => setState(() => _hovered = v),
+        shortcuts: const <ShortcutActivator, Intent>{
+          SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
+        },
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap();
+              return null;
+            },
+          ),
+        },
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            decoration: BoxDecoration(
+              color: active
+                  ? const Color(0xFFF5F5F7)
+                  : (_hovered ? const Color(0x1EFFFFFF) : Colors.transparent),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  widget.icon,
+                  size: 20,
+                  color: active ? const Color(0xFF111114) : const Color(0xD8FFFFFF),
+                ),
+                const SizedBox(width: 13),
+                Expanded(
+                  child: Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                      color: active ? const Color(0xFF111114) : const Color(0xEBFFFFFF),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),

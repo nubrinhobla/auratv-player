@@ -3,7 +3,8 @@ import 'package:http/http.dart' as http;
 import 'iptv_http_loader.dart';
 import '../models/iptv_models.dart';
 
-/// Cliente completo da API Xtream Codes (Live, Filmes VOD, Séries e XMLTV EPG).
+/// Cliente completo da API Xtream Codes (Live, Filmes VOD, Séries/Episódios e XMLTV EPG)
+/// com parsing tolerante a tipos dinâmicos (int/String/List/Map) de painéis IPTV reais.
 class XtreamClient {
   final String baseUrl;
   final String username;
@@ -33,30 +34,59 @@ class XtreamClient {
   String get xmltvEpgUrl =>
       '$baseUrl/xmltv.php?username=${Uri.encodeComponent(username)}&password=${Uri.encodeComponent(password)}';
 
-  Future<Map<String, dynamic>> authenticate() async {
-    final res = await _http.get(_apiUri(null)).timeout(const Duration(seconds: 15));
-    if (res.statusCode != 200) {
-      throw Exception('Falha na autenticação Xtream (HTTP ${res.statusCode})');
+  static String? _safeStr(dynamic v) {
+    if (v == null) return null;
+    if (v is String) {
+      final t = v.trim();
+      return t.isEmpty ? null : t;
     }
-    return jsonDecode(res.body) as Map<String, dynamic>;
+    if (v is num) return v == 0 ? null : '$v';
+    return null;
+  }
+
+  static String? _safeDuration(dynamic v) {
+    if (v == null) return null;
+    if (v is String) {
+      final t = v.trim();
+      return t.isEmpty ? null : t;
+    }
+    if (v is num && v > 0) {
+      final mins = (v > 300 ? v / 60 : v).round();
+      return '$mins min';
+    }
+    return null;
+  }
+
+  Future<Map<String, dynamic>> authenticate() async {
+    final raw = await IptvHttpLoader.loadTextSource(_apiUri(null).toString());
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) {
+      throw Exception('Resposta inválida do servidor Xtream.');
+    }
+    return Map<String, dynamic>.from(decoded);
   }
 
   Future<List<IptvItem>> fetchLiveStreams({String preferredExt = 'ts'}) async {
-    final catsRes = await _http.get(_apiUri('get_live_categories'));
-    final streamsRes = await _http.get(_apiUri('get_live_streams'));
-
     final catMap = <String, String>{};
-    if (catsRes.statusCode == 200) {
-      for (final c in (jsonDecode(catsRes.body) as List)) {
-        catMap['${c['category_id']}'] = '${c['category_name']}';
+    try {
+      final catsRaw = await IptvHttpLoader.loadTextSource(_apiUri('get_live_categories').toString());
+      final cats = jsonDecode(catsRaw);
+      if (cats is List) {
+        for (final c in cats) {
+          if (c is Map) {
+            catMap['${c['category_id']}'] = _safeStr(c['category_name']) ?? 'TV ao Vivo';
+          }
+        }
       }
-    }
+    } catch (_) {}
 
-    if (streamsRes.statusCode != 200) return [];
-    final list = jsonDecode(streamsRes.body) as List;
-    return list.map((raw) {
-      final streamId = '${raw['stream_id']}';
-      final name = '${raw['name'] ?? 'Canal'}';
+    final streamsRaw = await IptvHttpLoader.loadTextSource(_apiUri('get_live_streams').toString());
+    final list = jsonDecode(streamsRaw);
+    if (list is! List) return [];
+
+    return list.whereType<Map>().map((raw) {
+      final streamId = '${raw['stream_id'] ?? ''}';
+      final name = _safeStr(raw['name']) ?? 'Canal $streamId';
       final catName = catMap['${raw['category_id']}'] ?? 'TV ao Vivo';
       return IptvItem(
         id: 'xt_live_$streamId',
@@ -64,70 +94,87 @@ class XtreamClient {
         streamUrl: '$baseUrl/live/$username/$password/$streamId.$preferredExt',
         groupTitle: catName,
         contentType: MediaContentType.live,
-        logoUrl: raw['stream_icon'] as String?,
-        tvgId: raw['epg_channel_id'] as String?,
+        logoUrl: _safeStr(raw['stream_icon']),
+        tvgId: _safeStr(raw['epg_channel_id']),
         catchupDays: int.tryParse('${raw['tv_archive_duration'] ?? ''}'),
       );
     }).toList();
   }
 
   Future<List<IptvItem>> fetchVodMovies() async {
-    final catsRes = await _http.get(_apiUri('get_vod_categories'));
-    final vodRes = await _http.get(_apiUri('get_vod_streams'));
-
     final catMap = <String, String>{};
-    if (catsRes.statusCode == 200) {
-      for (final c in (jsonDecode(catsRes.body) as List)) {
-        catMap['${c['category_id']}'] = '${c['category_name']}';
+    try {
+      final catsRaw = await IptvHttpLoader.loadTextSource(_apiUri('get_vod_categories').toString());
+      final cats = jsonDecode(catsRaw);
+      if (cats is List) {
+        for (final c in cats) {
+          if (c is Map) {
+            catMap['${c['category_id']}'] = _safeStr(c['category_name']) ?? 'Filmes';
+          }
+        }
       }
-    }
+    } catch (_) {}
 
-    if (vodRes.statusCode != 200) return [];
-    final list = jsonDecode(vodRes.body) as List;
-    return list.map((raw) {
-      final streamId = '${raw['stream_id']}';
-      final ext = '${raw['container_extension'] ?? 'mkv'}';
-      final name = '${raw['name'] ?? 'Filme'}';
+    final vodRaw = await IptvHttpLoader.loadTextSource(_apiUri('get_vod_streams').toString());
+    final list = jsonDecode(vodRaw);
+    if (list is! List) return [];
+
+    return list.whereType<Map>().map((raw) {
+      final streamId = '${raw['stream_id'] ?? ''}';
+      final ext = _safeStr(raw['container_extension']) ?? 'mp4';
+      final name = _safeStr(raw['name']) ?? 'Filme $streamId';
+      final icon = _safeStr(raw['stream_icon']);
       return IptvItem(
         id: 'xt_vod_$streamId',
         title: name,
         streamUrl: '$baseUrl/movie/$username/$password/$streamId.$ext',
         groupTitle: catMap['${raw['category_id']}'] ?? 'Filmes',
         contentType: MediaContentType.movie,
-        logoUrl: raw['stream_icon'] as String?,
-        backdropUrl: raw['stream_icon'] as String?,
+        logoUrl: icon,
+        backdropUrl: icon,
       );
     }).toList();
   }
 
-
   Future<List<SeriesShow>> fetchSeries({String? profileId}) async {
-    final catsRes = await _http.get(_apiUri('get_series_categories'));
-    final seriesRes = await _http.get(_apiUri('get_series'));
-
     final catMap = <String, String>{};
-    if (catsRes.statusCode == 200) {
-      for (final c in (jsonDecode(catsRes.body) as List)) {
-        catMap['${c['category_id']}'] = '${c['category_name']}';
+    try {
+      final catsRaw = await IptvHttpLoader.loadTextSource(_apiUri('get_series_categories').toString());
+      final cats = jsonDecode(catsRaw);
+      if (cats is List) {
+        for (final c in cats) {
+          if (c is Map) {
+            catMap['${c['category_id']}'] = _safeStr(c['category_name']) ?? 'Séries';
+          }
+        }
       }
-    }
+    } catch (_) {}
 
-    if (seriesRes.statusCode != 200) return [];
-    final list = jsonDecode(seriesRes.body) as List;
-    return list.map((raw) {
-      final seriesId = '${raw['series_id']}';
-      final name = '${raw['name'] ?? 'Série'}';
+    final seriesRaw = await IptvHttpLoader.loadTextSource(_apiUri('get_series').toString());
+    final list = jsonDecode(seriesRaw);
+    if (list is! List) return [];
+
+    return list.whereType<Map>().map((raw) {
+      final seriesId = '${raw['series_id'] ?? ''}';
+      final name = _safeStr(raw['name']) ?? 'Série $seriesId';
       final catName = catMap['${raw['category_id']}'] ?? 'Séries';
+      final cover = _safeStr(raw['cover']);
+      String? backdrop = cover;
+      final bp = raw['backdrop_path'];
+      if (bp is List && bp.isNotEmpty) {
+        backdrop = _safeStr(bp.first) ?? cover;
+      } else if (bp is String && bp.trim().isNotEmpty) {
+        backdrop = bp.trim();
+      }
+      final rel = _safeStr(raw['releaseDate'] ?? raw['release_date']);
       return SeriesShow(
         id: 'xt_series_$seriesId',
         title: name,
         groupTitle: catName,
-        posterUrl: raw['cover'] as String?,
-        backdropUrl: (raw['backdrop_path'] is List && (raw['backdrop_path'] as List).isNotEmpty)
-            ? '${(raw['backdrop_path'] as List).first}'
-            : raw['cover'] as String?,
-        synopsis: raw['plot'] as String?,
-        year: raw['releaseDate']?.toString().split('-').first,
+        posterUrl: cover,
+        backdropUrl: backdrop,
+        synopsis: _safeStr(raw['plot']),
+        year: rel != null ? rel.split('-').first : null,
         xtreamSeriesId: seriesId,
         sourceProfileId: profileId,
       );
@@ -151,7 +198,7 @@ class XtreamClient {
         if (ep is! Map) continue;
         final epId = '${ep['id'] ?? ''}';
         if (epId.isEmpty) continue;
-        final ext = '${ep['container_extension'] ?? 'mp4'}';
+        final ext = _safeStr(ep['container_extension']) ?? 'mp4';
         final epNum = int.tryParse('${ep['episode_num'] ?? ''}') ?? (i + 1);
         final info = ep['info'] is Map ? ep['info'] as Map : const {};
         eps.add(
@@ -159,11 +206,11 @@ class XtreamClient {
             id: 'xt_ep_$epId',
             seasonNumber: seasonNum,
             episodeNumber: epNum,
-            title: '${ep['title'] ?? 'Episódio $epNum'}',
+            title: _safeStr(ep['title']) ?? 'Episódio $epNum',
             streamUrl: '$baseUrl/series/$username/$password/$epId.$ext',
-            synopsis: info['plot'] as String?,
-            thumbnailUrl: info['movie_image'] as String?,
-            durationLabel: info['duration'] as String?,
+            synopsis: _safeStr(info['plot']),
+            thumbnailUrl: _safeStr(info['movie_image']),
+            durationLabel: _safeDuration(info['duration'] ?? info['duration_secs']),
           ),
         );
       }
@@ -186,7 +233,6 @@ class XtreamClient {
         }
       }
     } else if (episodesRaw is List) {
-      // Alguns painéis Xtream retornam `episodes` como Lista de Listas (ou lista direta)
       for (int idx = 0; idx < episodesRaw.length; idx++) {
         final entry = episodesRaw[idx];
         if (entry is List) {
