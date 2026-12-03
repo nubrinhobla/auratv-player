@@ -20,6 +20,8 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   final List<StreamSubscription> _subs = [];
   PlayerAudioVideoSettings _settings = const PlayerAudioVideoSettings(audioPassthrough: false);
 
+  bool _initialized = false;
+  bool _disposed = false;
   bool _isPlaying = false;
   bool _isBuffering = true;
   Duration _position = Duration.zero;
@@ -57,6 +59,12 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       ),
     );
 
+    _initialized = true;
+    if (_disposed) {
+      await _player.stop();
+      await _player.dispose();
+      return;
+    }
     await applySettings(settings);
     _bindListeners();
   }
@@ -222,6 +230,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
 
   @override
   Future<void> open(IptvItem item) async {
+    if (_disposed) return;
     _error = null;
     _isBuffering = true;
     _emitState();
@@ -240,6 +249,11 @@ class WindowsMpvEngine implements AuraPlayerEngine {
         Media(item.streamUrl, httpHeaders: headers),
         play: true,
       );
+      if (_disposed) {
+        await _player.setVolume(0.0);
+        await _player.stop();
+        return;
+      }
       await _player.setVolume(100.0);
     } catch (e) {
       _error = 'Falha ao abrir stream: $e';
@@ -302,13 +316,23 @@ class WindowsMpvEngine implements AuraPlayerEngine {
 
   @override
   Future<void> dispose() async {
-    for (final s in _subs) {
-      await s.cancel();
+    if (_disposed) return;
+    _disposed = true;
+    if (_initialized) {
+      try {
+        await _player.setVolume(0.0);
+        await _player.pause();
+        await _player.stop();
+        await _player.dispose();
+      } catch (_) {}
     }
-    await _player.dispose();
-    await _stateCtrl.close();
-    await _telemetryCtrl.close();
-    await _audioTracksCtrl.close();
-    await _subTracksCtrl.close();
+    for (final s in _subs) {
+      unawaited(s.cancel());
+    }
+    _subs.clear();
+    if (!_stateCtrl.isClosed) await _stateCtrl.close();
+    if (!_telemetryCtrl.isClosed) await _telemetryCtrl.close();
+    if (!_audioTracksCtrl.isClosed) await _audioTracksCtrl.close();
+    if (!_subTracksCtrl.isClosed) await _subTracksCtrl.close();
   }
 }
