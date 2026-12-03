@@ -1,0 +1,403 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../models/iptv_models.dart';
+import 'dvr_models.dart';
+import 'dvr_storage_manager.dart';
+
+/// Motor de gravação DVR robusto para Windows e Android TV 14:
+/// - Preserva 100% da qualidade original (remux/dump sem recodificação: 4K, HDR, Dolby Vision, 5.1/7.1/Atmos).
+/// - Suporta nativamente streams HLS (.m3u8) com resolução de Master Playlist + deduplicação de segmentos .ts
+///   e streams MPEG-TS diretos com reconexão automática.
+/// - No Android TV 14, ativa um Foreground Service (`dataSync`) nativo para o sistema operacional nunca
+///   interromper gravações em segundo plano.
+/// - Agendador automático integrado ao Guia EPG com margem de segurança (pre/post padding).
+class DvrController extends StateNotifier<List<DvrRecording>> {
+  static const _storageKey = 'auratv_dvr_recordings_v1';
+  static const _androidServiceChannel = MethodChannel('auratv/dvr_service');
+
+  final Map<String, _ActiveRecorderJob> _activeJobs = {};
+  Timer? _schedulerTimer;
+
+  DvrController() : super(const []) {
+    _loadSaved();
+    _schedulerTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => _tickScheduler(),
+    );
+  }
+
+  Future<void> _loadSaved() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_storageKey);
+    if (raw == null) return;
+    final list = (jsonDecode(raw) as List)
+        .map((e) => DvrRecording.fromJson(Map<String, dynamic>.from(e as Map)))
+        .map((r) => r.status == DvrStatus.recording
+            ? r.copyWith(status: DvrStatus.completed)
+            : r)
+        .toList();
+    state = list;
+  }
+
+  Future<void> _persist() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _storageKey,
+      jsonEncode(state.map((r) => r.toJson()).toList()),
+    );
+  }
+
+  bool isRecordingChannel(String channelId) => state.any(
+        (r) => r.channelId == channelId && r.status == DvrStatus.recording,
+      );
+
+  Future<DvrRecording> startInstantRecording(
+    IptvItem channel, {
+    String? programTitle,
+    Duration maxDuration = const Duration(hours: 3),
+  }) async {
+    final now = DateTime.now();
+    final rec = DvrRecording(
+      id: 'dvr_${now.millisecondsSinceEpoch}',
+      channelId: channel.id,
+      channelTitle: channel.title,
+      programTitle: programTitle ?? '${channel.title} (Ao Vivo)',
+      streamUrl: channel.streamUrl,
+      userAgent: channel.userAgent,
+      referrer: channel.referrer,
+      startTime: now,
+      endTime: now.add(maxDuration),
+      status: DvrStatus.recording,
+    );
+
+    state = [rec, ...state];
+    await _persist();
+    await _launchRecorder(rec);
+    return rec;
+  }
+
+  Future<DvrRecording> scheduleFromEpg(
+    IptvItem channel,
+    EpgProgram program,
+  ) async {
+    // Margem de segurança: inicia 1 min antes e encerra 2 min depois
+    final start = program.start.subtract(const Duration(minutes: 1));
+    final end = program.end.add(const Duration(minutes: 2));
+    final now = DateTime.now();
+    final startImmediately = !start.isAfter(now);
+
+    final rec = DvrRecording(
+      id: 'dvr_${now.millisecondsSinceEpoch}',
+      channelId: channel.id,
+      channelTitle: channel.title,
+      programTitle: program.title,
+      streamUrl: channel.streamUrl,
+      userAgent: channel.userAgent,
+      referrer: channel.referrer,
+      startTime: startImmediately ? now : start,
+      endTime: end.isAfter(now) ? end : now.add(const Duration(hours: 1)),
+      status: startImmediately ? DvrStatus.recording : DvrStatus.scheduled,
+    );
+
+    state = [rec, ...state];
+    await _persist();
+    if (startImmediately) {
+      await _launchRecorder(rec);
+    }
+    return rec;
+  }
+
+  Future<void> stopRecording(String recordingId) async {
+    final job = _activeJobs.remove(recordingId);
+    await job?.stop();
+    _updateRecord(
+      recordingId,
+      (r) => r.copyWith(status: DvrStatus.completed, endTime: DateTime.now()),
+    );
+    await _syncAndroidForegroundService();
+  }
+
+  Future<void> deleteRecording(String recordingId) async {
+    await stopRecording(recordingId);
+    final target = state.where((r) => r.id == recordingId).firstOrNull;
+    if (target?.filePath != null) {
+      final f = File(target!.filePath!);
+      if (await f.exists()) {
+        await f.delete();
+      }
+    }
+    state = state.where((r) => r.id != recordingId).toList();
+    await _persist();
+  }
+
+  void _tickScheduler() {
+    final now = DateTime.now();
+    for (final rec in state) {
+      if (rec.status == DvrStatus.scheduled && !rec.startTime.isAfter(now)) {
+        _launchRecorder(rec);
+      } else if (rec.status == DvrStatus.recording && now.isAfter(rec.endTime)) {
+        stopRecording(rec.id);
+      }
+    }
+  }
+
+  Future<void> _launchRecorder(DvrRecording rec) async {
+    if (_activeJobs.containsKey(rec.id)) return;
+
+    final dir = await _recordingsDirectory();
+    final safeName = rec.programTitle
+        .replaceAll(RegExp(r'[^a-zA-Z0-9_\- ]'), '')
+        .replaceAll(' ', '_');
+    final filePath = '${dir.path}${Platform.pathSeparator}${rec.id}_$safeName.ts';
+
+    _updateRecord(
+      rec.id,
+      (r) => r.copyWith(filePath: filePath, status: DvrStatus.recording),
+    );
+    await _syncAndroidForegroundService();
+
+    final job = _ActiveRecorderJob(
+      recording: rec.copyWith(filePath: filePath),
+      onProgress: (bytes) {
+        _updateRecord(rec.id, (r) => r.copyWith(bytesWritten: bytes));
+      },
+      onFinished: (error) {
+        _activeJobs.remove(rec.id);
+        _updateRecord(
+          rec.id,
+          (r) => r.copyWith(
+            status: error == null ? DvrStatus.completed : DvrStatus.failed,
+            errorMessage: error,
+          ),
+        );
+        _syncAndroidForegroundService();
+      },
+    );
+    _activeJobs[rec.id] = job;
+    unawaited(job.start());
+  }
+
+  Future<Directory> _recordingsDirectory() async {
+    final path = await DvrStorageManager.getActiveDvrPath();
+    final hasSpace = await DvrStorageManager.hasMinimumFreeSpace(path, minFreeMb: 500);
+    if (!hasSpace) {
+      throw Exception('Espaço insuficiente no destino DVR (< 500 MB livres).');
+    }
+    final dir = Directory(path);
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  Future<void> _syncAndroidForegroundService() async {
+    if (!Platform.isAndroid) return;
+    final activeCount = _activeJobs.length;
+    try {
+      if (activeCount > 0) {
+        await _androidServiceChannel.invokeMethod('startForeground', {
+          'title': 'AuraTV DVR Gravando',
+          'text': '$activeCount gravação(ões) ativa(s) em qualidade original',
+        });
+      } else {
+        await _androidServiceChannel.invokeMethod('stopForeground');
+      }
+    } catch (_) {}
+  }
+
+  void _updateRecord(String id, DvrRecording Function(DvrRecording) transform) {
+    state = state.map((r) => r.id == id ? transform(r) : r).toList();
+    _persist();
+  }
+
+  @override
+  void dispose() {
+    _schedulerTimer?.cancel();
+    for (final job in _activeJobs.values) {
+      job.stop();
+    }
+    super.dispose();
+  }
+}
+
+class _ActiveRecorderJob {
+  final DvrRecording recording;
+  final ValueChanged<int> onProgress;
+  final ValueChanged<String?> onFinished;
+
+  bool _cancelled = false;
+  int _bytesWritten = 0;
+  http.Client? _http;
+
+  _ActiveRecorderJob({
+    required this.recording,
+    required this.onProgress,
+    required this.onFinished,
+  });
+
+  Map<String, String> get _headers => {
+        'User-Agent': recording.userAgent ?? 'AuraTV-DVR/1.0',
+        if (recording.referrer != null && recording.referrer!.isNotEmpty)
+          'Referer': recording.referrer!,
+      };
+
+  Future<void> start() async {
+    _http = http.Client();
+    final file = File(recording.filePath!);
+    final sink = file.openWrite(mode: FileMode.writeOnlyAppend);
+
+    try {
+      final isHls = recording.streamUrl.toLowerCase().contains('.m3u8');
+      if (isHls) {
+        await _recordHlsLoop(sink);
+      } else {
+        await _recordDirectStreamLoop(sink);
+      }
+      await sink.flush();
+      await sink.close();
+      onFinished(null);
+    } catch (e) {
+      try {
+        await sink.flush();
+        await sink.close();
+      } catch (_) {}
+      if (!_cancelled) {
+        onFinished('$e');
+      }
+    } finally {
+      _http?.close();
+    }
+  }
+
+  /// Gravação nativa de HLS (.m3u8): resolve Master Playlist para a maior taxa de bits
+  /// (4K/HDR/Atmos), faz polling contínuo e grava apenas segmentos novos em ordem exata.
+  Future<void> _recordHlsLoop(IOSink sink) async {
+    Uri playlistUri = Uri.parse(recording.streamUrl);
+    final seenSegments = <String>{};
+    int lastProgressReport = 0;
+
+    while (!_cancelled && DateTime.now().isBefore(recording.endTime)) {
+      final res = await _http!
+          .get(playlistUri, headers: _headers)
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) {
+        await Future.delayed(const Duration(seconds: 3));
+        continue;
+      }
+
+      final lines = res.body.split(RegExp(r'
+?
+')).map((l) => l.trim()).toList();
+
+      // Se for Master Playlist, escolhe a variante de maior BANDWIDTH
+      if (lines.any((l) => l.startsWith('#EXT-X-STREAM-INF'))) {
+        int bestBw = -1;
+        String? bestVariant;
+        for (int i = 0; i < lines.length; i++) {
+          if (lines[i].startsWith('#EXT-X-STREAM-INF')) {
+            final bwMatch = RegExp(r'BANDWIDTH=(\d+)').firstMatch(lines[i]);
+            final bw = int.tryParse(bwMatch?.group(1) ?? '0') ?? 0;
+            if (i + 1 < lines.length && !lines[i + 1].startsWith('#')) {
+              if (bw >= bestBw) {
+                bestBw = bw;
+                bestVariant = lines[i + 1];
+              }
+            }
+          }
+        }
+        if (bestVariant != null) {
+          playlistUri = playlistUri.resolve(bestVariant);
+          continue;
+        }
+      }
+
+      int targetDurationSec = 4;
+      for (final line in lines) {
+        if (line.startsWith('#EXT-X-TARGETDURATION:')) {
+          targetDurationSec = int.tryParse(line.split(':').last) ?? 4;
+        }
+      }
+
+      final segments = lines
+          .where((l) => l.isNotEmpty && !l.startsWith('#'))
+          .map((l) => playlistUri.resolve(l).toString())
+          .toList();
+
+      for (final segUrl in segments) {
+        if (_cancelled || DateTime.now().isAfter(recording.endTime)) break;
+        if (seenSegments.contains(segUrl)) continue;
+        seenSegments.add(segUrl);
+
+        try {
+          final segRes = await _http!
+              .get(Uri.parse(segUrl), headers: _headers)
+              .timeout(const Duration(seconds: 15));
+          if (segRes.statusCode == 200 && segRes.bodyBytes.isNotEmpty) {
+            sink.add(segRes.bodyBytes);
+            _bytesWritten += segRes.bodyBytes.length;
+            if (_bytesWritten - lastProgressReport >= 256 * 1024) {
+              lastProgressReport = _bytesWritten;
+              onProgress(_bytesWritten);
+            }
+          }
+        } catch (_) {
+          // Tolera perda isolada de segmento sem derrubar a gravação
+        }
+      }
+
+      // Se a playlist marcou fim de VOD (#EXT-X-ENDLIST), encerra com sucesso
+      if (lines.any((l) => l.startsWith('#EXT-X-ENDLIST'))) break;
+
+      await Future.delayed(Duration(seconds: (targetDurationSec / 2).ceil().clamp(2, 6)));
+    }
+    onProgress(_bytesWritten);
+  }
+
+  /// Gravação direta de MPEG-TS / HTTP contínuo com reconexão automática.
+  Future<void> _recordDirectStreamLoop(IOSink sink) async {
+    int retryDelaySec = 2;
+    int lastProgressReport = 0;
+
+    while (!_cancelled && DateTime.now().isBefore(recording.endTime)) {
+      try {
+        final req = http.Request('GET', Uri.parse(recording.streamUrl));
+        req.headers.addAll(_headers);
+        final streamed = await _http!.send(req).timeout(const Duration(seconds: 20));
+        if (streamed.statusCode != 200) {
+          throw Exception('HTTP ${streamed.statusCode}');
+        }
+        retryDelaySec = 2;
+
+        await for (final chunk in streamed.stream) {
+          if (_cancelled || DateTime.now().isAfter(recording.endTime)) break;
+          sink.add(chunk);
+          _bytesWritten += chunk.length;
+          if (_bytesWritten - lastProgressReport >= 512 * 1024) {
+            lastProgressReport = _bytesWritten;
+            onProgress(_bytesWritten);
+          }
+        }
+      } catch (_) {
+        if (_cancelled) break;
+        await Future.delayed(Duration(seconds: retryDelaySec));
+        retryDelaySec = (retryDelaySec * 2).clamp(2, 15);
+      }
+    }
+    onProgress(_bytesWritten);
+  }
+
+  Future<void> stop() async {
+    _cancelled = true;
+    _http?.close();
+  }
+}
+
+final dvrControllerProvider =
+    StateNotifierProvider<DvrController, List<DvrRecording>>((ref) => DvrController());

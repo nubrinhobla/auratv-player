@@ -1,0 +1,49 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:window_manager/window_manager.dart';
+import 'core/theme/apple_tv_theme.dart';
+import 'ui/screens/home_shell.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  MediaKit.ensureInitialized();
+
+  if (Platform.isWindows) {
+    await windowManager.ensureInitialized();
+    const windowOptions = WindowOptions(
+      size: Size(1440, 840),
+      minimumSize: Size(1024, 640),
+      center: true,
+      backgroundColor: AppleTvColors.obsidian,
+      title: 'AuraTV',
+    );
+    windowManager.waitUntilReadyToShow(windowOptions, () async {
+      await windowManager.show();
+      await windowManager.focus();
+    });
+  }
+
+  runApp(const ProviderScope(child: AuraTvApp()));
+}
+
+class AuraTvApp extends StatelessWidget {
+  const AuraTvApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Shortcuts(
+      shortcuts: const <ShortcutActivator, Intent>{
+        SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
+      },
+      child: MaterialApp(
+        title: 'AuraTV',
+        debugShowCheckedModeBanner: false,
+        theme: AppleTvTheme.dark(),
+        home: const HomeShell(),
+      ),
+    );
+  }
+}

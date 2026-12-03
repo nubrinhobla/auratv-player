@@ -1,0 +1,375 @@
+enum MediaContentType { live, movie, series }
+
+enum DynamicRangeType { sdr, hdr10, hdr10Plus, hlg, dolbyVision }
+
+enum AudioSpatialFormat {
+  stereo,
+  surround51,
+  surround71,
+  dolbyDigitalPlus,
+  dolbyAtmos,
+  dolbyTrueHd,
+  dts,
+  dtsHdMa,
+}
+
+class DrmConfig {
+  final String scheme; // widevine, clearkey, playready
+  final String licenseUrl;
+  final Map<String, String> headers;
+
+  const DrmConfig({
+    required this.scheme,
+    required this.licenseUrl,
+    this.headers = const {},
+  });
+}
+
+class IptvItem {
+  final String id;
+  final String title;
+  final String streamUrl;
+  final String groupTitle;
+  final MediaContentType contentType;
+  final String? logoUrl;
+  final String? backdropUrl;
+  final String? tvgId;
+  final String? synopsis;
+  final String? userAgent;
+  final String? referrer;
+  final DrmConfig? drm;
+  final List<String> qualityBadges; // e.g., ["4K", "Dolby Vision", "Atmos"]
+  final int? catchupDays;
+  final String? catchupType; // default, append, shift, flussonic, xc
+  final String? catchupSource;
+  final String? sourceProfileId;
+
+  const IptvItem({
+    required this.id,
+    required this.title,
+    required this.streamUrl,
+    required this.groupTitle,
+    this.contentType = MediaContentType.live,
+    this.logoUrl,
+    this.backdropUrl,
+    this.tvgId,
+    this.synopsis,
+    this.userAgent,
+    this.referrer,
+    this.drm,
+    this.qualityBadges = const [],
+    this.catchupDays,
+    this.catchupType,
+    this.catchupSource,
+    this.sourceProfileId,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'streamUrl': streamUrl,
+        'groupTitle': groupTitle,
+        'contentType': contentType.name,
+        'logoUrl': logoUrl,
+        'backdropUrl': backdropUrl,
+        'tvgId': tvgId,
+        'synopsis': synopsis,
+        'userAgent': userAgent,
+        'referrer': referrer,
+        'qualityBadges': qualityBadges,
+        'catchupDays': catchupDays,
+        'catchupType': catchupType,
+        'catchupSource': catchupSource,
+        'sourceProfileId': sourceProfileId,
+      };
+
+  factory IptvItem.fromJson(Map<String, dynamic> json) => IptvItem(
+        id: json['id'] as String,
+        title: json['title'] as String,
+        streamUrl: json['streamUrl'] as String,
+        groupTitle: json['groupTitle'] as String? ?? 'Geral',
+        contentType: MediaContentType.values.firstWhere(
+          (e) => e.name == json['contentType'],
+          orElse: () => MediaContentType.live,
+        ),
+        logoUrl: json['logoUrl'] as String?,
+        backdropUrl: json['backdropUrl'] as String?,
+        tvgId: json['tvgId'] as String?,
+        synopsis: json['synopsis'] as String?,
+        userAgent: json['userAgent'] as String?,
+        referrer: json['referrer'] as String?,
+        qualityBadges: (json['qualityBadges'] as List?)?.cast<String>() ?? const [],
+        catchupDays: json['catchupDays'] as int?,
+        catchupType: json['catchupType'] as String?,
+        catchupSource: json['catchupSource'] as String?,
+        sourceProfileId: json['sourceProfileId'] as String?,
+      );
+}
+
+class EpgProgram {
+  final String channelId;
+  final String title;
+  final String? description;
+  final DateTime start;
+  final DateTime end;
+
+  const EpgProgram({
+    required this.channelId,
+    required this.title,
+    required this.start,
+    required this.end,
+    this.description,
+  });
+
+  bool isAiringAt(DateTime now) => !now.isBefore(start) && now.isBefore(end);
+
+  double progressAt(DateTime now) {
+    final total = end.difference(start).inSeconds;
+    if (total <= 0) return 0;
+    final elapsed = now.difference(start).inSeconds.clamp(0, total);
+    return elapsed / total;
+  }
+}
+
+class PlaylistProfile {
+  final String id;
+  final String name;
+  final String type; // 'm3u' or 'xtream'
+  final String url;
+  final String? username;
+  final String? password;
+  final String? epgUrl;
+
+  const PlaylistProfile({
+    required this.id,
+    required this.name,
+    required this.type,
+    required this.url,
+    this.username,
+    this.password,
+    this.epgUrl,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'type': type,
+        'url': url,
+        'username': username,
+        'password': password,
+        'epgUrl': epgUrl,
+      };
+
+  factory PlaylistProfile.fromJson(Map<String, dynamic> json) => PlaylistProfile(
+        id: json['id'] as String,
+        name: json['name'] as String,
+        type: json['type'] as String? ?? 'm3u',
+        url: json['url'] as String,
+        username: json['username'] as String?,
+        password: json['password'] as String?,
+        epgUrl: json['epgUrl'] as String?,
+      );
+}
+
+class StreamTelemetry {
+  final String videoCodec; // HEVC, AV1, H.264, VP9
+  final int width;
+  final int height;
+  final double frameRate;
+  final DynamicRangeType dynamicRange;
+  final String audioCodec; // E-AC-3 JOC, TrueHD, AC-3, DTS-HD MA, AAC
+  final int audioChannels;
+  final AudioSpatialFormat spatialFormat;
+  final bool passthroughActive;
+  final int videoBitrateKbps;
+
+  const StreamTelemetry({
+    this.videoCodec = 'HEVC',
+    this.width = 0,
+    this.height = 0,
+    this.frameRate = 0,
+    this.dynamicRange = DynamicRangeType.sdr,
+    this.audioCodec = 'AAC',
+    this.audioChannels = 2,
+    this.spatialFormat = AudioSpatialFormat.stereo,
+    this.passthroughActive = false,
+    this.videoBitrateKbps = 0,
+  });
+
+  String get resolutionLabel {
+    if (height >= 2160 || width >= 3840) return '4K UHD';
+    if (height >= 1440) return '1440p';
+    if (height >= 1080) return '1080p';
+    if (height >= 720) return '720p';
+    return height > 0 ? '${height}p' : 'Auto';
+  }
+
+  String get dynamicRangeLabel => switch (dynamicRange) {
+        DynamicRangeType.dolbyVision => 'Dolby Vision',
+        DynamicRangeType.hdr10Plus => 'HDR10+',
+        DynamicRangeType.hdr10 => 'HDR10',
+        DynamicRangeType.hlg => 'HLG',
+        DynamicRangeType.sdr => 'SDR',
+      };
+
+  String get audioLabel => switch (spatialFormat) {
+        AudioSpatialFormat.dolbyAtmos => 'Dolby Atmos',
+        AudioSpatialFormat.dolbyTrueHd => 'Dolby TrueHD 7.1',
+        AudioSpatialFormat.dtsHdMa => 'DTS-HD MA',
+        AudioSpatialFormat.dts => 'DTS 5.1',
+        AudioSpatialFormat.dolbyDigitalPlus => 'DD+ 5.1',
+        AudioSpatialFormat.surround71 => '7.1 Surround',
+        AudioSpatialFormat.surround51 => '5.1 Surround',
+        AudioSpatialFormat.stereo => '2.0 Stereo',
+      };
+}
+
+class MediaTrackOption {
+  final String id;
+  final String label;
+  final String? language;
+  final String? codec;
+  final int? channels;
+  final bool selected;
+
+  const MediaTrackOption({
+    required this.id,
+    required this.label,
+    this.language,
+    this.codec,
+    this.channels,
+    this.selected = false,
+  });
+}
+
+class PlayerAudioVideoSettings {
+  final bool audioPassthrough;
+  final bool matchContentFrameRate; // Android TV 14 Seamless Refresh Rate
+  final bool preferHardwareDecoding;
+  final bool enableDolbyVision;
+  final bool enableHdrPassthrough;
+  final bool useLibmpvFallbackOnAndroid;
+  final int bufferDurationMs;
+
+  const PlayerAudioVideoSettings({
+    this.audioPassthrough = true,
+    this.matchContentFrameRate = true,
+    this.preferHardwareDecoding = true,
+    this.enableDolbyVision = true,
+    this.enableHdrPassthrough = true,
+    this.useLibmpvFallbackOnAndroid = false,
+    this.bufferDurationMs = 15000,
+  });
+
+  PlayerAudioVideoSettings copyWith({
+    bool? audioPassthrough,
+    bool? matchContentFrameRate,
+    bool? preferHardwareDecoding,
+    bool? enableDolbyVision,
+    bool? enableHdrPassthrough,
+    bool? useLibmpvFallbackOnAndroid,
+    int? bufferDurationMs,
+  }) =>
+      PlayerAudioVideoSettings(
+        audioPassthrough: audioPassthrough ?? this.audioPassthrough,
+        matchContentFrameRate:
+            matchContentFrameRate ?? this.matchContentFrameRate,
+        preferHardwareDecoding:
+            preferHardwareDecoding ?? this.preferHardwareDecoding,
+        enableDolbyVision: enableDolbyVision ?? this.enableDolbyVision,
+        enableHdrPassthrough: enableHdrPassthrough ?? this.enableHdrPassthrough,
+        useLibmpvFallbackOnAndroid:
+            useLibmpvFallbackOnAndroid ?? this.useLibmpvFallbackOnAndroid,
+        bufferDurationMs: bufferDurationMs ?? this.bufferDurationMs,
+      );
+}
+
+
+class SeriesEpisode {
+  final String id;
+  final int seasonNumber;
+  final int episodeNumber;
+  final String title;
+  final String streamUrl;
+  final String? synopsis;
+  final String? thumbnailUrl;
+  final String? durationLabel;
+  final List<String> qualityBadges;
+
+  const SeriesEpisode({
+    required this.id,
+    required this.seasonNumber,
+    required this.episodeNumber,
+    required this.title,
+    required this.streamUrl,
+    this.synopsis,
+    this.thumbnailUrl,
+    this.durationLabel,
+    this.qualityBadges = const [],
+  });
+
+  IptvItem toPlayableItem(String showTitle, String groupTitle) => IptvItem(
+        id: id,
+        title: '$showTitle • T${seasonNumber.toString().padLeft(2, '0')}E${episodeNumber.toString().padLeft(2, '0')} — $title',
+        streamUrl: streamUrl,
+        groupTitle: groupTitle,
+        contentType: MediaContentType.series,
+        logoUrl: thumbnailUrl,
+        synopsis: synopsis,
+        qualityBadges: qualityBadges,
+      );
+}
+
+class SeriesSeason {
+  final int seasonNumber;
+  final String title;
+  final List<SeriesEpisode> episodes;
+
+  const SeriesSeason({
+    required this.seasonNumber,
+    required this.title,
+    required this.episodes,
+  });
+}
+
+class SeriesShow {
+  final String id;
+  final String title;
+  final String groupTitle;
+  final String? posterUrl;
+  final String? backdropUrl;
+  final String? synopsis;
+  final String? year;
+  final List<String> qualityBadges;
+  final List<SeriesSeason> seasons;
+  final String? xtreamSeriesId;
+  final String? sourceProfileId;
+
+  const SeriesShow({
+    required this.id,
+    required this.title,
+    required this.groupTitle,
+    this.posterUrl,
+    this.backdropUrl,
+    this.synopsis,
+    this.year,
+    this.qualityBadges = const [],
+    this.seasons = const [],
+    this.xtreamSeriesId,
+    this.sourceProfileId,
+  });
+
+  SeriesShow copyWith({List<SeriesSeason>? seasons}) => SeriesShow(
+        id: id,
+        title: title,
+        groupTitle: groupTitle,
+        posterUrl: posterUrl,
+        backdropUrl: backdropUrl,
+        synopsis: synopsis,
+        year: year,
+        qualityBadges: qualityBadges,
+        seasons: seasons ?? this.seasons,
+        xtreamSeriesId: xtreamSeriesId,
+        sourceProfileId: sourceProfileId,
+      );
+}

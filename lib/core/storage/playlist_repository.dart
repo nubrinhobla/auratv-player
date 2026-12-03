@@ -1,0 +1,577 @@
+import 'dart:convert';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import '../iptv/epg_service.dart';
+import '../iptv/m3u_parser.dart';
+import '../iptv/stalker_client.dart';
+import '../iptv/xtream_client.dart';
+import '../models/iptv_models.dart';
+import '../models/user_profile_models.dart';
+
+class AppState {
+  final List<PlaylistProfile> profiles;
+  final List<UserProfile> userProfiles;
+  final String activeUserProfileId;
+  final List<IptvItem> items;
+  final List<SeriesShow> seriesShows;
+  final Map<String, List<EpgProgram>> epgByChannel;
+  final String? activeEpgUrl;
+  final PlayerAudioVideoSettings avSettings;
+  final bool isLoading;
+  final String? statusMessage;
+
+  const AppState({
+    this.profiles = const [],
+    this.userProfiles = const [],
+    this.activeUserProfileId = 'user_main',
+    this.items = const [],
+    this.seriesShows = const [],
+    this.epgByChannel = const {},
+    this.activeEpgUrl,
+    this.avSettings = const PlayerAudioVideoSettings(),
+    this.isLoading = false,
+    this.statusMessage,
+  });
+
+  UserProfile get activeUser => userProfiles.firstWhere(
+        (u) => u.id == activeUserProfileId,
+        orElse: () => const UserProfile(
+          id: 'user_main',
+          name: 'Principal',
+          colorValue: 0xFF0A84FF,
+        ),
+      );
+
+  /// Aplica filtro parental automaticamente quando o perfil ativo é Kids.
+  List<IptvItem> get visibleItems {
+    if (!activeUser.isKids) return items;
+    return items.where((item) => !_isRestrictedForKids(item.title, item.groupTitle)).toList();
+  }
+
+  List<SeriesShow> get visibleSeries {
+    if (!activeUser.isKids) return seriesShows;
+    return seriesShows.where((s) => !_isRestrictedForKids(s.title, s.groupTitle)).toList();
+  }
+
+  List<IptvItem> get favoriteItems {
+    final favs = activeUser.favoriteIds.toSet();
+    return visibleItems.where((i) => favs.contains(i.id)).toList();
+  }
+
+  List<IptvItem> get continueWatchingItems {
+    final hist = activeUser.watchHistory;
+    final matched = visibleItems
+        .where((i) => hist[i.id]?.isResumable == true)
+        .toList()
+      ..sort((a, b) => hist[b.id]!.updatedAt.compareTo(hist[a.id]!.updatedAt));
+    return matched;
+  }
+
+  static bool _isRestrictedForKids(String title, String group) {
+    final hay = '$title $group'.toLowerCase();
+    return hay.contains('adult') ||
+        hay.contains('+18') ||
+        hay.contains('xxx') ||
+        hay.contains('terror') ||
+        hay.contains('horror');
+  }
+
+  AppState copyWith({
+    List<PlaylistProfile>? profiles,
+    List<UserProfile>? userProfiles,
+    String? activeUserProfileId,
+    List<IptvItem>? items,
+    List<SeriesShow>? seriesShows,
+    Map<String, List<EpgProgram>>? epgByChannel,
+    String? activeEpgUrl,
+    PlayerAudioVideoSettings? avSettings,
+    bool? isLoading,
+    String? statusMessage,
+  }) =>
+      AppState(
+        profiles: profiles ?? this.profiles,
+        userProfiles: userProfiles ?? this.userProfiles,
+        activeUserProfileId: activeUserProfileId ?? this.activeUserProfileId,
+        items: items ?? this.items,
+        seriesShows: seriesShows ?? this.seriesShows,
+        epgByChannel: epgByChannel ?? this.epgByChannel,
+        activeEpgUrl: activeEpgUrl ?? this.activeEpgUrl,
+        avSettings: avSettings ?? this.avSettings,
+        isLoading: isLoading ?? this.isLoading,
+        statusMessage: statusMessage,
+      );
+}
+
+class AppStateNotifier extends StateNotifier<AppState> {
+  static const _profilesKey = 'auratv_profiles_v1';
+  static const _usersKey = 'auratv_users_v1';
+  static const _activeUserKey = 'auratv_active_user_v1';
+  static const _epgUrlKey = 'auratv_epg_url_v1';
+
+  AppStateNotifier()
+      : super(
+          AppState(
+            userProfiles: _defaultUsers,
+            activeUserProfileId: _defaultUsers.first.id,
+            items: _demoShowcaseItems,
+            seriesShows: _demoSeriesShows,
+            epgByChannel: EpgService.buildDemoSchedule(
+              _demoShowcaseItems
+                  .where((i) => i.contentType == MediaContentType.live)
+                  .toList(),
+            ),
+          ),
+        ) {
+    _loadSavedState();
+  }
+
+  static const List<UserProfile> _defaultUsers = [
+    UserProfile(
+      id: 'user_main',
+      name: 'Principal',
+      colorValue: 0xFF0A84FF,
+      isKids: false,
+    ),
+    UserProfile(
+      id: 'user_kids',
+      name: 'Kids',
+      colorValue: 0xFF30D158,
+      isKids: true,
+    ),
+  ];
+
+  static const List<IptvItem> _demoShowcaseItems = [
+    IptvItem(
+      id: 'demo_cinema_4k_live',
+      tvgId: 'aura.cinema.4k',
+      title: 'Aura Cinema 4K HDR',
+      streamUrl:
+          'https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8',
+      groupTitle: 'Filmes & Séries',
+      contentType: MediaContentType.live,
+      synopsis:
+          'Canal demonstrativo 4K HDR com múltiplas faixas de áudio e suporte a catch-up.',
+      qualityBadges: ['4K', 'Dolby Vision', 'Dolby Atmos'],
+      catchupDays: 7,
+    ),
+    IptvItem(
+      id: 'demo_sports_4k_live',
+      tvgId: 'aura.sports.uhd',
+      title: 'Aura Sports UHD 60fps',
+      streamUrl: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
+      groupTitle: 'Esportes',
+      contentType: MediaContentType.live,
+      synopsis: 'Transmissão esportiva fluida em 60fps com áudio multicanal 5.1.',
+      qualityBadges: ['4K', 'HDR10', '5.1'],
+      catchupDays: 3,
+    ),
+    IptvItem(
+      id: 'demo_news_hd_live',
+      tvgId: 'aura.news.24h',
+      title: 'Aura News 24h',
+      streamUrl:
+          'https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8',
+      groupTitle: 'Notícias',
+      contentType: MediaContentType.live,
+      synopsis: 'Jornalismo contínuo ao vivo com guia de programação sincronizado.',
+      qualityBadges: ['1080p', '60fps'],
+      catchupDays: 2,
+    ),
+    IptvItem(
+      id: 'demo_apple_bipbop_4k',
+      title: 'Apple Advanced Stream (4K HEVC / HDR)',
+      streamUrl:
+          'https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8',
+      groupTitle: 'Showcase 4K & HDR',
+      contentType: MediaContentType.movie,
+      synopsis:
+          'Stream oficial de referência HLS fMP4 com múltiplas faixas de áudio e resolução adaptativa.',
+      qualityBadges: ['4K', 'HDR10', 'Multi-Áudio'],
+    ),
+    IptvItem(
+      id: 'demo_tears_of_steel',
+      title: 'Tears of Steel — Cinema Reference',
+      streamUrl:
+          'https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8',
+      groupTitle: 'Showcase 4K & HDR',
+      contentType: MediaContentType.movie,
+      synopsis:
+          'Curta cinematográfico open-source da Blender Foundation em HLS para testar fluidez e controle D-Pad.',
+      qualityBadges: ['4K', 'HLS', '5.1'],
+    ),
+  ];
+
+  static const List<SeriesShow> _demoSeriesShows = [
+    SeriesShow(
+      id: 'demo_series_horizons',
+      title: 'Horizontes em Ultra HD',
+      groupTitle: 'Séries Originais 4K',
+      year: '2026',
+      synopsis:
+          'Série demonstrativa estruturada em temporadas e episódios para validar navegação estilo Apple TV, troca automática de episódio e reprodução 4K HDR.',
+      qualityBadges: ['4K', 'Dolby Vision', 'Dolby Atmos'],
+      seasons: [
+        SeriesSeason(
+          seasonNumber: 1,
+          title: 'Temporada 1',
+          episodes: [
+            SeriesEpisode(
+              id: 'demo_ep_1_1',
+              seasonNumber: 1,
+              episodeNumber: 1,
+              title: 'O Despertar do Sinal',
+              durationLabel: '42 min',
+              synopsis: 'Primeiro episódio de referência com stream HLS fMP4 multi-áudio.',
+              streamUrl:
+                  'https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8',
+              qualityBadges: ['4K', 'HDR10', 'Atmos'],
+            ),
+            SeriesEpisode(
+              id: 'demo_ep_1_2',
+              seasonNumber: 1,
+              episodeNumber: 2,
+              title: 'Cidades de Aço',
+              durationLabel: '48 min',
+              synopsis: 'Continuação da jornada com foco em dinâmica de contraste e som 5.1.',
+              streamUrl:
+                  'https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8',
+              qualityBadges: ['4K', '5.1'],
+            ),
+          ],
+        ),
+        SeriesSeason(
+          seasonNumber: 2,
+          title: 'Temporada 2',
+          episodes: [
+            SeriesEpisode(
+              id: 'demo_ep_2_1',
+              seasonNumber: 2,
+              episodeNumber: 1,
+              title: 'Nova Frequência',
+              durationLabel: '51 min',
+              synopsis: 'Abertura da segunda temporada em 60fps fluido.',
+              streamUrl: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
+              qualityBadges: ['4K', '60fps'],
+            ),
+          ],
+        ),
+      ],
+    ),
+  ];
+
+  Future<void> _loadSavedState() async {
+    final prefs = await SharedPreferences.getInstance();
+    final rawProfiles = prefs.getString(_profilesKey);
+    final rawUsers = prefs.getString(_usersKey);
+    final activeUserId = prefs.getString(_activeUserKey);
+    final savedEpg = prefs.getString(_epgUrlKey);
+
+    List<PlaylistProfile> playlists = state.profiles;
+    if (rawProfiles != null) {
+      playlists = (jsonDecode(rawProfiles) as List)
+          .map((e) => PlaylistProfile.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    }
+
+    List<UserProfile> users = state.userProfiles;
+    if (rawUsers != null) {
+      final decoded = (jsonDecode(rawUsers) as List)
+          .map((e) => UserProfile.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+      if (decoded.isNotEmpty) users = decoded;
+    }
+
+    state = state.copyWith(
+      profiles: playlists,
+      userProfiles: users,
+      activeUserProfileId: activeUserId ?? users.first.id,
+      activeEpgUrl: savedEpg,
+    );
+  }
+
+  Future<void> selectUserProfile(String profileId) async {
+    state = state.copyWith(activeUserProfileId: profileId);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_activeUserKey, profileId);
+  }
+
+  Future<void> createUserProfile({
+    required String name,
+    required int colorValue,
+    required bool isKids,
+    String? pinCode,
+  }) async {
+    final profile = UserProfile(
+      id: 'user_${DateTime.now().millisecondsSinceEpoch}',
+      name: name,
+      colorValue: colorValue,
+      isKids: isKids,
+      pinCode: (pinCode != null && pinCode.length == 4) ? pinCode : null,
+    );
+    final updated = [...state.userProfiles, profile];
+    state = state.copyWith(
+      userProfiles: updated,
+      activeUserProfileId: profile.id,
+    );
+    await _persistUsers(updated, profile.id);
+  }
+
+  Future<void> toggleFavorite(String itemId) async {
+    final current = state.activeUser;
+    final favs = [...current.favoriteIds];
+    if (favs.contains(itemId)) {
+      favs.remove(itemId);
+    } else {
+      favs.insert(0, itemId);
+    }
+    await _updateActiveUser(current.copyWith(favoriteIds: favs));
+  }
+
+  Future<void> recordWatchProgress({
+    required String itemId,
+    required int positionMs,
+    required int durationMs,
+  }) async {
+    if (positionMs < 5000) return;
+    final current = state.activeUser;
+    final nextHist = Map<String, WatchProgress>.from(current.watchHistory);
+    final progress = WatchProgress(
+      itemId: itemId,
+      positionMs: positionMs,
+      durationMs: durationMs,
+      updatedAt: DateTime.now(),
+    );
+    if (durationMs > 0 && progress.ratio >= 0.95) {
+      nextHist.remove(itemId);
+    } else {
+      nextHist[itemId] = progress;
+    }
+    await _updateActiveUser(current.copyWith(watchHistory: nextHist));
+  }
+
+  Future<void> _updateActiveUser(UserProfile updatedUser) async {
+    final updatedList = state.userProfiles
+        .map((u) => u.id == updatedUser.id ? updatedUser : u)
+        .toList();
+    state = state.copyWith(userProfiles: updatedList);
+    await _persistUsers(updatedList, state.activeUserProfileId);
+  }
+
+  Future<void> _persistUsers(List<UserProfile> users, String activeId) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_usersKey, jsonEncode(users.map((u) => u.toJson()).toList()));
+    await prefs.setString(_activeUserKey, activeId);
+  }
+
+  Future<void> loadEpgFromUrl(String url) async {
+    state = state.copyWith(isLoading: true, statusMessage: 'Baixando guia XMLTV...');
+    try {
+      final parsed = await EpgService.fetchAndParse(url);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_epgUrlKey, url);
+      state = state.copyWith(
+        epgByChannel: parsed,
+        activeEpgUrl: url,
+        isLoading: false,
+        statusMessage: 'EPG atualizado (${parsed.length} canais sincronizados).',
+      );
+    } catch (e) {
+      state = state.copyWith(isLoading: false, statusMessage: 'Erro ao carregar EPG: $e');
+    }
+  }
+
+  Future<void> addM3uPlaylist(String name, String url, {String? epgUrl}) async {
+    state = state.copyWith(isLoading: true, statusMessage: 'Carregando lista M3U...');
+    try {
+      final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 25));
+      if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
+      final parsed = M3uParser.parse(res.body);
+      final groupedSeries = _groupM3uSeries(parsed);
+
+      final profile = PlaylistProfile(
+        id: 'm3u_${DateTime.now().millisecondsSinceEpoch}',
+        name: name,
+        type: 'm3u',
+        url: url,
+        epgUrl: epgUrl,
+      );
+      final updatedProfiles = [...state.profiles, profile];
+      await _persistProfiles(updatedProfiles);
+
+      state = state.copyWith(
+        profiles: updatedProfiles,
+        items: [...parsed, ..._demoShowcaseItems],
+        seriesShows: [...groupedSeries, ..._demoSeriesShows],
+        isLoading: false,
+        statusMessage: '${parsed.length} itens importados de $name.',
+      );
+
+      if (epgUrl != null && epgUrl.trim().isNotEmpty) {
+        await loadEpgFromUrl(epgUrl.trim());
+      }
+    } catch (e) {
+      state = state.copyWith(isLoading: false, statusMessage: 'Erro ao carregar M3U: $e');
+    }
+  }
+
+  Future<void> addXtreamProfile({
+    required String name,
+    required String serverUrl,
+    required String username,
+    required String password,
+  }) async {
+    state = state.copyWith(isLoading: true, statusMessage: 'Conectando ao servidor Xtream...');
+    try {
+      final profileId = 'xt_${DateTime.now().millisecondsSinceEpoch}';
+      final client = XtreamClient(
+        serverUrl: serverUrl,
+        username: username,
+        password: password,
+      );
+      await client.authenticate();
+      final live = await client.fetchLiveStreams();
+      final vod = await client.fetchVodMovies();
+      final series = await client.fetchSeries(profileId: profileId);
+
+      final profile = PlaylistProfile(
+        id: profileId,
+        name: name,
+        type: 'xtream',
+        url: serverUrl,
+        username: username,
+        password: password,
+        epgUrl: client.xmltvEpgUrl,
+      );
+      final updatedProfiles = [...state.profiles, profile];
+      await _persistProfiles(updatedProfiles);
+
+      state = state.copyWith(
+        profiles: updatedProfiles,
+        items: [...live, ...vod, ..._demoShowcaseItems],
+        seriesShows: [...series, ..._demoSeriesShows],
+        isLoading: false,
+        statusMessage: '${live.length} canais, ${vod.length} filmes e ${series.length} séries carregados.',
+      );
+
+      await loadEpgFromUrl(client.xmltvEpgUrl);
+    } catch (e) {
+      state = state.copyWith(isLoading: false, statusMessage: 'Erro Xtream: $e');
+    }
+  }
+
+  Future<void> addStalkerPortal({
+    required String name,
+    required String portalUrl,
+    required String macAddress,
+  }) async {
+    state = state.copyWith(isLoading: true, statusMessage: 'Autenticando portal Stalker/MAC...');
+    try {
+      final client = StalkerClient(portalUrl: portalUrl, macAddress: macAddress);
+      await client.handshake();
+      final live = await client.fetchLiveChannels();
+
+      final profile = PlaylistProfile(
+        id: 'stk_${DateTime.now().millisecondsSinceEpoch}',
+        name: name,
+        type: 'stalker',
+        url: portalUrl,
+        username: macAddress.trim().toUpperCase(),
+      );
+      final updatedProfiles = [...state.profiles, profile];
+      await _persistProfiles(updatedProfiles);
+
+      state = state.copyWith(
+        profiles: updatedProfiles,
+        items: [...live, ..._demoShowcaseItems],
+        isLoading: false,
+        statusMessage: '${live.length} canais carregados do portal Stalker.',
+      );
+    } catch (e) {
+      state = state.copyWith(isLoading: false, statusMessage: 'Erro Stalker/MAC: $e');
+    }
+  }
+
+  Future<SeriesShow> loadSeriesSeasonsIfNeeded(SeriesShow show) async {
+    if (show.seasons.isNotEmpty || show.xtreamSeriesId == null) return show;
+    final profile = state.profiles.firstWhere(
+      (p) => p.id == show.sourceProfileId && p.type == 'xtream',
+      orElse: () => const PlaylistProfile(id: '', name: '', type: '', url: ''),
+    );
+    if (profile.url.isEmpty || profile.username == null || profile.password == null) {
+      return show;
+    }
+
+    final client = XtreamClient(
+      serverUrl: profile.url,
+      username: profile.username!,
+      password: profile.password!,
+    );
+    final seasons = await client.fetchSeriesSeasons(show.xtreamSeriesId!);
+    final updated = show.copyWith(seasons: seasons);
+    state = state.copyWith(
+      seriesShows: state.seriesShows.map((s) => s.id == show.id ? updated : s).toList(),
+    );
+    return updated;
+  }
+
+  List<SeriesShow> _groupM3uSeries(List<IptvItem> parsed) {
+    final epRegex = RegExp(r'^(.*?)\s+[ST](\d{1,2})E(\d{1,2})', caseSensitive: false);
+    final byShow = <String, Map<int, List<SeriesEpisode>>>{};
+    final meta = <String, IptvItem>{};
+
+    for (final item in parsed.where((i) => i.contentType == MediaContentType.series)) {
+      final m = epRegex.firstMatch(item.title);
+      final showName = m != null ? m.group(1)!.trim() : item.title;
+      final seasonNum = m != null ? (int.tryParse(m.group(2)!) ?? 1) : 1;
+      final epNum = m != null ? (int.tryParse(m.group(3)!) ?? 1) : 1;
+      meta.putIfAbsent(showName, () => item);
+      byShow.putIfAbsent(showName, () => {}).putIfAbsent(seasonNum, () => []).add(
+            SeriesEpisode(
+              id: item.id,
+              seasonNumber: seasonNum,
+              episodeNumber: epNum,
+              title: item.title,
+              streamUrl: item.streamUrl,
+              thumbnailUrl: item.logoUrl,
+              qualityBadges: item.qualityBadges,
+            ),
+          );
+    }
+
+    return byShow.entries.map((entry) {
+      final base = meta[entry.key]!;
+      final seasons = entry.value.entries
+          .map((se) => SeriesSeason(
+                seasonNumber: se.key,
+                title: 'Temporada ${se.key}',
+                episodes: se.value..sort((a, b) => a.episodeNumber.compareTo(b.episodeNumber)),
+              ))
+          .toList()
+        ..sort((a, b) => a.seasonNumber.compareTo(b.seasonNumber));
+      return SeriesShow(
+        id: 'm3u_show_${entry.key.hashCode}',
+        title: entry.key,
+        groupTitle: base.groupTitle,
+        posterUrl: base.logoUrl,
+        qualityBadges: base.qualityBadges,
+        seasons: seasons,
+      );
+    }).toList();
+  }
+
+  void updateAvSettings(PlayerAudioVideoSettings next) {
+    state = state.copyWith(avSettings: next);
+  }
+
+  Future<void> _persistProfiles(List<PlaylistProfile> profiles) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _profilesKey,
+      jsonEncode(profiles.map((p) => p.toJson()).toList()),
+    );
+  }
+}
+
+final appStateProvider =
+    StateNotifierProvider<AppStateNotifier, AppState>((ref) => AppStateNotifier());
