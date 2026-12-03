@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../iptv/epg_service.dart';
+import '../iptv/iptv_http_loader.dart';
 import '../iptv/m3u_parser.dart';
 import '../iptv/stalker_client.dart';
 import '../iptv/xtream_client.dart';
@@ -300,6 +302,9 @@ class AppStateNotifier extends StateNotifier<AppState> {
       activeUserProfileId: activeUserId ?? users.first.id,
       activeEpgUrl: savedEpg,
     );
+    if (playlists.isNotEmpty) {
+      await reloadSavedPlaylist(playlists.last);
+    }
   }
 
   Future<void> selectUserProfile(String profileId) async {
@@ -394,21 +399,38 @@ class AppStateNotifier extends StateNotifier<AppState> {
   }
 
   Future<void> addM3uPlaylist(String name, String url, {String? epgUrl}) async {
-    state = state.copyWith(isLoading: true, statusMessage: 'Carregando lista M3U...');
+    final cleanName = name.trim().isEmpty ? 'Lista IPTV' : name.trim();
+    final cleanUrl = url.trim();
+    state = state.copyWith(
+      isLoading: true,
+      statusMessage: 'Baixando lista "$cleanName"...',
+    );
     try {
-      final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 25));
-      if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
-      final parsed = M3uParser.parse(res.body);
-      final groupedSeries = _groupM3uSeries(parsed);
+      final rawText = await IptvHttpLoader.loadTextSource(cleanUrl);
+      state = state.copyWith(
+        isLoading: true,
+        statusMessage: 'Processando canais e filmes...',
+      );
 
+      final parsed = await compute(_parseM3uIsolate, rawText);
+      if (parsed.isEmpty) {
+        throw Exception(
+          'Nenhum canal encontrado. Verifique se o link é uma lista M3U/M3U8 válida (começa com #EXTM3U ou #EXTINF).',
+        );
+      }
+
+      final groupedSeries = _groupM3uSeries(parsed);
       final profile = PlaylistProfile(
         id: 'm3u_${DateTime.now().millisecondsSinceEpoch}',
-        name: name,
+        name: cleanName,
         type: 'm3u',
-        url: url,
-        epgUrl: epgUrl,
+        url: cleanUrl,
+        epgUrl: (epgUrl != null && epgUrl.trim().isNotEmpty) ? epgUrl.trim() : null,
       );
-      final updatedProfiles = [...state.profiles, profile];
+      final updatedProfiles = [
+        ...state.profiles.where((p) => p.url != cleanUrl),
+        profile,
+      ];
       await _persistProfiles(updatedProfiles);
 
       state = state.copyWith(
@@ -416,15 +438,41 @@ class AppStateNotifier extends StateNotifier<AppState> {
         items: [...parsed, ..._demoShowcaseItems],
         seriesShows: [...groupedSeries, ..._demoSeriesShows],
         isLoading: false,
-        statusMessage: '${parsed.length} itens importados de $name.',
+        statusMessage: '${parsed.length} itens carregados de "$cleanName"!',
       );
 
       if (epgUrl != null && epgUrl.trim().isNotEmpty) {
         await loadEpgFromUrl(epgUrl.trim());
       }
     } catch (e) {
-      state = state.copyWith(isLoading: false, statusMessage: 'Erro ao carregar M3U: $e');
+      state = state.copyWith(
+        isLoading: false,
+        statusMessage: 'Erro ao carregar M3U: $e',
+      );
     }
+  }
+
+  Future<void> reloadSavedPlaylist(PlaylistProfile profile) async {
+    if (profile.type == 'xtream' && profile.username != null && profile.password != null) {
+      await addXtreamProfile(
+        name: profile.name,
+        serverUrl: profile.url,
+        username: profile.username!,
+        password: profile.password!,
+      );
+    } else if (profile.type == 'stalker' && profile.username != null) {
+      await addStalkerPortal(
+        name: profile.name,
+        portalUrl: profile.url,
+        macAddress: profile.username!,
+      );
+    } else {
+      await addM3uPlaylist(profile.name, profile.url, epgUrl: profile.epgUrl);
+    }
+  }
+
+  void clearStatusMessage() {
+    state = state.copyWith(statusMessage: null);
   }
 
   Future<void> addXtreamProfile({
@@ -587,3 +635,8 @@ class AppStateNotifier extends StateNotifier<AppState> {
 
 final appStateProvider =
     StateNotifierProvider<AppStateNotifier, AppState>((ref) => AppStateNotifier());
+
+
+List<IptvItem> _parseM3uIsolate(String content) {
+  return M3uParser.parse(content);
+}

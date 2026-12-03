@@ -27,6 +27,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   int _tabIndex = 0;
   int _heroIndex = 0;
   bool _sidebarOpen = true;
+  String _selectedCategory = 'Todas';
 
   static const _navItems = [
     SidebarNavItem('Início', Icons.play_circle_outline_rounded, 0),
@@ -110,7 +111,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     labelText: switch (mode) {
                       'xtream' => 'URL do Servidor (ex: http://servidor.com:8080)',
                       'stalker' => 'URL do Portal Stalker (ex: http://portal.com/c/)',
-                      _ => 'URL da Lista M3U8',
+                      _ => 'URL M3U/M3U8 ou arquivo local (ex: C:\\lista.m3u)',
                     },
                   ),
                 ),
@@ -271,6 +272,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     setState(() {
                       _tabIndex = i;
                       _heroIndex = 0;
+                      _selectedCategory = 'Todas';
                     });
                   },
                   activeUser: appState.activeUser,
@@ -282,7 +284,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 ),
               ),
 
-            if (appState.isLoading)
+            if (appState.isLoading || (appState.statusMessage != null && appState.statusMessage!.isNotEmpty))
               Positioned(
                 bottom: 24,
                 right: 32,
@@ -291,18 +293,53 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   child: BackdropFilter(
                     filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
                     child: Container(
+                      constraints: const BoxConstraints(maxWidth: 520),
                       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                      color: const Color(0xCC1C1C1E),
+                      decoration: BoxDecoration(
+                        color: (appState.statusMessage ?? '').startsWith('Erro')
+                            ? const Color(0xE07A1C1C)
+                            : const Color(0xDD1C1C1E),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: Colors.white24),
+                      ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          if (appState.isLoading) ...[
+                            const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            ),
+                            const SizedBox(width: 12),
+                          ] else ...[
+                            Icon(
+                              (appState.statusMessage ?? '').startsWith('Erro')
+                                  ? Icons.error_outline_rounded
+                                  : Icons.check_circle_outline_rounded,
+                              size: 18,
+                              color: Colors.white,
+                            ),
+                            const SizedBox(width: 10),
+                          ],
+                          Flexible(
+                            child: Text(
+                              appState.statusMessage ?? 'Sincronizando...',
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 13.5, color: Colors.white),
+                            ),
                           ),
-                          const SizedBox(width: 12),
-                          Text(appState.statusMessage ?? 'Sincronizando...'),
+                          if (!appState.isLoading) ...[
+                            const SizedBox(width: 10),
+                            IconButton(
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(),
+                              onPressed: () =>
+                                  ref.read(appStateProvider.notifier).clearStatusMessage(),
+                              icon: const Icon(Icons.close_rounded, size: 17, color: Colors.white70),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -446,15 +483,49 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           ),
         ],
 
-        // Category Shelves from user playlists
-        for (final entry in byGroup.entries) ...[
-          _ShelfHeader(entry.key, leftPad),
+        // Filtro rápido de categorias (ideal para listas M3U grandes com dezenas de grupos)
+        if (byGroup.length > 1)
+          Padding(
+            padding: EdgeInsets.fromLTRB(leftPad, 22, 48, 4),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final cat in ['Todas', ...byGroup.keys.take(40)])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(cat),
+                        selected: _selectedCategory == cat,
+                        onSelected: (_) => setState(() => _selectedCategory = cat),
+                        selectedColor: const Color(0xFFF5F5F7),
+                        backgroundColor: const Color(0xFF1C1C1E),
+                        labelStyle: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: _selectedCategory == cat
+                              ? const Color(0xFF111114)
+                              : Colors.white70,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+
+        // Category Shelves (limitado para manter 60fps mesmo em listas com 50.000+ itens)
+        for (final entry in byGroup.entries
+            .where((e) => _selectedCategory == 'Todas' || e.key == _selectedCategory)
+            .take(18)) ...[
+          _ShelfHeader('${entry.key} (${entry.value.length})', leftPad),
           SizedBox(
             height: 226,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 8),
-              itemCount: entry.value.length,
+              itemCount: _selectedCategory == 'Todas'
+                  ? entry.value.take(35).length
+                  : entry.value.length,
               separatorBuilder: (_, __) => const SizedBox(width: 22),
               itemBuilder: (_, idx) {
                 final it = entry.value[idx];
