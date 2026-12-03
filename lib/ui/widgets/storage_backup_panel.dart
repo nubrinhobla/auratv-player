@@ -48,7 +48,7 @@ class _StorageAndBackupPanelState extends State<StorageAndBackupPanel> {
         content: TextField(
           controller: ctrl,
           decoration: const InputDecoration(
-            labelText: 'Caminho (ex: D:\AuraTV_DVR)',
+            labelText: 'Caminho (ex: D:\\AuraTV_DVR)',
           ),
         ),
         actions: [

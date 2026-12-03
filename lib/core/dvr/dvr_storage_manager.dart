@@ -95,12 +95,12 @@ class DvrStorageManager {
       // Detecta unidades montadas (D:\ até Z:\) no Windows para HDs externos e partições
       for (int code = 68; code <= 90; code++) {
         final letter = String.fromCharCode(code);
-        final root = Directory('$letter:\');
+        final root = Directory('$letter:\\');
         if (await root.exists()) {
           volumes.add(
             StorageVolumeInfo(
               label: 'Unidade $letter: (HD / USB)',
-              path: '$letter:\AuraTV_Recordings',
+              path: '$letter:\\AuraTV_Recordings',
               freeBytes: 0,
               totalBytes: 0,
               isExternal: true,

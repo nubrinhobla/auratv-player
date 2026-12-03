@@ -292,9 +292,7 @@ class _ActiveRecorderJob {
         continue;
       }
 
-      final lines = res.body.split(RegExp(r'
-?
-')).map((l) => l.trim()).toList();
+      final lines = res.body.split(RegExp(r'\r?\n')).map((l) => l.trim()).toList();
 
       // Se for Master Playlist, escolhe a variante de maior BANDWIDTH
       if (lines.any((l) => l.startsWith('#EXT-X-STREAM-INF'))) {

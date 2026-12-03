@@ -6,9 +6,7 @@ class M3uParser {
   static final RegExp _attrRegex = RegExp(r'([a-zA-Z0-9_-]+)="([^"]*)"');
 
   static List<IptvItem> parse(String content) {
-    final lines = content.split(RegExp(r'
-?
-'));
+    final lines = content.split(RegExp(r'\r?\n'));
     final items = <IptvItem>[];
 
     Map<String, String> attrs = {};
