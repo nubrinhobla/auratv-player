@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- Android TV 14 / Google TV Leanback declarations -->
+    <!-- Android TV 14 / Google TV / Android TV for PC declarations -->
     <uses-feature
         android:name="android.software.leanback"
         android:required="false" />
@@ -23,6 +23,11 @@
         android:hardwareAccelerated="true"
         android:usesCleartextTraffic="true">
 
+        <!-- Desativa Impeller Vulkan no Android para evitar crash em drivers Mesa/Intel/AMD/NVIDIA do Android TV para PC -->
+        <meta-data
+            android:name="io.flutter.embedding.android.EnableImpeller"
+            android:value="false" />
+
         <service
             android:name="com.auratv.player.DvrForegroundService"
             android:exported="false"
@@ -33,7 +38,7 @@
             android:exported="true"
             android:launchMode="singleTop"
             android:theme="@style/LaunchTheme"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true"
             android:windowSoftInputMode="adjustResize">
