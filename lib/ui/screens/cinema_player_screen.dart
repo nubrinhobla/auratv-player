@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import '../../core/dvr/dvr_models.dart';
 import '../../core/dvr/dvr_recording_service.dart';
 import '../../core/iptv/epg_service.dart';
@@ -15,12 +16,16 @@ class CinemaPlayerScreen extends ConsumerStatefulWidget {
   final IptvItem item;
   final List<IptvItem> queueItems;
   final int initialQueueIndex;
+  final String? preferredAudioLang;
+  final String? preferredSubtitleLang;
 
   const CinemaPlayerScreen({
     super.key,
     required this.item,
     this.queueItems = const [],
     this.initialQueueIndex = 0,
+    this.preferredAudioLang,
+    this.preferredSubtitleLang,
   });
 
   @override
@@ -40,6 +45,8 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
 
   bool _showHud = true;
   bool _showZappingDrawer = false;
+  bool _showTechHud = false;
+  bool _appliedLangPrefs = false;
   late MediaContentType _zappingType;
   String? _selectedZappingGroup;
 
@@ -84,6 +91,20 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     }));
     _subs.add(_engine.audioTracksStream.listen((a) {
       if (mounted) setState(() => _audioTracks = a);
+      if (!_appliedLangPrefs && a.isNotEmpty && widget.preferredAudioLang != null && widget.preferredAudioLang != 'Automático') {
+        final target = widget.preferredAudioLang!.toLowerCase();
+        final match = a.where((t) {
+          final hay = '${t.label} ${t.language ?? ''}'.toLowerCase();
+          if (target.contains('portugu')) return hay.contains('por') || hay.contains('pt') || hay.contains('bra');
+          if (target.contains('ingl')) return hay.contains('eng') || hay.contains('en');
+          if (target.contains('espanh')) return hay.contains('spa') || hay.contains('es');
+          return false;
+        }).firstOrNull;
+        if (match != null) {
+          _appliedLangPrefs = true;
+          _engine.selectAudioTrack(match.id);
+        }
+      }
     }));
     _subs.add(_engine.subtitleTracksStream.listen((s) {
       if (mounted) setState(() => _subTracks = s);
@@ -292,6 +313,8 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
             if (hasNext) _switchToIndex(_queueIndex - 1);
           } else if (k == LogicalKeyboardKey.keyC) {
             _toggleZapping();
+          } else if (k == LogicalKeyboardKey.keyI) {
+            setState(() => _showTechHud = !_showTechHud);
           } else if (k == LogicalKeyboardKey.arrowRight && !_showZappingDrawer) {
             _engine.seek(_state.position + const Duration(seconds: 10));
           } else if (k == LogicalKeyboardKey.arrowLeft && !_showZappingDrawer) {
@@ -753,12 +776,15 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     required bool isSeries,
   }) {
     final epg = ref.watch(appStateProvider).epgByChannel;
+    final now = DateTime.now();
     final progs = EpgService.programsForChannel(_currentItem, epg);
-    final nowProg = EpgService.currentProgram(progs, DateTime.now());
-    final nextProg = EpgService.nextProgram(progs, DateTime.now());
-    final subtitle = nowProg != null
-        ? 'Agora: ${nowProg.title}${nextProg != null ? '  •  A seguir: ${nextProg.title}' : ''}'
-        : '${_currentItem.groupTitle} • ${_engine.engineName}';
+    final nowProg = EpgService.currentProgram(progs, now);
+    final nextProg = EpgService.nextProgram(progs, now);
+    final timeFmt = DateFormat('HH:mm');
+    final isLive = _currentItem.contentType == MediaContentType.live;
+    final resDimensions = (_telemetry.width > 0 && _telemetry.height > 0)
+        ? '${_telemetry.width}×${_telemetry.height}'
+        : _telemetry.resolutionLabel;
 
     return Container(
       decoration: const BoxDecoration(
@@ -766,107 +792,297 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            Color(0xCC000000),
+            Color(0xD8000000),
+            Color(0x28000000),
             Colors.transparent,
-            Colors.transparent,
-            Color(0xE0000000),
+            Color(0x40000000),
+            Color(0xE8000000),
           ],
+          stops: [0.0, 0.22, 0.48, 0.76, 1.0],
         ),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 32),
+      padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 26),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // TOP BAR — Estilo O3IPTV + Apple TV+ (Logo + Título + AO VIVO + Telemetria sofisticada + Relógio)
           Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               IconButton.filledTonal(
                 onPressed: _exitPlayer,
                 style: IconButton.styleFrom(
-                  backgroundColor: AppleTvColors.glassFill,
+                  backgroundColor: const Color(0x30FFFFFF),
                   foregroundColor: Colors.white,
                 ),
                 icon: const Icon(Icons.arrow_back_rounded),
               ),
-              const SizedBox(width: 18),
+              const SizedBox(width: 14),
+              if (_currentItem.logoUrl != null && _currentItem.logoUrl!.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(right: 14),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      width: 48,
+                      height: 48,
+                      color: const Color(0x33FFFFFF),
+                      child: Image.network(
+                        _currentItem.logoUrl!,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) =>
+                            const Icon(Icons.tv_rounded, color: Colors.white54),
+                      ),
+                    ),
+                  ),
+                ),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      _currentItem.title,
-                      style: Theme.of(context).textTheme.headlineMedium,
-                      overflow: TextOverflow.ellipsis,
+                    Row(
+                      children: [
+                        if (isLive)
+                          Container(
+                            margin: const EdgeInsets.only(right: 10),
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: AppleTvColors.liveRed,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.circle, size: 7, color: Colors.white),
+                                SizedBox(width: 5),
+                                Text(
+                                  'AO VIVO',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.6,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        Flexible(
+                          child: Text(
+                            _currentItem.title,
+                            style: const TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.4,
+                              color: Colors.white,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
                     ),
+                    const SizedBox(height: 3),
                     Text(
-                      subtitle,
+                      nowProg != null
+                          ? '${timeFmt.format(nowProg.start)}–${timeFmt.format(nowProg.end)}  ${nowProg.title}${nextProg != null ? '   •   A seguir: ${nextProg.title}' : ''}'
+                          : _currentItem.groupTitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium,
+                      style: const TextStyle(fontSize: 13, color: Color(0xB8FFFFFF)),
                     ),
                   ],
                 ),
               ),
-              Wrap(
-                spacing: 8,
-                children: [
-                  _HudChip(_telemetry.resolutionLabel, AppleTvColors.glassFillFocused),
-                  _HudChip(_telemetry.videoCodec, AppleTvColors.glassFill),
-                  if (_telemetry.dynamicRange != DynamicRangeType.sdr)
-                    _HudChip(
-                      _telemetry.dynamicRangeLabel,
-                      _telemetry.dynamicRange == DynamicRangeType.dolbyVision
-                          ? AppleTvColors.dolbyGold
-                          : AppleTvColors.hdrCyan,
+              const SizedBox(width: 16),
+              // Barra de Telemetria O3IPTV (vidro escuro elegante, alto contraste)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xA614161D),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0x28FFFFFF)),
                     ),
-                  _HudChip(
-                    _telemetry.audioLabel,
-                    _telemetry.spatialFormat == AudioSpatialFormat.dolbyAtmos
-                        ? AppleTvColors.atmosPurple
-                        : AppleTvColors.glassFillFocused,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _TelemetryBadge(
+                          icon: Icons.hd_outlined,
+                          text: resDimensions,
+                          accent: AppleTvColors.hdrCyan,
+                        ),
+                        const _TelemetryDivider(),
+                        _TelemetryBadge(
+                          icon: Icons.memory_rounded,
+                          text: _telemetry.videoCodec,
+                          accent: Colors.white70,
+                        ),
+                        if (_telemetry.dynamicRange != DynamicRangeType.sdr) ...[
+                          const _TelemetryDivider(),
+                          _TelemetryBadge(
+                            icon: Icons.hdr_on_rounded,
+                            text: _telemetry.dynamicRangeLabel,
+                            accent: _telemetry.dynamicRange == DynamicRangeType.dolbyVision
+                                ? AppleTvColors.dolbyGold
+                                : AppleTvColors.hdrCyan,
+                          ),
+                        ],
+                        const _TelemetryDivider(),
+                        _TelemetryBadge(
+                          icon: Icons.surround_sound_rounded,
+                          text: '${_telemetry.audioCodec} · ${_telemetry.audioLabel}',
+                          accent: _telemetry.spatialFormat == AudioSpatialFormat.dolbyAtmos
+                              ? AppleTvColors.atmosPurple
+                              : const Color(0xFF30D158),
+                        ),
+                        const _TelemetryDivider(),
+                        Text(
+                          timeFmt.format(now),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                  if (_telemetry.passthroughActive)
-                    const _HudChip('PASSTHROUGH', AppleTvColors.accentBlue),
-                ],
+                ),
               ),
             ],
           ),
+
+          // Card técnico flutuante opcional (tecla I ou botão Info)
+          if (_showTechHud)
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: Align(
+                alignment: Alignment.topRight,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                    child: Container(
+                      width: 340,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: const Color(0xC8101218),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0x2BFFFFFF)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'INFORMAÇÕES TÉCNICAS DO STREAM',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                              color: AppleTvColors.hdrCyan,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          _TechRow('Resolução', '$resDimensions (${_telemetry.resolutionLabel})'),
+                          _TechRow('Codec de Vídeo', _telemetry.videoCodec),
+                          _TechRow('Alcance Dinâmico', _telemetry.dynamicRangeLabel),
+                          _TechRow('Áudio', '${_telemetry.audioCodec} • ${_telemetry.audioChannels} canais (${_telemetry.audioLabel})'),
+                          _TechRow('Passthrough', _telemetry.passthroughActive ? 'Ativo' : 'PCM Automático'),
+                          _TechRow('Motor', _engine.engineName),
+                          _TechRow('Grupo', _currentItem.groupTitle),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
           const Spacer(),
+
+          // BOTTOM DOCK — O3IPTV + Apple TV+ Glass Control Bar
           ClipRRect(
-            borderRadius: BorderRadius.circular(24),
+            borderRadius: BorderRadius.circular(22),
             child: BackdropFilter(
               filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
+                padding: const EdgeInsets.fromLTRB(22, 14, 22, 14),
                 decoration: BoxDecoration(
-                  color: const Color(0x40141720),
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: AppleTvColors.glassBorder),
+                  color: const Color(0xB812141B),
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: const Color(0x28FFFFFF)),
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (_state.duration.inSeconds > 0)
-                      Slider(
-                        value: _state.position.inMilliseconds
-                            .clamp(0, _state.duration.inMilliseconds)
-                            .toDouble(),
-                        max: _state.duration.inMilliseconds.toDouble(),
-                        activeColor: Colors.white,
-                        inactiveColor: Colors.white24,
-                        onChanged: (ms) =>
-                            _engine.seek(Duration(milliseconds: ms.toInt())),
+                    // Para TV ao Vivo: mostra barra de progresso do programa EPG em vez de "00:00"
+                    if (isLive && nowProg != null) ...[
+                      Row(
+                        children: [
+                          Text(
+                            timeFmt.format(nowProg.start),
+                            style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(99),
+                              child: LinearProgressIndicator(
+                                value: nowProg.progressAt(now),
+                                minHeight: 5,
+                                backgroundColor: Colors.white12,
+                                color: AppleTvColors.accentBlue,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Text(
+                            timeFmt.format(nowProg.end),
+                            style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+                          ),
+                        ],
                       ),
+                      const SizedBox(height: 10),
+                    ] else if (!isLive && _state.duration.inSeconds > 0) ...[
+                      Row(
+                        children: [
+                          Text(
+                            _formatDuration(_state.position),
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                          Expanded(
+                            child: Slider(
+                              value: _state.position.inMilliseconds
+                                  .clamp(0, _state.duration.inMilliseconds)
+                                  .toDouble(),
+                              max: _state.duration.inMilliseconds.toDouble(),
+                              activeColor: Colors.white,
+                              inactiveColor: Colors.white24,
+                              onChanged: (ms) =>
+                                  _engine.seek(Duration(milliseconds: ms.toInt())),
+                            ),
+                          ),
+                          Text(
+                            '-${_formatDuration(_state.duration - _state.position)}',
+                            style: const TextStyle(fontSize: 12, color: Colors.white70),
+                          ),
+                        ],
+                      ),
+                    ],
                     Row(
                       children: [
                         TextButton.icon(
                           onPressed: _toggleZapping,
-                          icon: const Icon(Icons.menu_open_rounded, color: Colors.white),
+                          icon: const Icon(Icons.menu_open_rounded, color: Colors.white, size: 20),
                           label: const Text(
-                            'Grupos / Zapping (C)',
+                            'Grupos (C)',
                             style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 6),
                         if (hasNext)
                           IconButton(
                             tooltip: isSeries ? 'Episódio anterior' : 'Canal anterior (CH-)',
@@ -875,7 +1091,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                             onPressed: () => _switchToIndex(_queueIndex - 1),
                           ),
                         IconButton(
-                          iconSize: 34,
+                          iconSize: 36,
                           color: Colors.white,
                           icon: Icon(
                             _state.isPlaying
@@ -892,13 +1108,8 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                             icon: const Icon(Icons.skip_next_rounded),
                             onPressed: () => _switchToIndex(_queueIndex + 1),
                           ),
-                        const SizedBox(width: 8),
-                        Text(
-                          _formatDuration(_state.position),
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
                         const Spacer(),
-                        if (_currentItem.contentType == MediaContentType.live)
+                        if (isLive)
                           Builder(
                             builder: (_) {
                               final recordings = ref.watch(dvrControllerProvider);
@@ -921,6 +1132,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                                       ? Icons.stop_circle_rounded
                                       : Icons.fiber_manual_record_rounded,
                                   color: AppleTvColors.liveRed,
+                                  size: 18,
                                 ),
                                 label: Text(
                                   activeRec != null
@@ -934,6 +1146,14 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                               );
                             },
                           ),
+                        IconButton(
+                          tooltip: 'Informações Técnicas (I)',
+                          onPressed: () => setState(() => _showTechHud = !_showTechHud),
+                          icon: Icon(
+                            Icons.info_outline_rounded,
+                            color: _showTechHud ? AppleTvColors.hdrCyan : Colors.white70,
+                          ),
+                        ),
                         IconButton(
                           tooltip: 'Favorito',
                           onPressed: () => ref
@@ -953,19 +1173,17 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                                     .favoriteIds
                                     .contains(_currentItem.id)
                                 ? AppleTvColors.liveRed
-                                : Colors.white,
+                                : Colors.white70,
                           ),
                         ),
-                        const SizedBox(width: 4),
                         TextButton.icon(
                           onPressed: () => _showTrackSelector(isAudio: true),
-                          icon: const Icon(Icons.surround_sound_rounded, color: Colors.white),
+                          icon: const Icon(Icons.surround_sound_rounded, color: Colors.white, size: 19),
                           label: const Text('Áudio', style: TextStyle(color: Colors.white)),
                         ),
-                        const SizedBox(width: 8),
                         TextButton.icon(
                           onPressed: () => _showTrackSelector(isAudio: false),
-                          icon: const Icon(Icons.closed_caption_rounded, color: Colors.white),
+                          icon: const Icon(Icons.closed_caption_rounded, color: Colors.white, size: 19),
                           label: const Text('Legendas', style: TextStyle(color: Colors.white)),
                         ),
                       ],
@@ -1050,6 +1268,89 @@ class _HudChip extends StatelessWidget {
           letterSpacing: 0.4,
           color: Colors.white,
         ),
+      ),
+    );
+  }
+}
+
+
+class _TelemetryBadge extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  final Color accent;
+
+  const _TelemetryBadge({
+    required this.icon,
+    required this.text,
+    required this.accent,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 15, color: accent),
+        const SizedBox(width: 5),
+        Text(
+          text,
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFFF5F5F7),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TelemetryDivider extends StatelessWidget {
+  const _TelemetryDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 10),
+      width: 1,
+      height: 14,
+      color: const Color(0x33FFFFFF),
+    );
+  }
+}
+
+class _TechRow extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _TechRow(this.label, this.value);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 122,
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 12, color: Colors.white54),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

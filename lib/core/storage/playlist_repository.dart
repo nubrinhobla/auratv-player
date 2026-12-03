@@ -576,31 +576,60 @@ class AppStateNotifier extends StateNotifier<AppState> {
   }
 
   List<SeriesShow> _groupM3uSeries(List<IptvItem> parsed) {
-    final epRegex = RegExp(r'^(.*?)\s+[ST](\d{1,2})E(\d{1,2})', caseSensitive: false);
+    final patterns = [
+      RegExp(r'^(.*?)[\s\-|]+?[ST](\d{1,2})\s*E(\d{1,3})', caseSensitive: false),
+      RegExp(r'^(.*?)[\s\-|]+?(\d{1,2})x(\d{1,3})', caseSensitive: false),
+      RegExp(r'^(.*?)[\s\-|]+?EP\.?\s*(\d{1,3})', caseSensitive: false),
+    ];
+
     final byShow = <String, Map<int, List<SeriesEpisode>>>{};
     final meta = <String, IptvItem>{};
 
     for (final item in parsed.where((i) => i.contentType == MediaContentType.series)) {
-      final m = epRegex.firstMatch(item.title);
-      final showName = m != null ? m.group(1)!.trim() : item.title;
-      final seasonNum = m != null ? (int.tryParse(m.group(2)!) ?? 1) : 1;
-      final epNum = m != null ? (int.tryParse(m.group(3)!) ?? 1) : 1;
-      meta.putIfAbsent(showName, () => item);
-      byShow.putIfAbsent(showName, () => {}).putIfAbsent(seasonNum, () => []).add(
-            SeriesEpisode(
-              id: item.id,
-              seasonNumber: seasonNum,
-              episodeNumber: epNum,
-              title: item.title,
-              streamUrl: item.streamUrl,
-              thumbnailUrl: item.logoUrl,
-              qualityBadges: item.qualityBadges,
-            ),
-          );
+      String showName = item.title;
+      int seasonNum = 1;
+      int epNum = 1;
+      bool matched = false;
+
+      for (int pIdx = 0; pIdx < patterns.length; pIdx++) {
+        final m = patterns[pIdx].firstMatch(item.title);
+        if (m != null) {
+          showName = m.group(1)!.replaceAll(RegExp(r'[\-\|:]+$'), '').trim();
+          if (pIdx < 2) {
+            seasonNum = int.tryParse(m.group(2)!) ?? 1;
+            epNum = int.tryParse(m.group(3)!) ?? 1;
+          } else {
+            seasonNum = 1;
+            epNum = int.tryParse(m.group(2)!) ?? 1;
+          }
+          matched = true;
+          break;
+        }
+      }
+
+      if (!matched || showName.isEmpty) {
+        showName = item.title.trim();
+      }
+
+      final key = '${item.groupTitle}::$showName';
+      meta.putIfAbsent(key, () => item);
+      final epList = byShow.putIfAbsent(key, () => {}).putIfAbsent(seasonNum, () => []);
+      epList.add(
+        SeriesEpisode(
+          id: item.id,
+          seasonNumber: seasonNum,
+          episodeNumber: matched ? epNum : (epList.length + 1),
+          title: item.title,
+          streamUrl: item.streamUrl,
+          thumbnailUrl: item.logoUrl,
+          qualityBadges: item.qualityBadges,
+        ),
+      );
     }
 
     return byShow.entries.map((entry) {
       final base = meta[entry.key]!;
+      final cleanTitle = entry.key.split('::').last;
       final seasons = entry.value.entries
           .map((se) => SeriesSeason(
                 seasonNumber: se.key,
@@ -611,13 +640,45 @@ class AppStateNotifier extends StateNotifier<AppState> {
         ..sort((a, b) => a.seasonNumber.compareTo(b.seasonNumber));
       return SeriesShow(
         id: 'm3u_show_${entry.key.hashCode}',
-        title: entry.key,
+        title: cleanTitle,
         groupTitle: base.groupTitle,
         posterUrl: base.logoUrl,
+        backdropUrl: base.backdropUrl ?? base.logoUrl,
         qualityBadges: base.qualityBadges,
         seasons: seasons,
       );
     }).toList();
+  }
+
+  /// Normaliza título de filme para localizar automaticamente outras versões/formatos
+  /// do MESMO filme em toda a lista IPTV (ex: 4K, FHD, Dublado, Legendado, H265).
+  static String normalizeMovieKey(String rawTitle) {
+    var s = rawTitle.toLowerCase();
+    // Remove tags entre colchetes/parênteses como [4K], (2024), (LEG), [L], [HDR]
+    s = s.replaceAll(RegExp(r'\[[^\]]*\]|\([^)]*\)'), ' ');
+    // Remove marcadores comuns de formato/áudio/qualidade
+    s = s.replaceAll(
+      RegExp(
+        r'\b(4k|uhd|2160p|fhd|1080p|hd|720p|sd|h265|h264|hevc|hdr10\+?|hdr|dolby|vision|atmos|5\.1|7\.1|dublado|dub|legendado|leg|dual|cam|ts|web-dl|bluray|nacional)\b',
+        caseSensitive: false,
+      ),
+      ' ',
+    );
+    s = s.replaceAll(RegExp(r'[^a-z0-9áàâãéêíóôõúç]+'), ' ').trim();
+    return s;
+  }
+
+  List<IptvItem> findMovieVariants(IptvItem movie) {
+    final targetKey = normalizeMovieKey(movie.title);
+    if (targetKey.length < 2) return [movie];
+    final matches = state.visibleItems.where((candidate) {
+      if (candidate.contentType != MediaContentType.movie) return false;
+      return normalizeMovieKey(candidate.title) == targetKey;
+    }).toList();
+    if (!matches.any((m) => m.id == movie.id)) {
+      matches.insert(0, movie);
+    }
+    return matches;
   }
 
   void updateAvSettings(PlayerAudioVideoSettings next) {

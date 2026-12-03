@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'iptv_http_loader.dart';
 import '../models/iptv_models.dart';
 
 /// Cliente completo da API Xtream Codes (Live, Filmes VOD, Séries e XMLTV EPG).
@@ -134,11 +135,10 @@ class XtreamClient {
   }
 
   Future<List<SeriesSeason>> fetchSeriesSeasons(String seriesId) async {
-    final res = await _http
-        .get(_apiUri('get_series_info', {'series_id': seriesId}))
-        .timeout(const Duration(seconds: 20));
-    if (res.statusCode != 200) return [];
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final rawBody = await IptvHttpLoader.loadTextSource(
+      _apiUri('get_series_info', {'series_id': seriesId}).toString(),
+    );
+    final data = jsonDecode(rawBody) as Map<String, dynamic>;
     final episodesMap = data['episodes'];
     if (episodesMap is! Map) return [];
 

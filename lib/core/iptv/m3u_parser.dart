@@ -1,9 +1,13 @@
 import '../models/iptv_models.dart';
 
-/// Parser completo de listas M3U/M3U8 compatível com #EXTINF, #EXTVLCOPT
-/// (User-Agent/Referrer), #KODIPROP (DRM Widevine/ClearKey) e detecção de badges 4K/HDR/Atmos.
+/// Parser completo de listas M3U/M3U8 compatível com #EXTINF, #EXTVLCOPT,
+/// #KODIPROP (DRM), catchup/catchup-source e classificação precisa de Canais, Filmes e Séries.
 class M3uParser {
   static final RegExp _attrRegex = RegExp(r'([a-zA-Z0-9_-]+)="([^"]*)"');
+  static final RegExp _episodeInTitleRegex = RegExp(
+    r'(\b[ST]\d{1,2}\s*E\d{1,3}\b|\b\d{1,2}x\d{1,3}\b|\bEP\.?\s*\d{1,3}\b|\bTEMPORADA\s*\d{1,2}\b)',
+    caseSensitive: false,
+  );
 
   static List<IptvItem> parse(String content) {
     final lines = content.split(RegExp(r'\r?\n'));
@@ -47,7 +51,7 @@ class M3uParser {
         final group = attrs['group-title']?.isNotEmpty == true
             ? attrs['group-title']!
             : 'TV ao Vivo';
-        final type = _inferContentType(line, group);
+        final type = _inferContentType(line, itemTitle, group);
         final badges = _inferBadges(itemTitle, group);
 
         items.add(
@@ -85,18 +89,30 @@ class M3uParser {
     return items;
   }
 
-  static MediaContentType _inferContentType(String url, String group) {
+  static MediaContentType _inferContentType(String url, String title, String group) {
     final lowerUrl = url.toLowerCase();
     final lowerGroup = group.toLowerCase();
-    if (lowerUrl.contains('/series/') || lowerGroup.contains('série') || lowerGroup.contains('series')) {
+
+    if (lowerUrl.contains('/series/') ||
+        _episodeInTitleRegex.hasMatch(title) ||
+        lowerGroup.contains('série') ||
+        lowerGroup.contains('serie') ||
+        lowerGroup.contains('novela') ||
+        lowerGroup.contains('anime') ||
+        lowerGroup.contains('dorama')) {
       return MediaContentType.series;
     }
+
     if (lowerUrl.contains('/movie/') ||
         lowerUrl.endsWith('.mkv') ||
         lowerUrl.endsWith('.mp4') ||
+        lowerUrl.endsWith('.avi') ||
         lowerGroup.contains('filme') ||
         lowerGroup.contains('vod') ||
-        lowerGroup.contains('movie')) {
+        lowerGroup.contains('movie') ||
+        lowerGroup.contains('lançamento') ||
+        lowerGroup.contains('lancamento') ||
+        lowerGroup.contains('cinema')) {
       return MediaContentType.movie;
     }
     return MediaContentType.live;
@@ -105,8 +121,14 @@ class M3uParser {
   static List<String> _inferBadges(String title, String group) {
     final hay = '$title $group'.toUpperCase();
     final badges = <String>[];
-    if (hay.contains('4K') || hay.contains('UHD') || hay.contains('2160')) badges.add('4K');
-    if (hay.contains('DV') || hay.contains('DOLBY VISION')) badges.add('Dolby Vision');
+    if (hay.contains('4K') || hay.contains('UHD') || hay.contains('2160')) {
+      badges.add('4K');
+    } else if (hay.contains('FHD') || hay.contains('1080')) {
+      badges.add('FHD');
+    } else if (hay.contains('HD') || hay.contains('720')) {
+      badges.add('HD');
+    }
+    if (hay.contains('DOLBY VISION') || hay.contains('[DV]')) badges.add('Dolby Vision');
     if (hay.contains('HDR10+')) {
       badges.add('HDR10+');
     } else if (hay.contains('HDR')) {
@@ -117,6 +139,11 @@ class M3uParser {
       badges.add('7.1');
     } else if (hay.contains('5.1')) {
       badges.add('5.1');
+    }
+    if (hay.contains('LEG') || hay.contains('LEGENDADO') || hay.contains('[L]')) {
+      badges.add('Legendado');
+    } else if (hay.contains('DUB') || hay.contains('DUBLADO')) {
+      badges.add('Dublado');
     }
     return badges;
   }

@@ -8,7 +8,9 @@ import '../../core/theme/apple_tv_theme.dart';
 import '../widgets/apple_tv_focus_card.dart';
 import '../widgets/apple_tv_sidebar.dart';
 import '../widgets/storage_backup_panel.dart';
+import 'category_browser_screen.dart';
 import 'cinema_player_screen.dart';
+import 'movie_detail_screen.dart';
 import 'dvr_library_screen.dart';
 import 'epg_timeline_screen.dart';
 import 'global_search_screen.dart';
@@ -46,6 +48,16 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     );
   }
 
+  void _openItemSmart(IptvItem item) {
+    if (item.contentType == MediaContentType.movie) {
+      Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: item)),
+      );
+      return;
+    }
+    _openPlayer(item);
+  }
+
   void _openSeries(SeriesShow show) {
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => SeriesDetailScreen(show: show)),
@@ -56,7 +68,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => GlobalSearchScreen(
-          onPlayItem: _openPlayer,
+          onPlayItem: _openItemSmart,
           onOpenSeries: _openSeries,
         ),
       ),
@@ -207,9 +219,23 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               child: AnimatedPadding(
                 duration: const Duration(milliseconds: 240),
                 curve: Curves.easeOutCubic,
-                padding: EdgeInsets.only(left: _sidebarOpen && _tabIndex >= 4 ? 266 : 0),
+                padding: EdgeInsets.only(left: _sidebarOpen && _tabIndex >= 1 ? 266 : 0),
                 child: switch (_tabIndex) {
-                  3 => _buildSeriesCatalogView(appState),
+                  1 => CategoryBrowserScreen(
+                      contentType: MediaContentType.live,
+                      onSelectItem: _openItemSmart,
+                      onSelectSeries: _openSeries,
+                    ),
+                  2 => CategoryBrowserScreen(
+                      contentType: MediaContentType.movie,
+                      onSelectItem: _openItemSmart,
+                      onSelectSeries: _openSeries,
+                    ),
+                  3 => CategoryBrowserScreen(
+                      contentType: MediaContentType.series,
+                      onSelectItem: _openItemSmart,
+                      onSelectSeries: _openSeries,
+                    ),
                   4 => EpgTimelineScreen(onPlayChannel: _openPlayer),
                   5 => DvrLibraryScreen(onPlayRecording: _openPlayer),
                   6 => const MultiViewScreen(),
@@ -392,7 +418,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   item: it,
                   watchProgressRatio: appState.activeUser.watchHistory[it.id]?.ratio,
                   isFavorite: appState.activeUser.favoriteIds.contains(it.id),
-                  onSelect: () => _openPlayer(it),
+                  onSelect: () => _openItemSmart(it),
                 );
               },
             ),
@@ -416,7 +442,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   width: 224,
                   height: 306,
                   isPortraitPoster: true,
-                  onSelect: () => _openPlayer(it),
+                  onSelect: () => _openItemSmart(it),
                 );
               },
             ),
@@ -439,7 +465,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   item: it,
                   rankNumber: idx + 1,
                   isFavorite: appState.activeUser.favoriteIds.contains(it.id),
-                  onSelect: () => _openPlayer(it),
+                  onSelect: () => _openItemSmart(it),
                 );
               },
             ),
@@ -533,7 +559,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   item: it,
                   watchProgressRatio: appState.activeUser.watchHistory[it.id]?.ratio,
                   isFavorite: appState.activeUser.favoriteIds.contains(it.id),
-                  onSelect: () => _openPlayer(it),
+                  onSelect: () => _openItemSmart(it),
                 );
               },
             ),
@@ -661,7 +687,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 Row(
                   children: [
                     FilledButton.icon(
-                      onPressed: () => _openPlayer(hero),
+                      onPressed: () => _openItemSmart(hero),
                       style: FilledButton.styleFrom(
                         backgroundColor: const Color(0xFFF5F5F7),
                         foregroundColor: const Color(0xFF111114),
