@@ -23,8 +23,9 @@ jobs:
         run: |
           if [ -f "auratv/pubspec.yaml" ]; then cd auratv; fi
           cp -r android /tmp/android_custom
-          flutter create --platforms=android --org com.auratv .
+          flutter create --platforms=android --org com.auratv --project-name auratv .
           cp -rf /tmp/android_custom/* android/
+          rm -f android/app/build.gradle
           flutter pub get
           flutter build apk --release --target-platform android-arm64
           mkdir -p "$GITHUB_WORKSPACE/dist_android"
@@ -47,9 +48,13 @@ jobs:
         shell: pwsh
         run: |
           if (Test-Path "auratv/pubspec.yaml") { Set-Location auratv }
-          flutter create --platforms=windows --org com.auratv .
+          flutter config --enable-windows-desktop
+          flutter create --platforms=windows --org com.auratv --project-name auratv .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter pub get
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter build windows --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "$env:GITHUB_WORKSPACE/AuraTV-Windows-x64.zip" -Force
       - uses: actions/upload-artifact@v4
         with:
