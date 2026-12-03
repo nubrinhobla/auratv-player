@@ -19,6 +19,7 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
   late SeriesShow _show;
   int _selectedSeasonIdx = 0;
   bool _loading = false;
+  String? _loadError;
 
   @override
   void initState() {
@@ -30,15 +31,32 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
   }
 
   Future<void> _loadSeasons() async {
-    setState(() => _loading = true);
-    final updated = await ref
-        .read(appStateProvider.notifier)
-        .loadSeriesSeasonsIfNeeded(_show);
-    if (mounted) {
-      setState(() {
-        _show = updated;
-        _loading = false;
-      });
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
+    try {
+      final updated = await ref
+          .read(appStateProvider.notifier)
+          .loadSeriesSeasonsIfNeeded(_show);
+      if (mounted) {
+        setState(() {
+          _show = updated;
+          if (updated.seasons.isEmpty) {
+            _loadError = 'O servidor não retornou episódios para esta série.';
+          }
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loadError = 'Não foi possível carregar os episódios: $e';
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _loading = false);
+      }
     }
   }
 
@@ -60,89 +78,135 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final seasons = _show.seasons;
-    final activeSeason =
-        seasons.isNotEmpty ? seasons[_selectedSeasonIdx.clamp(0, seasons.length - 1)] : null;
+    final activeSeason = seasons.isNotEmpty
+        ? seasons[_selectedSeasonIdx.clamp(0, seasons.length - 1)]
+        : null;
+    final bgUrl = _show.backdropUrl ?? _show.posterUrl;
 
     return Scaffold(
       backgroundColor: AppleTvColors.obsidian,
       body: CustomScrollView(
         slivers: [
           SliverToBoxAdapter(
-            child: Container(
-              height: 410,
-              decoration: const BoxDecoration(
-                gradient: RadialGradient(
-                  center: Alignment(0.35, -0.4),
-                  radius: 1.35,
-                  colors: [
-                    Color(0xFF202B48),
-                    Color(0xFF0C101B),
-                    AppleTvColors.obsidian,
-                  ],
-                ),
-              ),
-              padding: const EdgeInsets.fromLTRB(48, 36, 48, 32),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+            child: SizedBox(
+              height: 420,
+              child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  IconButton.filledTonal(
-                    onPressed: () => Navigator.of(context).pop(),
-                    style: IconButton.styleFrom(
-                      backgroundColor: AppleTvColors.glassFill,
-                      foregroundColor: Colors.white,
+                  if (bgUrl != null && bgUrl.isNotEmpty)
+                    Image.network(
+                      bgUrl,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                     ),
-                    icon: const Icon(Icons.arrow_back_rounded),
-                  ),
-                  const Spacer(),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      if (_show.year != null) _MetaPill(_show.year!),
-                      _MetaPill('${seasons.length} Temporada(s)'),
-                      ..._show.qualityBadges.map(_MetaPill.new),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Text(_show.title, style: Theme.of(context).textTheme.displayMedium),
-                  const SizedBox(height: 10),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 680),
-                    child: Text(
-                      _show.synopsis ?? 'Assista em máxima qualidade 4K HDR com áudio espacial.',
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium,
+                  Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Color(0x70000000),
+                          Color(0xB8080A10),
+                          AppleTvColors.obsidian,
+                        ],
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 22),
-                  if (activeSeason != null && activeSeason.episodes.isNotEmpty)
-                    FilledButton.icon(
-                      onPressed: () => _playEpisode(activeSeason, 0),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppleTvColors.textPrimary,
-                        foregroundColor: AppleTvColors.obsidian,
-                        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(48, 32, 48, 30),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        IconButton.filledTonal(
+                          onPressed: () => Navigator.of(context).pop(),
+                          style: IconButton.styleFrom(
+                            backgroundColor: Colors.white12,
+                            foregroundColor: Colors.white,
+                          ),
+                          icon: const Icon(Icons.arrow_back_rounded),
                         ),
-                      ),
-                      icon: const Icon(Icons.play_arrow_rounded, size: 24),
-                      label: Text(
-                        'Assistir T${activeSeason.seasonNumber} E${activeSeason.episodes.first.episodeNumber}',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
+                        const Spacer(),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            if (_show.year != null && _show.year!.isNotEmpty)
+                              _MetaPill(_show.year!),
+                            _MetaPill('${seasons.length} Temporada(s)'),
+                            ..._show.qualityBadges.map(_MetaPill.new),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Text(_show.title, style: Theme.of(context).textTheme.displayMedium),
+                        const SizedBox(height: 10),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 700),
+                          child: Text(
+                            _show.synopsis ??
+                                'Assista em máxima qualidade 4K HDR com áudio espacial.',
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                        ),
+                        const SizedBox(height: 22),
+                        if (activeSeason != null && activeSeason.episodes.isNotEmpty)
+                          FilledButton.icon(
+                            onPressed: () => _playEpisode(activeSeason, 0),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFFF5F5F7),
+                              foregroundColor: const Color(0xFF111114),
+                              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(13),
+                              ),
+                            ),
+                            icon: const Icon(Icons.play_arrow_rounded, size: 24),
+                            label: Text(
+                              'Assistir T${activeSeason.seasonNumber} E${activeSeason.episodes.first.episodeNumber}',
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                      ],
                     ),
+                  ),
                 ],
               ),
             ),
           ),
           if (_loading)
             const SliverFillRemaining(
-              child: Center(child: CircularProgressIndicator()),
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator(color: Colors.white),
+                    SizedBox(height: 14),
+                    Text('Carregando temporadas e episódios...'),
+                  ],
+                ),
+              ),
             )
           else if (seasons.isEmpty)
-            const SliverFillRemaining(
-              child: Center(child: Text('Nenhum episódio encontrado para esta série.')),
+            SliverFillRemaining(
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _loadError ?? 'Nenhum episódio encontrado para esta série.',
+                      style: const TextStyle(color: Colors.white70, fontSize: 15),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    if (_show.xtreamSeriesId != null)
+                      FilledButton.icon(
+                        onPressed: _loadSeasons,
+                        icon: const Icon(Icons.refresh_rounded),
+                        label: const Text('Tentar novamente'),
+                      ),
+                  ],
+                ),
+              ),
             )
           else ...[
             SliverToBoxAdapter(
@@ -150,18 +214,19 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                 padding: const EdgeInsets.fromLTRB(48, 8, 48, 20),
                 child: Wrap(
                   spacing: 10,
+                  runSpacing: 8,
                   children: [
                     for (int i = 0; i < seasons.length; i++)
                       ChoiceChip(
-                        label: Text(seasons[i].title),
+                        label: Text('${seasons[i].title} (${seasons[i].episodes.length})'),
                         selected: i == _selectedSeasonIdx,
                         onSelected: (_) => setState(() => _selectedSeasonIdx = i),
-                        selectedColor: AppleTvColors.textPrimary,
+                        selectedColor: const Color(0xFFF5F5F7),
                         backgroundColor: AppleTvColors.elevatedCard,
                         labelStyle: TextStyle(
                           fontWeight: FontWeight.w600,
                           color: i == _selectedSeasonIdx
-                              ? AppleTvColors.obsidian
+                              ? const Color(0xFF111114)
                               : AppleTvColors.textSecondary,
                         ),
                       ),
@@ -174,7 +239,7 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
               sliver: SliverGrid(
                 gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                   maxCrossAxisExtent: 360,
-                  mainAxisExtent: 190,
+                  mainAxisExtent: 196,
                   crossAxisSpacing: 22,
                   mainAxisSpacing: 22,
                 ),

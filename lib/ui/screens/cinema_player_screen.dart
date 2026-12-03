@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:window_manager/window_manager.dart';
 import '../../core/dvr/dvr_models.dart';
 import '../../core/dvr/dvr_recording_service.dart';
 import '../../core/iptv/epg_service.dart';
@@ -46,6 +48,11 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   bool _showHud = true;
   bool _showZappingDrawer = false;
   bool _showTechHud = false;
+  bool _isFullscreen = false;
+  int _aspectMode = 0; // 0: Ajustar, 1: Preencher, 2: Esticar
+  double _volume = 100;
+  bool _muted = false;
+  double _speed = 1.0;
   bool _appliedLangPrefs = false;
   late MediaContentType _zappingType;
   String? _selectedZappingGroup;
@@ -188,6 +195,13 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     });
   }
 
+  Future<void> _toggleFullscreen() async {
+    if (!Platform.isWindows) return;
+    _isFullscreen = !_isFullscreen;
+    await windowManager.setFullScreen(_isFullscreen);
+    if (mounted) setState(() {});
+  }
+
   void _toggleZapping() {
     setState(() {
       _showZappingDrawer = !_showZappingDrawer;
@@ -315,6 +329,15 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
             _toggleZapping();
           } else if (k == LogicalKeyboardKey.keyI) {
             setState(() => _showTechHud = !_showTechHud);
+          } else if (k == LogicalKeyboardKey.keyA) {
+            setState(() => _aspectMode = (_aspectMode + 1) % 3);
+          } else if (k == LogicalKeyboardKey.keyF && Platform.isWindows) {
+            _toggleFullscreen();
+          } else if (k == LogicalKeyboardKey.keyM) {
+            setState(() => _muted = !_muted);
+            _engine.setVolume(_muted ? 0 : _volume);
+          } else if (k == LogicalKeyboardKey.keyR) {
+            _engine.open(_currentItem);
           } else if (k == LogicalKeyboardKey.arrowRight && !_showZappingDrawer) {
             _engine.seek(_state.position + const Duration(seconds: 10));
           } else if (k == LogicalKeyboardKey.arrowLeft && !_showZappingDrawer) {
@@ -340,7 +363,10 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  _engine.buildVideoSurface(context),
+                  Transform.scale(
+                    scale: _aspectMode == 1 ? 1.18 : 1.0,
+                    child: _engine.buildVideoSurface(context),
+                  ),
                   if (_state.isBuffering)
                     const Center(
                       child: CircularProgressIndicator(
@@ -1003,28 +1029,199 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
 
           const Spacer(),
 
-          // BOTTOM DOCK — O3IPTV + Apple TV+ Glass Control Bar
+          // RICH 2-TIER BROADCAST OSD (O3IPTV + Apple TV+)
           ClipRRect(
-            borderRadius: BorderRadius.circular(22),
+            borderRadius: BorderRadius.circular(24),
             child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+              filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
               child: Container(
-                padding: const EdgeInsets.fromLTRB(22, 14, 22, 14),
+                padding: const EdgeInsets.fromLTRB(24, 18, 24, 14),
                 decoration: BoxDecoration(
-                  color: const Color(0xB812141B),
-                  borderRadius: BorderRadius.circular(22),
-                  border: Border.all(color: const Color(0x28FFFFFF)),
+                  color: const Color(0xCC11131A),
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: const Color(0x2EFFFFFF)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.6),
+                      blurRadius: 30,
+                      offset: const Offset(0, 12),
+                    ),
+                  ],
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // Para TV ao Vivo: mostra barra de progresso do programa EPG em vez de "00:00"
+                    // TIER 1: Rich Broadcast Info (Logo + EPG Agora/A Seguir + Sinopse + Specs em tempo real)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // Logo grande do canal/filme
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(14),
+                          child: Container(
+                            width: 66,
+                            height: 66,
+                            color: const Color(0x22FFFFFF),
+                            child: _currentItem.logoUrl != null &&
+                                    _currentItem.logoUrl!.isNotEmpty
+                                ? Image.network(
+                                    _currentItem.logoUrl!,
+                                    fit: BoxFit.contain,
+                                    errorBuilder: (_, __, ___) => const Icon(
+                                      Icons.live_tv_rounded,
+                                      size: 32,
+                                      color: Colors.white54,
+                                    ),
+                                  )
+                                : const Icon(Icons.live_tv_rounded, size: 32, color: Colors.white54),
+                          ),
+                        ),
+                        const SizedBox(width: 18),
+                        // Bloco central: Canal + Programa Atual + Sinopse + A Seguir
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0x26FFFFFF),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      'CH ${(_queueIndex + 1).toString().padLeft(2, '0')} • ${_currentItem.groupTitle}',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppleTvColors.hdrCyan,
+                                      ),
+                                    ),
+                                  ),
+                                  if (nowProg != null) ...[
+                                    const SizedBox(width: 10),
+                                    Text(
+                                      'Faltam ${nowProg.end.difference(now).inMinutes.clamp(0, 999)} min',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.white60,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                nowProg != null ? nowProg.title : _currentItem.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 18.5,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.3,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                nowProg?.description ??
+                                    _currentItem.synopsis ??
+                                    'Transmissão em qualidade nativa • Motor ${_engine.engineName}',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  height: 1.35,
+                                  color: Color(0xB3FFFFFF),
+                                ),
+                              ),
+                              if (nextProg != null) ...[
+                                const SizedBox(height: 6),
+                                Row(
+                                  children: [
+                                    const Text(
+                                      'A SEGUIR: ',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: AppleTvColors.dolbyGold,
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: Text(
+                                        '${timeFmt.format(nextProg.start)}  ${nextProg.title}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.white70,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 20),
+                        // Bloco direito: Grid de Telemetria ao vivo (FPS, Bitrate, Codec, Áudio)
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0x1AFFFFFF),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: const Color(0x1FFFFFFF)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                '$resDimensions${_telemetry.frameRate > 0 ? ' • ${_telemetry.frameRate.toStringAsFixed(1)} fps' : ''}',
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppleTvColors.hdrCyan,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${_telemetry.videoCodec} • ${_telemetry.dynamicRangeLabel}${_telemetry.videoBitrateKbps > 0 ? ' • ${(_telemetry.videoBitrateKbps / 1000).toStringAsFixed(1)} Mbps' : ''}',
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white70,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${_telemetry.audioCodec} • ${_telemetry.audioLabel} (${_telemetry.audioChannels}ch)',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: _telemetry.spatialFormat == AudioSpatialFormat.dolbyAtmos
+                                      ? AppleTvColors.atmosPurple
+                                      : const Color(0xFF30D158),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 14),
+
+                    // TIER 2: Barra de progresso EPG (Live) ou Scrubber VOD
                     if (isLive && nowProg != null) ...[
                       Row(
                         children: [
                           Text(
                             timeFmt.format(nowProg.start),
-                            style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.white70),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -1041,7 +1238,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                           const SizedBox(width: 12),
                           Text(
                             timeFmt.format(nowProg.end),
-                            style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.white70),
                           ),
                         ],
                       ),
@@ -1072,17 +1269,20 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                         ],
                       ),
                     ],
+
+                    // TIER 3: Barra de Controles Completa
                     Row(
                       children: [
-                        TextButton.icon(
+                        FilledButton.tonalIcon(
                           onPressed: _toggleZapping,
-                          icon: const Icon(Icons.menu_open_rounded, color: Colors.white, size: 20),
-                          label: const Text(
-                            'Grupos (C)',
-                            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0x26FFFFFF),
+                            foregroundColor: Colors.white,
                           ),
+                          icon: const Icon(Icons.menu_open_rounded, size: 19),
+                          label: const Text('Grupos (C)'),
                         ),
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 8),
                         if (hasNext)
                           IconButton(
                             tooltip: isSeries ? 'Episódio anterior' : 'Canal anterior (CH-)',
@@ -1091,7 +1291,16 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                             onPressed: () => _switchToIndex(_queueIndex - 1),
                           ),
                         IconButton(
-                          iconSize: 36,
+                          tooltip: 'Voltar 10s',
+                          color: Colors.white70,
+                          icon: const Icon(Icons.replay_10_rounded),
+                          onPressed: () {
+                            final t = _state.position - const Duration(seconds: 10);
+                            _engine.seek(t.isNegative ? Duration.zero : t);
+                          },
+                        ),
+                        IconButton(
+                          iconSize: 38,
                           color: Colors.white,
                           icon: Icon(
                             _state.isPlaying
@@ -1101,6 +1310,13 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                           onPressed: () =>
                               _state.isPlaying ? _engine.pause() : _engine.play(),
                         ),
+                        IconButton(
+                          tooltip: 'Avançar 10s',
+                          color: Colors.white70,
+                          icon: const Icon(Icons.forward_10_rounded),
+                          onPressed: () =>
+                              _engine.seek(_state.position + const Duration(seconds: 10)),
+                        ),
                         if (hasNext)
                           IconButton(
                             tooltip: isSeries ? 'Próximo episódio' : 'Próximo canal (CH+)',
@@ -1108,7 +1324,68 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                             icon: const Icon(Icons.skip_next_rounded),
                             onPressed: () => _switchToIndex(_queueIndex + 1),
                           ),
+                        const SizedBox(width: 10),
+                        IconButton(
+                          tooltip: 'Recarregar stream travado (R)',
+                          color: Colors.white70,
+                          icon: const Icon(Icons.refresh_rounded, size: 20),
+                          onPressed: () => _engine.open(_currentItem),
+                        ),
+                        IconButton(
+                          tooltip: 'Mudo (M)',
+                          color: _muted ? AppleTvColors.liveRed : Colors.white70,
+                          icon: Icon(
+                            _muted || _volume == 0
+                                ? Icons.volume_off_rounded
+                                : Icons.volume_up_rounded,
+                            size: 20,
+                          ),
+                          onPressed: () {
+                            setState(() => _muted = !_muted);
+                            _engine.setVolume(_muted ? 0 : _volume);
+                          },
+                        ),
+                        SizedBox(
+                          width: 86,
+                          child: SliderTheme(
+                            data: SliderTheme.of(context).copyWith(
+                              trackHeight: 3,
+                              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5.5),
+                              overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+                            ),
+                            child: Slider(
+                              value: _muted ? 0 : _volume,
+                              min: 0,
+                              max: 100,
+                              activeColor: Colors.white,
+                              inactiveColor: Colors.white24,
+                              onChanged: (v) {
+                                setState(() {
+                                  _volume = v;
+                                  _muted = v == 0;
+                                });
+                                _engine.setVolume(v);
+                              },
+                            ),
+                          ),
+                        ),
                         const Spacer(),
+                        if (!isLive)
+                          TextButton(
+                            onPressed: () {
+                              const speeds = [1.0, 1.25, 1.5, 2.0, 0.75];
+                              final next = speeds[(speeds.indexOf(_speed) + 1) % speeds.length];
+                              setState(() => _speed = next);
+                              _engine.setPlaybackSpeed(next);
+                            },
+                            child: Text(
+                              '${_speed}x',
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
                         if (isLive)
                           Builder(
                             builder: (_) {
@@ -1146,6 +1423,14 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                               );
                             },
                           ),
+                        TextButton.icon(
+                          onPressed: () => setState(() => _aspectMode = (_aspectMode + 1) % 2),
+                          icon: const Icon(Icons.aspect_ratio_rounded, color: Colors.white70, size: 18),
+                          label: Text(
+                            _aspectMode == 0 ? 'Ajustar' : 'Zoom',
+                            style: const TextStyle(color: Colors.white70),
+                          ),
+                        ),
                         IconButton(
                           tooltip: 'Informações Técnicas (I)',
                           onPressed: () => setState(() => _showTechHud = !_showTechHud),
@@ -1186,6 +1471,17 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                           icon: const Icon(Icons.closed_caption_rounded, color: Colors.white, size: 19),
                           label: const Text('Legendas', style: TextStyle(color: Colors.white)),
                         ),
+                        if (Platform.isWindows)
+                          IconButton(
+                            tooltip: 'Tela Cheia (F)',
+                            onPressed: _toggleFullscreen,
+                            icon: Icon(
+                              _isFullscreen
+                                  ? Icons.fullscreen_exit_rounded
+                                  : Icons.fullscreen_rounded,
+                              color: Colors.white,
+                            ),
+                          ),
                       ],
                     ),
                   ],

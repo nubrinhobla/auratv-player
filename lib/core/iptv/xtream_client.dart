@@ -138,37 +138,80 @@ class XtreamClient {
     final rawBody = await IptvHttpLoader.loadTextSource(
       _apiUri('get_series_info', {'series_id': seriesId}).toString(),
     );
-    final data = jsonDecode(rawBody) as Map<String, dynamic>;
-    final episodesMap = data['episodes'];
-    if (episodesMap is! Map) return [];
+    final decoded = jsonDecode(rawBody);
+    if (decoded is! Map) return [];
+    final episodesRaw = decoded['episodes'];
 
     final seasons = <SeriesSeason>[];
-    for (final entry in episodesMap.entries) {
-      final seasonNum = int.tryParse('${entry.key}') ?? 1;
-      final epList = (entry.value as List? ?? []).map((ep) {
-        final epId = '${ep['id']}';
-        final ext = '${ep['container_extension'] ?? 'mkv'}';
-        final epNum = int.tryParse('${ep['episode_num']}') ?? 1;
-        final info = ep['info'] is Map ? ep['info'] as Map : const {};
-        return SeriesEpisode(
-          id: 'xt_ep_$epId',
-          seasonNumber: seasonNum,
-          episodeNumber: epNum,
-          title: '${ep['title'] ?? 'Episódio $epNum'}',
-          streamUrl: '$baseUrl/series/$username/$password/$epId.$ext',
-          synopsis: info['plot'] as String?,
-          thumbnailUrl: info['movie_image'] as String?,
-          durationLabel: info['duration'] as String?,
-        );
-      }).toList()
-        ..sort((a, b) => a.episodeNumber.compareTo(b.episodeNumber));
 
-      seasons.add(SeriesSeason(
-        seasonNumber: seasonNum,
-        title: 'Temporada $seasonNum',
-        episodes: epList,
-      ));
+    List<SeriesEpisode> parseEpList(List list, int seasonNum) {
+      final eps = <SeriesEpisode>[];
+      for (int i = 0; i < list.length; i++) {
+        final ep = list[i];
+        if (ep is! Map) continue;
+        final epId = '${ep['id'] ?? ''}';
+        if (epId.isEmpty) continue;
+        final ext = '${ep['container_extension'] ?? 'mp4'}';
+        final epNum = int.tryParse('${ep['episode_num'] ?? ''}') ?? (i + 1);
+        final info = ep['info'] is Map ? ep['info'] as Map : const {};
+        eps.add(
+          SeriesEpisode(
+            id: 'xt_ep_$epId',
+            seasonNumber: seasonNum,
+            episodeNumber: epNum,
+            title: '${ep['title'] ?? 'Episódio $epNum'}',
+            streamUrl: '$baseUrl/series/$username/$password/$epId.$ext',
+            synopsis: info['plot'] as String?,
+            thumbnailUrl: info['movie_image'] as String?,
+            durationLabel: info['duration'] as String?,
+          ),
+        );
+      }
+      eps.sort((a, b) => a.episodeNumber.compareTo(b.episodeNumber));
+      return eps;
     }
+
+    if (episodesRaw is Map) {
+      for (final entry in episodesRaw.entries) {
+        final seasonNum = int.tryParse('${entry.key}') ?? (seasons.length + 1);
+        if (entry.value is List) {
+          final epList = parseEpList(entry.value as List, seasonNum);
+          if (epList.isNotEmpty) {
+            seasons.add(SeriesSeason(
+              seasonNumber: seasonNum,
+              title: 'Temporada $seasonNum',
+              episodes: epList,
+            ));
+          }
+        }
+      }
+    } else if (episodesRaw is List) {
+      // Alguns painéis Xtream retornam `episodes` como Lista de Listas (ou lista direta)
+      for (int idx = 0; idx < episodesRaw.length; idx++) {
+        final entry = episodesRaw[idx];
+        if (entry is List) {
+          final epList = parseEpList(entry, idx + 1);
+          if (epList.isNotEmpty) {
+            seasons.add(SeriesSeason(
+              seasonNumber: idx + 1,
+              title: 'Temporada ${idx + 1}',
+              episodes: epList,
+            ));
+          }
+        }
+      }
+      if (seasons.isEmpty && episodesRaw.isNotEmpty && episodesRaw.first is Map) {
+        final epList = parseEpList(episodesRaw, 1);
+        if (epList.isNotEmpty) {
+          seasons.add(SeriesSeason(
+            seasonNumber: 1,
+            title: 'Temporada 1',
+            episodes: epList,
+          ));
+        }
+      }
+    }
+
     seasons.sort((a, b) => a.seasonNumber.compareTo(b.seasonNumber));
     return seasons;
   }

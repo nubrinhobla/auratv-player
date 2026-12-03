@@ -556,7 +556,10 @@ class AppStateNotifier extends StateNotifier<AppState> {
     if (show.seasons.isNotEmpty || show.xtreamSeriesId == null) return show;
     final profile = state.profiles.firstWhere(
       (p) => p.id == show.sourceProfileId && p.type == 'xtream',
-      orElse: () => const PlaylistProfile(id: '', name: '', type: '', url: ''),
+      orElse: () => state.profiles.lastWhere(
+        (p) => p.type == 'xtream',
+        orElse: () => const PlaylistProfile(id: '', name: '', type: '', url: ''),
+      ),
     );
     if (profile.url.isEmpty || profile.username == null || profile.password == null) {
       return show;

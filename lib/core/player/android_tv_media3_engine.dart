@@ -144,6 +144,12 @@ class AndroidTvMedia3Engine implements AuraPlayerEngine {
       _method.invokeMethod('seek', {'positionMs': position.inMilliseconds});
 
   @override
+  Future<void> setVolume(double volume) async {}
+
+  @override
+  Future<void> setPlaybackSpeed(double speed) async {}
+
+  @override
   Future<void> selectAudioTrack(String trackId) =>
       _method.invokeMethod('selectAudioTrack', {'trackId': trackId});
 

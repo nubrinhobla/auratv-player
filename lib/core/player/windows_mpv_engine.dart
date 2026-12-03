@@ -22,6 +22,9 @@ class WindowsMpvEngine implements AuraPlayerEngine {
 
   bool _initialized = false;
   bool _disposed = false;
+  Timer? _telemetryTimer;
+  double _liveFps = 0;
+  int _liveBitrateKbps = 0;
   bool _isPlaying = false;
   bool _isBuffering = true;
   Duration _position = Duration.zero;
@@ -67,6 +70,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     }
     await applySettings(settings);
     _bindListeners();
+    _telemetryTimer = Timer.periodic(const Duration(seconds: 2), (_) => _pollLiveMpvStats());
   }
 
   Future<void> _safeSetMpvProperty(String key, String value) async {
@@ -181,6 +185,23 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     ));
   }
 
+  Future<void> _pollLiveMpvStats() async {
+    if (_disposed || !_initialized) return;
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      final fpsRaw = await platform.getProperty('estimated-vf-fps');
+      final fps = double.tryParse(fpsRaw) ?? 0;
+      if (fps > 0) _liveFps = fps;
+    } catch (_) {}
+    try {
+      final brRaw = await platform.getProperty('video-bitrate');
+      final brBps = double.tryParse(brRaw) ?? 0;
+      if (brBps > 0) _liveBitrateKbps = (brBps / 1000).round();
+    } catch (_) {}
+    _emitTelemetry();
+  }
+
   void _emitTelemetry() {
     if (_telemetryCtrl.isClosed) return;
     final vp = _player.state.videoParams;
@@ -219,7 +240,8 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       videoCodec: (activeVideo.codec ?? 'H264').toUpperCase(),
       width: vp.w ?? 0,
       height: vp.h ?? 0,
-      frameRate: 0,
+      frameRate: _liveFps,
+      videoBitrateKbps: _liveBitrateKbps,
       dynamicRange: dr,
       audioCodec: (activeAudio.codec ?? 'AAC').toUpperCase(),
       audioChannels: channels,
@@ -272,6 +294,12 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   Future<void> seek(Duration position) => _player.seek(position);
 
   @override
+  Future<void> setVolume(double volume) => _player.setVolume(volume.clamp(0.0, 100.0));
+
+  @override
+  Future<void> setPlaybackSpeed(double speed) => _player.setRate(speed.clamp(0.5, 2.0));
+
+  @override
   Future<void> selectAudioTrack(String trackId) async {
     final target = _player.state.tracks.audio.firstWhere(
       (t) => t.id == trackId,
@@ -318,6 +346,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _telemetryTimer?.cancel();
     if (_initialized) {
       try {
         await _player.setVolume(0.0);

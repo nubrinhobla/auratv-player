@@ -34,6 +34,8 @@ abstract class AuraPlayerEngine {
   Future<void> play();
   Future<void> pause();
   Future<void> seek(Duration position);
+  Future<void> setVolume(double volume);
+  Future<void> setPlaybackSpeed(double speed);
   Future<void> selectAudioTrack(String trackId);
   Future<void> selectSubtitleTrack(String trackId);
   Future<void> applySettings(PlayerAudioVideoSettings settings);
