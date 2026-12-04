@@ -38,15 +38,19 @@ jobs:
 
           mf = Path("android/app/src/main/AndroidManifest.xml")
           mft = mf.read_text(encoding="utf-8")
-          if 'extractNativeLibs="true"' not in mft:
-              mft = mft.replace('android:usesCleartextTraffic="true">', 'android:usesCleartextTraffic="true"\n        android:extractNativeLibs="true">')
-              mf.write_text(mft, encoding="utf-8")
+          mft = re.sub(r'\s*android:extractNativeLibs="[^"]+"', '', mft)
+          mf.write_text(mft, encoding="utf-8")
 
           kts = Path("android/app/build.gradle.kts")
           groovy = Path("android/app/build.gradle")
           target = kts if kts.exists() else groovy
           text = target.read_text(encoding="utf-8")
-          text = re.sub(r'namespace\s*=\s*"[^"]+"', 'namespace = "com.auratv.player"', text)
+          text = re.sub(
+              r'namespace\s*=\s*"[^"]+"',
+              'namespace = "com.auratv.player"\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }',
+              text,
+              count=1,
+          )
           text = re.sub(r'applicationId\s*=\s*"[^"]+"', 'applicationId = "com.auratv.player"', text)
           text = text.replace("minSdk = flutter.minSdkVersion", "minSdk = 24")
           text = text.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 24")
