@@ -75,13 +75,13 @@ class _AppleTvSidebarState extends State<AppleTvSidebar> {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 18, 0, 18),
+      padding: const EdgeInsets.fromLTRB(14, 14, 0, 14),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(26),
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 36, sigmaY: 36),
           child: Container(
-            width: 248,
+            width: 204,
             decoration: BoxDecoration(
               color: const Color(0xBD1A1A1E),
               borderRadius: BorderRadius.circular(26),
@@ -113,7 +113,7 @@ class _AppleTvSidebarState extends State<AppleTvSidebar> {
                       child: Row(
                         children: [
                           CircleAvatar(
-                            radius: 17,
+                            radius: 14,
                             backgroundColor: Color(widget.activeUser.colorValue),
                             child: Text(
                               widget.activeUser.name.isNotEmpty
@@ -133,7 +133,7 @@ class _AppleTvSidebarState extends State<AppleTvSidebar> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                fontSize: 15,
+                                fontSize: 13.5,
                                 fontWeight: FontWeight.w600,
                                 color: Color(0xFFF5F5F7),
                               ),
@@ -178,7 +178,7 @@ class _AppleTvSidebarState extends State<AppleTvSidebar> {
                           onMoveRight: widget.onMoveRightToContent,
                         ),
                       const Padding(
-                        padding: EdgeInsets.fromLTRB(18, 22, 18, 8),
+                        padding: EdgeInsets.fromLTRB(14, 12, 14, 6),
                         child: Text(
                           'Canais & Listas',
                           style: TextStyle(
@@ -342,7 +342,7 @@ class _SidebarTile extends StatelessWidget {
           return AnimatedContainer(
             duration: const Duration(milliseconds: 160),
             curve: Curves.easeOutCubic,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
             decoration: BoxDecoration(
               color: active ? const Color(0xFFF5F5F7) : Colors.transparent,
               borderRadius: BorderRadius.circular(13),
@@ -351,7 +351,7 @@ class _SidebarTile extends StatelessWidget {
               children: [
                 Icon(
                   icon,
-                  size: 20,
+                  size: 17,
                   color: active ? const Color(0xFF111114) : const Color(0xD8FFFFFF),
                 ),
                 const SizedBox(width: 13),
@@ -361,7 +361,7 @@ class _SidebarTile extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 15,
+                      fontSize: 13.5,
                       fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                       color: active ? const Color(0xFF111114) : const Color(0xEBFFFFFF),
                     ),

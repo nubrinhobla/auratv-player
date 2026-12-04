@@ -46,6 +46,7 @@ class IptvItem {
   final int addedTimestamp;
   final List<String> castNames;
   final String? director;
+  final double rating;
 
   const IptvItem({
     required this.id,
@@ -68,6 +69,7 @@ class IptvItem {
     this.addedTimestamp = 0,
     this.castNames = const [],
     this.director,
+    this.rating = 0.0,
   });
 
   IptvItem copyWith({
@@ -78,6 +80,7 @@ class IptvItem {
     int? addedTimestamp,
     List<String>? castNames,
     String? director,
+    double? rating,
   }) =>
       IptvItem(
         id: id,
@@ -100,6 +103,7 @@ class IptvItem {
         addedTimestamp: addedTimestamp ?? this.addedTimestamp,
         castNames: castNames ?? this.castNames,
         director: director ?? this.director,
+        rating: rating ?? this.rating,
       );
 
   Map<String, dynamic> toJson() => {
@@ -122,6 +126,7 @@ class IptvItem {
         'addedTimestamp': addedTimestamp,
         'castNames': castNames,
         'director': director,
+        'rating': rating,
       };
 
   factory IptvItem.fromJson(Map<String, dynamic> json) => IptvItem(
@@ -147,6 +152,7 @@ class IptvItem {
         addedTimestamp: (json['addedTimestamp'] as num?)?.toInt() ?? 0,
         castNames: (json['castNames'] as List?)?.cast<String>() ?? const [],
         director: json['director'] as String?,
+        rating: (json['rating'] as num?)?.toDouble() ?? 0.0,
       );
 }
 
@@ -435,6 +441,7 @@ class SeriesShow {
   final int addedTimestamp;
   final List<String> castNames;
   final String? director;
+  final double rating;
 
   const SeriesShow({
     required this.id,
@@ -451,6 +458,7 @@ class SeriesShow {
     this.addedTimestamp = 0,
     this.castNames = const [],
     this.director,
+    this.rating = 0.0,
   });
 
   SeriesShow copyWith({
@@ -476,6 +484,7 @@ class SeriesShow {
         addedTimestamp: addedTimestamp,
         castNames: castNames ?? this.castNames,
         director: director ?? this.director,
+        rating: rating,
       );
 
   Map<String, dynamic> toJson() => {
@@ -492,6 +501,7 @@ class SeriesShow {
         'addedTimestamp': addedTimestamp,
         'castNames': castNames,
         'director': director,
+        'rating': rating,
       };
 
   factory SeriesShow.fromJson(Map<String, dynamic> json) => SeriesShow(
@@ -508,5 +518,6 @@ class SeriesShow {
         addedTimestamp: (json['addedTimestamp'] as num?)?.toInt() ?? 0,
         castNames: (json['castNames'] as List?)?.cast<String>() ?? const [],
         director: json['director'] as String?,
+        rating: (json['rating'] as num?)?.toDouble() ?? 0.0,
       );
 }

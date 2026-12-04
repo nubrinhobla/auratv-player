@@ -26,8 +26,8 @@ class AppleTvFocusCard extends StatefulWidget {
     super.key,
     required this.item,
     required this.onSelect,
-    this.width = 290,
-    this.height = 164,
+    this.width = 228,
+    this.height = 128,
     this.watchProgressRatio,
     this.isFavorite = false,
     this.rankNumber,
@@ -243,15 +243,15 @@ class _AppleTvFocusCardState extends State<AppleTvFocusCard> {
                             ),
                           if (widget.isPortraitPoster)
                             Positioned(
-                              left: 16,
-                              right: 16,
-                              bottom: 16,
+                              left: 10,
+                              right: 10,
+                              bottom: 10,
                               child: Text(
                                 widget.item.title,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
-                                  fontSize: 19,
+                                  fontSize: 13.5,
                                   fontWeight: FontWeight.w800,
                                   letterSpacing: -0.3,
                                   color: Colors.white,

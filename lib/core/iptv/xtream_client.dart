@@ -44,6 +44,17 @@ class XtreamClient {
     return null;
   }
 
+  static double _parseRating(dynamic r1, dynamic r2) {
+    for (final v in [r1, r2]) {
+      if (v is num && v > 0) return v.toDouble();
+      if (v is String) {
+        final d = double.tryParse(v.trim().replaceAll(',', '.'));
+        if (d != null && d > 0) return d;
+      }
+    }
+    return 0.0;
+  }
+
   static int _parseTimestamp(dynamic rawTs, String fallbackId) {
     if (rawTs is num) return rawTs.toInt();
     if (rawTs is String) {
@@ -151,6 +162,7 @@ class XtreamClient {
         logoUrl: icon,
         backdropUrl: icon,
         addedTimestamp: _parseTimestamp(raw['added'], streamId),
+        rating: _parseRating(raw['rating'], raw['rating_5based']),
       );
     }).toList();
   }
@@ -199,6 +211,7 @@ class XtreamClient {
         addedTimestamp: _parseTimestamp(raw['last_modified'] ?? raw['added'], seriesId),
         castNames: parseCastList(_safeStr(raw['cast'])),
         director: _safeStr(raw['director']),
+        rating: _parseRating(raw['rating'], raw['rating_5based']),
       );
     }).toList();
   }

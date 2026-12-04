@@ -60,9 +60,9 @@ class _NetflixTop10CardState extends State<NetflixTop10Card> {
   @override
   Widget build(BuildContext context) {
     final isDoubleDigit = widget.rank >= 10;
-    final totalWidth = isDoubleDigit ? 308.0 : 284.0;
-    const posterWidth = 212.0;
-    const posterHeight = 310.0;
+    final totalWidth = isDoubleDigit ? 228.0 : 210.0;
+    const posterWidth = 152.0;
+    const posterHeight = 222.0;
 
     return Focus(
       focusNode: widget.focusNode,
@@ -112,7 +112,7 @@ class _NetflixTop10CardState extends State<NetflixTop10Card> {
                               Text(
                                 '${widget.rank}',
                                 style: TextStyle(
-                                  fontSize: isDoubleDigit ? 156 : 182,
+                                  fontSize: isDoubleDigit ? 114 : 134,
                                   height: 0.88,
                                   fontWeight: FontWeight.w900,
                                   letterSpacing: -10,
@@ -127,7 +127,7 @@ class _NetflixTop10CardState extends State<NetflixTop10Card> {
                               Text(
                                 '${widget.rank}',
                                 style: TextStyle(
-                                  fontSize: isDoubleDigit ? 156 : 182,
+                                  fontSize: isDoubleDigit ? 114 : 134,
                                   height: 0.88,
                                   fontWeight: FontWeight.w900,
                                   letterSpacing: -10,
@@ -254,7 +254,7 @@ class _NetflixTop10CardState extends State<NetflixTop10Card> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            fontSize: 14.5,
+                            fontSize: 13,
                             fontWeight: FontWeight.w700,
                             color: Color(0xFFF5F5F7),
                           ),

@@ -64,6 +64,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     });
   }
   String _selectedCategory = 'Todas';
+  String? _initialCategoryGroup;
 
   static const _navItems = [
     SidebarNavItem('Início', Icons.play_circle_outline_rounded, 0),
@@ -460,7 +461,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   child: AnimatedPadding(
                   duration: const Duration(milliseconds: 240),
                   curve: Curves.easeOutCubic,
-                  padding: EdgeInsets.only(left: _sidebarOpen && _tabIndex >= 4 ? 266 : 0),
+                  padding: EdgeInsets.only(left: _sidebarOpen && _tabIndex >= 4 ? 222 : 0),
                   child: switch (_tabIndex) {
                   1 => LiveTvHubScreen(
                       onOpenFullscreen: (channel, groupChannels) {
@@ -482,19 +483,23 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     ),
                   2 => CategoryBrowserScreen(
                       contentType: MediaContentType.movie,
+                      initialGroupKey: _initialCategoryGroup,
                       onSelectItem: _openItemSmart,
                       onSelectSeries: _openSeries,
                       onBackToMainMenu: () => setState(() {
                         _tabIndex = 0;
+                        _initialCategoryGroup = null;
                         _sidebarOpen = true;
                       }),
                     ),
                   3 => CategoryBrowserScreen(
                       contentType: MediaContentType.series,
+                      initialGroupKey: _initialCategoryGroup,
                       onSelectItem: _openItemSmart,
                       onSelectSeries: _openSeries,
                       onBackToMainMenu: () => setState(() {
                         _tabIndex = 0;
+                        _initialCategoryGroup = null;
                         _sidebarOpen = true;
                       }),
                     ),
@@ -568,6 +573,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                       _tabIndex = i;
                       _heroIndex = 0;
                       _selectedCategory = 'Todas';
+                      _initialCategoryGroup = null;
                     });
                   },
                   activeUser: appState.activeUser,
@@ -599,8 +605,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             const ConsolePromptBar(),
             if (appState.isLoading || (appState.statusMessage != null && appState.statusMessage!.isNotEmpty))
               Positioned(
-                bottom: 24,
-                right: 32,
+                top: 18,
+                right: 26,
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(14),
                   child: BackdropFilter(
@@ -676,23 +682,75 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   }
 
   Widget _buildAppleTvHomeView(AppState appState) {
-    final leftPad = _sidebarOpen ? 290.0 : 52.0;
+    final leftPad = _sidebarOpen ? 236.0 : 38.0;
 
     final allMovies = appState.visibleItems
         .where((i) => i.contentType == MediaContentType.movie)
         .toList();
     final allSeries = appState.visibleSeries;
 
-    // 1. Filtra Lançamentos de Filmes e Séries (com fallback limpo para filmes/séries com capa)
+    // 1. Filtra Lançamentos de Filmes e Séries e ordena pelos MAIS NOVOS adicionados na lista IPTV!
     final releaseMovies = allMovies
         .where((m) => _isReleaseLabel(m.groupTitle, m.title))
-        .toList();
-    final featuredMovies = releaseMovies.isNotEmpty ? releaseMovies : allMovies;
+        .toList()
+      ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
+    final sortedAllMovies = [...allMovies]
+      ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
+    final featuredMovies = releaseMovies.isNotEmpty ? releaseMovies : sortedAllMovies;
 
     final releaseSeries = allSeries
         .where((s) => _isReleaseLabel(s.groupTitle, '${s.title} ${s.year ?? ''}'))
-        .toList();
-    final featuredSeries = releaseSeries.isNotEmpty ? releaseSeries : allSeries;
+        .toList()
+      ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
+    final sortedAllSeries = [...allSeries]
+      ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
+    final featuredSeries = releaseSeries.isNotEmpty ? releaseSeries : sortedAllSeries;
+
+    // Descobre o nome exato do grupo de Lançamentos na lista IPTV para abrir ao clicar no cabeçalho!
+    final movieReleasesGroupKey = allMovies
+        .where((m) => _isReleaseLabel(m.groupTitle, ''))
+        .map((m) => m.groupTitle)
+        .firstOrNull;
+    final seriesReleasesGroupKey = allSeries
+        .where((s) => _isReleaseLabel(s.groupTitle, ''))
+        .map((s) => s.groupTitle)
+        .firstOrNull;
+
+    // 2. TOP 10 REAL: procura grupo de ranking/mais vistos na lista IPTV (ex: Top 10, Mais Assistidos, Em Alta);
+    //    se não houver grupo dedicado, ranqueia pela maior nota (rating) + mais recentes!
+    bool isTopGroup(String g) {
+      final l = g.toLowerCase();
+      return l.contains('top 10') ||
+          l.contains('top10') ||
+          l.contains('mais visto') ||
+          l.contains('mais assist') ||
+          l.contains('em alta') ||
+          l.contains('popular') ||
+          l.contains('ranking') ||
+          l.contains('trending');
+    }
+
+    final rankedMoviesGroup = allMovies.where((m) => isTopGroup(m.groupTitle)).toList();
+    final top10Movies = rankedMoviesGroup.isNotEmpty
+        ? rankedMoviesGroup.take(10).toList()
+        : ([...featuredMovies]
+              ..sort((a, b) {
+                final r = b.rating.compareTo(a.rating);
+                return r != 0 ? r : b.addedTimestamp.compareTo(a.addedTimestamp);
+              }))
+            .take(10)
+            .toList();
+
+    final rankedSeriesGroup = allSeries.where((s) => isTopGroup(s.groupTitle)).toList();
+    final top10Series = rankedSeriesGroup.isNotEmpty
+        ? rankedSeriesGroup.take(10).toList()
+        : ([...featuredSeries]
+              ..sort((a, b) {
+                final r = b.rating.compareTo(a.rating);
+                return r != 0 ? r : b.addedTimestamp.compareTo(a.addedTimestamp);
+              }))
+            .take(10)
+            .toList();
 
     // 2. Monta o Carrossel Hero SUPERIOR APENAS com Lançamentos de Filmes e Séries (nunca canais ao vivo!)
     final heroPool = <_HeroShowcaseEntry>[];
@@ -755,12 +813,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         if (appState.continueWatchingItems.isNotEmpty) ...[
           _ShelfHeader('Continue Assistindo', leftPad),
           SizedBox(
-            height: 226,
+            height: 184,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 8),
               itemCount: appState.continueWatchingItems.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 22),
+              separatorBuilder: (_, __) => const SizedBox(width: 16),
               itemBuilder: (_, idx) {
                 final it = appState.continueWatchingItems[idx];
                 return AppleTvFocusCard(
@@ -777,21 +835,29 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
         // LANÇAMENTOS DE FILMES
         if (featuredMovies.isNotEmpty) ...[
-          _ShelfHeader('Lançamentos — Filmes', leftPad),
+          _ShelfHeader(
+            'Lançamentos — Filmes',
+            leftPad,
+            onTap: () => setState(() {
+              _initialCategoryGroup = movieReleasesGroupKey;
+              _tabIndex = 2;
+            }),
+            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
+          ),
           SizedBox(
-            height: 332,
+            height: 236,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
               itemCount: featuredMovies.take(25).length,
-              separatorBuilder: (_, __) => const SizedBox(width: 22),
+              separatorBuilder: (_, __) => const SizedBox(width: 16),
               itemBuilder: (_, idx) {
                 final m = featuredMovies[idx];
                 return AppleTvFocusCard(
                   onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
                   item: m,
-                  width: 214,
-                  height: 306,
+                  width: 148,
+                  height: 214,
                   isPortraitPoster: true,
                   isFavorite: appState.activeUser.favoriteIds.contains(m.id),
                   onSelect: () => _openItemSmart(m),
@@ -803,14 +869,22 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
         // LANÇAMENTOS DE SÉRIES
         if (featuredSeries.isNotEmpty) ...[
-          _ShelfHeader('Lançamentos — Séries', leftPad),
+          _ShelfHeader(
+            'Lançamentos — Séries',
+            leftPad,
+            onTap: () => setState(() {
+              _initialCategoryGroup = seriesReleasesGroupKey;
+              _tabIndex = 3;
+            }),
+            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
+          ),
           SizedBox(
-            height: 332,
+            height: 236,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
               itemCount: featuredSeries.take(25).length,
-              separatorBuilder: (_, __) => const SizedBox(width: 22),
+              separatorBuilder: (_, __) => const SizedBox(width: 16),
               itemBuilder: (_, idx) {
                 final s = featuredSeries[idx];
                 return AppleTvFocusCard(
@@ -825,8 +899,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     backdropUrl: s.backdropUrl,
                     qualityBadges: s.qualityBadges,
                   ),
-                  width: 214,
-                  height: 306,
+                  width: 148,
+                  height: 214,
                   isPortraitPoster: true,
                   isFavorite: appState.activeUser.favoriteIds.contains(s.id),
                   onSelect: () => _openSeries(s),
@@ -836,18 +910,26 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           ),
         ],
 
-        // TOP 10 FILMES — CAPA GRANDE ESTILO NETFLIX COM NÚMERO GIGANTE
-        if (featuredMovies.isNotEmpty) ...[
-          _ShelfHeader('Top 10 Filmes', leftPad),
+        // TOP 10 FILMES — RANKING REAL DA LISTA IPTV
+        if (top10Movies.isNotEmpty) ...[
+          _ShelfHeader(
+            'Top 10 Filmes',
+            leftPad,
+            onTap: () => setState(() {
+              _initialCategoryGroup = rankedMoviesGroup.isNotEmpty ? rankedMoviesGroup.first.groupTitle : null;
+              _tabIndex = 2;
+            }),
+            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
+          ),
           SizedBox(
-            height: 382,
+            height: 282,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.fromLTRB(leftPad, 12, 56, 12),
-              itemCount: featuredMovies.take(10).length,
-              separatorBuilder: (_, __) => const SizedBox(width: 26),
+              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 8),
+              itemCount: top10Movies.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 18),
               itemBuilder: (_, idx) {
-                final m = featuredMovies[idx];
+                final m = top10Movies[idx];
                 return NetflixTop10Card(
                   onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
                   rank: idx + 1,
@@ -862,18 +944,26 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           ),
         ],
 
-        // TOP 10 SÉRIES — CAPA GRANDE ESTILO NETFLIX COM NÚMERO GIGANTE
-        if (featuredSeries.isNotEmpty) ...[
-          _ShelfHeader('Top 10 Séries', leftPad),
+        // TOP 10 SÉRIES — RANKING REAL DA LISTA IPTV
+        if (top10Series.isNotEmpty) ...[
+          _ShelfHeader(
+            'Top 10 Séries',
+            leftPad,
+            onTap: () => setState(() {
+              _initialCategoryGroup = rankedSeriesGroup.isNotEmpty ? rankedSeriesGroup.first.groupTitle : null;
+              _tabIndex = 3;
+            }),
+            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
+          ),
           SizedBox(
-            height: 382,
+            height: 282,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.fromLTRB(leftPad, 12, 56, 12),
-              itemCount: featuredSeries.take(10).length,
-              separatorBuilder: (_, __) => const SizedBox(width: 26),
+              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 8),
+              itemCount: top10Series.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 18),
               itemBuilder: (_, idx) {
-                final s = featuredSeries[idx];
+                final s = top10Series[idx];
                 return NetflixTop10Card(
                   onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
                   rank: idx + 1,
@@ -893,7 +983,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         // Explore por categoria
         _ShelfHeader('Explore por categoria', leftPad),
         SizedBox(
-          height: 152,
+          height: 118,
           child: ListView(
             scrollDirection: Axis.horizontal,
             padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 8),
@@ -945,7 +1035,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     }
 
     return SizedBox(
-      height: 540,
+      height: 360,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -993,7 +1083,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           Positioned(
             left: leftPad,
             right: 56,
-            bottom: 44,
+            bottom: 26,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1026,7 +1116,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 46,
+                    fontSize: 32,
                     fontWeight: FontWeight.w800,
                     letterSpacing: -1.3,
                     height: 1.05,
@@ -1136,7 +1226,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   }
 
   Widget _buildSeriesCatalogView(AppState appState) {
-    final leftPad = _sidebarOpen ? 290.0 : 52.0;
+    final leftPad = _sidebarOpen ? 236.0 : 38.0;
     final byGroup = <String, List<SeriesShow>>{};
     for (final s in appState.visibleSeries) {
       byGroup.putIfAbsent(s.groupTitle, () => []).add(s);
@@ -1156,11 +1246,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             child: Text(entry.key, style: Theme.of(context).textTheme.headlineMedium),
           ),
           SizedBox(
-            height: 226,
+            height: 184,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: entry.value.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 22),
+              separatorBuilder: (_, __) => const SizedBox(width: 16),
               itemBuilder: (_, idx) {
                 final show = entry.value[idx];
                 return AppleTvFocusCard(
@@ -1305,27 +1395,80 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 class _ShelfHeader extends StatelessWidget {
   final String title;
   final double leftPad;
+  final VoidCallback? onTap;
+  final VoidCallback? onMoveLeft;
 
-  const _ShelfHeader(this.title, this.leftPad);
+  const _ShelfHeader(this.title, this.leftPad, {this.onTap, this.onMoveLeft});
 
   @override
   Widget build(BuildContext context) {
+    if (onTap == null) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(leftPad, 18, 48, 6),
+        child: Row(
+          children: [
+            Text(
+              title,
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
+                color: Color(0xFFF5F5F7),
+              ),
+            ),
+            const SizedBox(width: 4),
+            const Icon(Icons.chevron_right_rounded, size: 19, color: Color(0x80FFFFFF)),
+          ],
+        ),
+      );
+    }
+
     return Padding(
-      padding: EdgeInsets.fromLTRB(leftPad, 26, 48, 8),
-      child: Row(
-        children: [
-          Text(
-            title,
-            style: const TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.3,
-              color: Color(0xFFF5F5F7),
+      padding: EdgeInsets.fromLTRB(leftPad, 18, 48, 6),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: TvFocusable(
+          borderRadius: 10,
+          focusScale: 1.03,
+          onActivate: onTap!,
+          onMoveLeft: onMoveLeft,
+          builder: (_, focused) => AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: focused ? const Color(0xFFF5F5F7) : Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.3,
+                    color: focused ? const Color(0xFF111114) : const Color(0xFFF5F5F7),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  'Ver todos',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: focused ? const Color(0xAA111114) : Colors.white54,
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 19,
+                  color: focused ? const Color(0xFF111114) : const Color(0x80FFFFFF),
+                ),
+              ],
             ),
           ),
-          const SizedBox(width: 6),
-          const Icon(Icons.chevron_right_rounded, size: 22, color: Color(0x80FFFFFF)),
-        ],
+        ),
       ),
     );
   }
@@ -1392,7 +1535,7 @@ class _CategoryGradientCard extends StatelessWidget {
       focusScale: 1.05,
       onActivate: onTap,
       builder: (_, focused) => Container(
-        width: 240,
+        width: 196,
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18),
@@ -1406,7 +1549,7 @@ class _CategoryGradientCard extends StatelessWidget {
         child: Text(
           title,
           style: const TextStyle(
-            fontSize: 20,
+            fontSize: 16.5,
             fontWeight: FontWeight.w800,
             height: 1.15,
             color: Colors.white,

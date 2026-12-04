@@ -45,6 +45,7 @@ class CategoryBrowserScreen extends ConsumerStatefulWidget {
   final ValueChanged<IptvItem> onSelectItem;
   final ValueChanged<SeriesShow> onSelectSeries;
   final VoidCallback onBackToMainMenu;
+  final String? initialGroupKey;
 
   const CategoryBrowserScreen({
     super.key,
@@ -52,6 +53,7 @@ class CategoryBrowserScreen extends ConsumerStatefulWidget {
     required this.onSelectItem,
     required this.onSelectSeries,
     required this.onBackToMainMenu,
+    this.initialGroupKey,
   });
 
   @override
@@ -77,6 +79,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialGroupKey != null) {
+      _selectedGroupKey = widget.initialGroupKey!;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _activeGroupFocusNode.requestFocus();
     });
@@ -85,8 +90,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
   @override
   void didUpdateWidget(covariant CategoryBrowserScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.contentType != widget.contentType) {
-      _selectedGroupKey = _kAll;
+    if (oldWidget.contentType != widget.contentType ||
+        oldWidget.initialGroupKey != widget.initialGroupKey) {
+      _selectedGroupKey = widget.initialGroupKey ?? _kAll;
       _searchText = '';
       _searchCtrl.clear();
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -114,7 +120,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
         _gridPanelNode,
         context,
         anchorCenter: anchor,
-        minRightX: 280.0,
+        minRightX: 230.0,
       );
     }
 
@@ -421,7 +427,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                           builder: (ctx, box) {
                             const padH = 64.0;
                             const spacing = 20.0;
-                            final maxExtent = isMovie ? 225.0 : 300.0;
+                            final maxExtent = isMovie ? 168.0 : 240.0;
                             final usable = (box.maxWidth - padH).clamp(220.0, 4000.0);
                             final cols = ((usable + spacing) / (maxExtent + spacing)).ceil().clamp(1, 12);
 
@@ -429,7 +435,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                               padding: const EdgeInsets.fromLTRB(28, 8, 36, 48),
                               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                                 crossAxisCount: cols,
-                                mainAxisExtent: isMovie ? 315 : 220,
+                                mainAxisExtent: isMovie ? 236 : 184,
                                 crossAxisSpacing: spacing,
                                 mainAxisSpacing: spacing,
                               ),
@@ -439,8 +445,8 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                                 return AppleTvFocusCard(
                                   focusNode: idx == 0 ? _firstGridItemFocusNode : null,
                                   item: it,
-                                  width: isMovie ? 205 : 284,
-                                  height: isMovie ? 295 : 160,
+                                  width: isMovie ? 152 : 224,
+                                  height: isMovie ? 220 : 128,
                                   isPortraitPoster: isMovie,
                                   watchProgressRatio: hist[it.id]?.ratio,
                                   isFavorite: favSet.contains(it.id),
@@ -578,13 +584,13 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                           const padH = 64.0;
                           const spacing = 20.0;
                           final usable = (box.maxWidth - padH).clamp(220.0, 4000.0);
-                          final cols = ((usable + spacing) / (225.0 + spacing)).ceil().clamp(1, 12);
+                          final cols = ((usable + spacing) / (168.0 + spacing)).ceil().clamp(1, 12);
 
                           return GridView.builder(
                             padding: const EdgeInsets.fromLTRB(28, 8, 36, 48),
                             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                               crossAxisCount: cols,
-                              mainAxisExtent: 315,
+                              mainAxisExtent: 236,
                               crossAxisSpacing: spacing,
                               mainAxisSpacing: spacing,
                             ),
@@ -603,8 +609,8 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                                   backdropUrl: show.backdropUrl,
                                   qualityBadges: show.qualityBadges,
                                 ),
-                                width: 205,
-                                height: 295,
+                                width: 152,
+                                height: 220,
                                 isPortraitPoster: true,
                                 isFavorite: favSet.contains(show.id),
                                 onMoveLeft: idx % cols == 0 ? _focusActiveGroup : null,
@@ -635,7 +641,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 36, sigmaY: 36),
           child: Container(
-            width: 274,
+            width: 224,
             decoration: BoxDecoration(
               color: const Color(0xC81A1A1E),
               borderRadius: BorderRadius.circular(26),
@@ -796,7 +802,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 30,
+                      fontSize: 24,
                       fontWeight: FontWeight.w800,
                       letterSpacing: -0.7,
                       color: Colors.white,
