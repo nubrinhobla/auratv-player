@@ -49,7 +49,7 @@ abstract class AuraPlayerEngine {
   static AuraPlayerEngine createForCurrentPlatform(
     PlayerAudioVideoSettings settings,
   ) {
-    if (Platform.isAndroid && !settings.useLibmpvFallbackOnAndroid) {
+    if (Platform.isAndroid) {
       return AndroidTvMedia3Engine();
     }
     return WindowsMpvEngine();

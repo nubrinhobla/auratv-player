@@ -21,7 +21,6 @@ dependencies:
   media_kit: ^1.1.11
   media_kit_video: ^1.2.5
   media_kit_libs_windows_video: ^1.0.11
-  media_kit_libs_android_video: ^1.3.6
   # Desktop window management (frameless cinema mode, fullscreen toggle)
   window_manager: ^0.4.3
 

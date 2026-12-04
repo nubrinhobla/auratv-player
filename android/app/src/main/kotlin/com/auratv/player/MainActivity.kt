@@ -13,6 +13,14 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val logFile = File(getExternalFilesDir(null), "auratv_crash.txt")
+                logFile.writeText("Crash on ${thread.name}:\n${Log.getStackTraceString(throwable)}")
+            } catch (_: Exception) {}
+            prevHandler?.uncaughtException(thread, throwable)
+        }
         super.onCreate(savedInstanceState)
         try {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

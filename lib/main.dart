@@ -10,13 +10,12 @@ import 'ui/screens/home_shell.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  try {
-    MediaKit.ensureInitialized();
-  } catch (e) {
-    debugPrint('MediaKit init skipped: $e');
-  }
-
   if (Platform.isWindows) {
+    try {
+      MediaKit.ensureInitialized();
+    } catch (e) {
+      debugPrint('MediaKit init error: $e');
+    }
     await windowManager.ensureInitialized();
     const windowOptions = WindowOptions(
       size: Size(1440, 840),
