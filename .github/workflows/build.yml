@@ -7,7 +7,7 @@ on:
 
 jobs:
   build_android_tv_14:
-    name: Build Android TV 14 APK (PC x86_64 + ARM64 + ARM)
+    name: Build Android TV 14 APKs (Pure x86_64 PC + ARM64 + ARM)
     runs-on: ubuntu-latest
     env:
       GRADLE_OPTS: "-Dorg.gradle.vfs.watch=false -Xmx4g"
@@ -20,7 +20,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
-      - name: Bootstrap Flutter & Build Android TV 14 APKs (PC x86_64 + Universal)
+      - name: Bootstrap Flutter & Build Pure Split-ABI APKs
         run: |
           if [ -f "auratv/pubspec.yaml" ]; then cd auratv; fi
           mkdir -p /tmp/auratv_native
@@ -35,6 +35,13 @@ jobs:
           python3 - << 'PYEOF'
           from pathlib import Path
           import re
+
+          mf = Path("android/app/src/main/AndroidManifest.xml")
+          mft = mf.read_text(encoding="utf-8")
+          if 'extractNativeLibs="true"' not in mft:
+              mft = mft.replace('android:usesCleartextTraffic="true">', 'android:usesCleartextTraffic="true"\n        android:extractNativeLibs="true">')
+              mf.write_text(mft, encoding="utf-8")
+
           kts = Path("android/app/build.gradle.kts")
           groovy = Path("android/app/build.gradle")
           target = kts if kts.exists() else groovy
@@ -64,11 +71,17 @@ jobs:
           target.write_text(text + "\n" + media3, encoding="utf-8")
           PYEOF
           flutter pub get
+          flutter build apk --release --split-per-abi --target-platform android-x64,android-arm64,android-arm
           mkdir -p "$GITHUB_WORKSPACE/dist_android"
-          flutter build apk --release --target-platform android-x64
-          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-PC-x86_64.apk"
-          flutter build apk --release --target-platform android-x64,android-arm64,android-arm
-          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-Universal.apk"
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-PC-x86_64.apk"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-Box-ARM64.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-Box-ARM32.apk"
+          echo "=== Verificando bibliotecas nativas dentro do APK PC x86_64 ==="
+          unzip -l "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-PC-x86_64.apk" | grep "lib/.*\.so"
+          if unzip -l "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-PC-x86_64.apk" | grep -q "arm64-v8a"; then
+            echo "ERRO: APK x86_64 ainda contem bibliotecas arm64-v8a!"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: AuraTV-AndroidTV14-APKs
