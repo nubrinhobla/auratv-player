@@ -559,7 +559,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
       }
       if (k == LogicalKeyboardKey.keyG ||
           k == LogicalKeyboardKey.colorF1Green ||
-          k == LogicalKeyboardKey.audioTrack) {
+          k == LogicalKeyboardKey.mediaAudioTrack) {
         _showTrackSelector(isAudio: true);
         return KeyEventResult.handled;
       }
