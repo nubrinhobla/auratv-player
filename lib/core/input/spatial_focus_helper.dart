@@ -1,20 +1,24 @@
 import 'package:flutter/widgets.dart';
 
-/// Motor de Navegação Espacial estilo Steam Big Picture / Xbox App:
-/// Garante transferência determinística de foco entre painéis (Barra Lateral ↔ Conteúdo/Grade)
-/// sem nunca falhar quando listas/grades estão roladas ou com itens reciclados.
+/// Motor de Navegação Espacial estilo Steam Big Picture / Apple TV+:
+/// Usa `FocusNode.descendants` em vez de `FocusScopeNode` para NUNCA prender o foco
+/// entre painéis laterais e grades/prateleiras de conteúdo!
 class SpatialFocusHelper {
-  /// Foca o melhor widget VISÍVEL dentro de `scope` (priorizando a coluna mais à esquerda
-  /// e o item verticalmente mais próximo de `anchorCenter`).
-  static bool focusBestVisibleInScope(
-    FocusScopeNode scope,
+  /// Foca o melhor widget VISÍVEL dentro da subárvore de `panelNode`
+  /// (priorizando a coluna mais à esquerda e o item mais próximo verticalmente de `anchorCenter`).
+  static bool focusBestVisibleInNode(
+    FocusNode panelNode,
     BuildContext context, {
     Offset? anchorCenter,
     double minRightX = 250.0,
   }) {
     final screen = MediaQuery.of(context).size;
-    final allFocusable = scope.traversalDescendants
-        .where((n) => n.canRequestFocus && !n.skipTraversal && n.context != null)
+    final allFocusable = panelNode.descendants
+        .where((n) =>
+            n != panelNode &&
+            n.canRequestFocus &&
+            !n.skipTraversal &&
+            n.context != null)
         .toList();
 
     if (allFocusable.isEmpty) return false;
@@ -40,17 +44,21 @@ class SpatialFocusHelper {
     return true;
   }
 
-  /// Foca o melhor widget visível na barra lateral esquerda.
-  static bool focusSidebar(FocusNode? preferredNode, FocusScopeNode? fallbackScope) {
+  /// Foca o item ativo (ou o melhor item visível) dentro da barra lateral esquerda.
+  static bool focusSidebar(FocusNode? preferredNode, FocusNode? sidebarPanelNode) {
     if (preferredNode != null &&
         preferredNode.context != null &&
         preferredNode.canRequestFocus) {
       preferredNode.requestFocus();
       return true;
     }
-    if (fallbackScope != null) {
-      final first = fallbackScope.traversalDescendants
-          .where((n) => n.canRequestFocus && !n.skipTraversal && n.context != null)
+    if (sidebarPanelNode != null) {
+      final first = sidebarPanelNode.descendants
+          .where((n) =>
+              n != sidebarPanelNode &&
+              n.canRequestFocus &&
+              !n.skipTraversal &&
+              n.context != null)
           .firstOrNull;
       if (first != null) {
         first.requestFocus();

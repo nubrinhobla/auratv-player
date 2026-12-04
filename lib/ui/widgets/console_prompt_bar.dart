@@ -52,7 +52,7 @@ class ConsolePromptBar extends ConsumerWidget {
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      input.deviceLabel,
+                      input.bigPictureMode ? 'MODO TV • ${input.deviceLabel}' : input.deviceLabel,
                       style: const TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w700,

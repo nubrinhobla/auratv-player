@@ -28,6 +28,8 @@ class AppleTvSidebar extends StatefulWidget {
   final VoidCallback? onCollapse;
   final FocusNode? activeItemFocusNode;
   final VoidCallback? onMoveRightToContent;
+  final bool bigPictureMode;
+  final VoidCallback? onToggleBigPicture;
 
   const AppleTvSidebar({
     super.key,
@@ -42,6 +44,8 @@ class AppleTvSidebar extends StatefulWidget {
     this.onCollapse,
     this.activeItemFocusNode,
     this.onMoveRightToContent,
+    this.bigPictureMode = false,
+    this.onToggleBigPicture,
   });
 
   @override
@@ -206,6 +210,59 @@ class _AppleTvSidebarState extends State<AppleTvSidebar> {
                     ],
                   ),
                 ),
+                if (widget.onToggleBigPicture != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
+                    child: TvFocusable(
+                      borderRadius: 13,
+                      focusScale: 1.03,
+                      onActivate: widget.onToggleBigPicture!,
+                      onMoveRight: widget.onMoveRightToContent,
+                      builder: (_, isFocused) => AnimatedContainer(
+                        duration: const Duration(milliseconds: 140),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: isFocused
+                              ? const Color(0xFFF5F5F7)
+                              : (widget.bigPictureMode
+                                  ? const Color(0x380A84FF)
+                                  : const Color(0x1AFFFFFF)),
+                          borderRadius: BorderRadius.circular(13),
+                          border: Border.all(
+                            color: widget.bigPictureMode
+                                ? const Color(0xFF32D2FF)
+                                : const Color(0x26FFFFFF),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.tv_rounded,
+                              size: 18,
+                              color: isFocused
+                                  ? const Color(0xFF111114)
+                                  : (widget.bigPictureMode
+                                      ? const Color(0xFF32D2FF)
+                                      : Colors.white),
+                            ),
+                            const SizedBox(width: 9),
+                            Expanded(
+                              child: Text(
+                                widget.bigPictureMode ? 'Modo TV: ATIVO' : 'Modo TV (Big Picture)',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: isFocused ? const Color(0xFF111114) : Colors.white,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 if (widget.onCollapse != null)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),

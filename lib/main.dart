@@ -1,11 +1,15 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
+import 'core/input/console_input_controller.dart';
 import 'core/theme/apple_tv_theme.dart';
 import 'ui/screens/home_shell.dart';
+
+final GlobalKey<NavigatorState> auraNavigatorKey = GlobalKey<NavigatorState>();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -37,11 +41,121 @@ Future<void> main() async {
   runApp(const ProviderScope(child: AuraTvApp()));
 }
 
-class AuraTvApp extends StatelessWidget {
+class AuraTvApp extends ConsumerStatefulWidget {
   const AuraTvApp({super.key});
 
   @override
+  ConsumerState<AuraTvApp> createState() => _AuraTvAppState();
+}
+
+class _AuraTvAppState extends ConsumerState<AuraTvApp> {
+  StreamSubscription<GamepadCommand>? _gpSub;
+  Offset? _lastMousePos;
+
+  @override
+  void initState() {
+    super.initState();
+    _gpSub = ref.read(consoleInputProvider.notifier).commands.listen(_dispatchGamepadCommand);
+    HardwareKeyboard.instance.addHandler(_onGlobalKeyEvent);
+  }
+
+  bool _onGlobalKeyEvent(KeyEvent event) {
+    if (event is KeyDownEvent) {
+      ref.read(consoleInputProvider.notifier).notifyRemoteKeyPressed();
+      if (event.logicalKey == LogicalKeyboardKey.f11) {
+        ref.read(consoleInputProvider.notifier).toggleBigPictureMode();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Despacha comandos de controle Xbox One / DualShock 4 / DualSense globalmente
+  /// estilo Steam Big Picture / Xbox App para qualquer tela, diálogo ou player!
+  void _dispatchGamepadCommand(GamepadCommand cmd) {
+    final primary = FocusManager.instance.primaryFocus;
+    final ctx = primary?.context ?? auraNavigatorKey.currentContext;
+    if (ctx == null) return;
+
+    switch (cmd) {
+      case GamepadCommand.up:
+        _invokeKeyOrDirection(primary, ctx, LogicalKeyboardKey.arrowUp, TraversalDirection.up);
+      case GamepadCommand.down:
+        _invokeKeyOrDirection(primary, ctx, LogicalKeyboardKey.arrowDown, TraversalDirection.down);
+      case GamepadCommand.left:
+        _invokeKeyOrDirection(primary, ctx, LogicalKeyboardKey.arrowLeft, TraversalDirection.left);
+      case GamepadCommand.right:
+        _invokeKeyOrDirection(primary, ctx, LogicalKeyboardKey.arrowRight, TraversalDirection.right);
+      case GamepadCommand.confirm:
+        final handled = _sendSyntheticKey(primary, LogicalKeyboardKey.select);
+        if (!handled) {
+          Actions.maybeInvoke<Intent>(ctx, const ActivateIntent());
+        }
+      case GamepadCommand.back:
+        final handled = _sendSyntheticKey(primary, LogicalKeyboardKey.goBack);
+        if (!handled) {
+          final nav = auraNavigatorKey.currentState;
+          if (nav != null && nav.canPop()) {
+            nav.maybePop();
+          } else {
+            Actions.maybeInvoke<Intent>(ctx, const DismissIntent());
+          }
+        }
+      case GamepadCommand.rewind:
+        _sendSyntheticKey(primary, LogicalKeyboardKey.mediaRewind);
+      case GamepadCommand.fastForward:
+        _sendSyntheticKey(primary, LogicalKeyboardKey.mediaFastForward);
+      case GamepadCommand.search:
+      case GamepadCommand.options:
+      case GamepadCommand.prevTab:
+      case GamepadCommand.nextTab:
+      case GamepadCommand.menu:
+        // Tratados diretamente pelo HomeShell / CinemaPlayerScreen via stream
+        break;
+    }
+  }
+
+  /// Tenta entregar a tecla diretamente ao `onKeyEvent` do foco ativo e seus ancestrais
+  /// (para que `onMoveRight`, `onMoveLeft`, `TvScrubberBar`, `TvTimeshiftBar` e OSD respondam ao gamepad!).
+  bool _sendSyntheticKey(FocusNode? startNode, LogicalKeyboardKey key) {
+    if (startNode == null) return false;
+    final event = KeyDownEvent(
+      physicalKey: PhysicalKeyboardKey.enter,
+      logicalKey: key,
+      timeStamp: Duration.zero,
+    );
+    FocusNode? cur = startNode;
+    while (cur != null) {
+      if (cur.onKeyEvent != null) {
+        final res = cur.onKeyEvent!(cur, event);
+        if (res == KeyEventResult.handled) return true;
+      }
+      cur = cur.parent;
+    }
+    return false;
+  }
+
+  void _invokeKeyOrDirection(
+    FocusNode? primary,
+    BuildContext ctx,
+    LogicalKeyboardKey key,
+    TraversalDirection dir,
+  ) {
+    if (_sendSyntheticKey(primary, key)) return;
+    FocusScope.of(ctx).focusInDirection(dir);
+  }
+
+  @override
+  void dispose() {
+    _gpSub?.cancel();
+    HardwareKeyboard.instance.removeHandler(_onGlobalKeyEvent);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final hideCursor = ref.watch(consoleInputProvider.select((s) => s.hideMouseCursor));
+
     return Shortcuts(
       shortcuts: const <ShortcutActivator, Intent>{
         SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
@@ -60,11 +174,25 @@ class AuraTvApp extends StatelessWidget {
         SingleActivator(LogicalKeyboardKey.arrowRight):
             DirectionalFocusIntent(TraversalDirection.right),
       },
-      child: MaterialApp(
-        title: 'AuraTV',
-        debugShowCheckedModeBanner: false,
-        theme: AppleTvTheme.dark(),
-        home: const HomeShell(),
+      child: MouseRegion(
+        cursor: hideCursor ? SystemMouseCursors.none : MouseCursor.defer,
+        onHover: (e) {
+          if (_lastMousePos == null) {
+            _lastMousePos = e.position;
+            return;
+          }
+          if ((e.position - _lastMousePos!).distance > 14) {
+            _lastMousePos = e.position;
+            ref.read(consoleInputProvider.notifier).notifyMouseMoved();
+          }
+        },
+        child: MaterialApp(
+          navigatorKey: auraNavigatorKey,
+          title: 'AuraTV',
+          debugShowCheckedModeBanner: false,
+          theme: AppleTvTheme.dark(),
+          home: const HomeShell(),
+        ),
       ),
     );
   }

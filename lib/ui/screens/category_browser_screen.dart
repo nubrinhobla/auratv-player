@@ -72,7 +72,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
   final FocusNode _firstGridItemFocusNode = FocusNode(debugLabel: 'cat_first_grid_item');
   final FocusNode _searchFocusNode = FocusNode(debugLabel: 'cat_search');
   final FocusNode _sidebarScopeNode = FocusNode(debugLabel: 'cat_sidebar_scope');
-  final FocusScopeNode _gridFocusScopeNode = FocusScopeNode(debugLabel: 'cat_grid_scope');
+  final FocusNode _gridPanelNode = FocusNode(debugLabel: 'cat_grid_panel');
 
   @override
   void initState() {
@@ -102,7 +102,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
     _firstGridItemFocusNode.dispose();
     _searchFocusNode.dispose();
     _sidebarScopeNode.dispose();
-    _gridFocusScopeNode.dispose();
+    _gridPanelNode.dispose();
     super.dispose();
   }
 
@@ -110,8 +110,8 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
     final anchor = FocusManager.instance.primaryFocus?.rect.center;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      SpatialFocusHelper.focusBestVisibleInScope(
-        _gridFocusScopeNode,
+      SpatialFocusHelper.focusBestVisibleInNode(
+        _gridPanelNode,
         context,
         anchorCenter: anchor,
         minRightX: 280.0,
@@ -409,8 +409,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                             style: const TextStyle(color: Colors.white54, fontSize: 15.5),
                           ),
                         )
-                      : FocusScope(
-                          node: _gridFocusScopeNode,
+                      : Focus(
+                          focusNode: _gridPanelNode,
+                          skipTraversal: true,
                           child: LayoutBuilder(
                           builder: (ctx, box) {
                             const padH = 64.0;
@@ -564,8 +565,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                           style: TextStyle(color: Colors.white54, fontSize: 15.5),
                         ),
                       )
-                    : FocusScope(
-                        node: _gridFocusScopeNode,
+                    : Focus(
+                        focusNode: _gridPanelNode,
+                        skipTraversal: true,
                         child: LayoutBuilder(
                         builder: (ctx, box) {
                           const padH = 64.0;

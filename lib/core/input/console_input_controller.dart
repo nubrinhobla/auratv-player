@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:window_manager/window_manager.dart';
 
 enum ActiveInputDevice {
   remote,
@@ -17,22 +18,26 @@ class ConsoleInputState {
   final ActiveInputDevice device;
   final String deviceLabel;
   final bool hideMouseCursor;
+  final bool bigPictureMode;
 
   const ConsoleInputState({
     this.device = ActiveInputDevice.remote,
     this.deviceLabel = 'Controle Remoto',
     this.hideMouseCursor = true,
+    this.bigPictureMode = false,
   });
 
   ConsoleInputState copyWith({
     ActiveInputDevice? device,
     String? deviceLabel,
     bool? hideMouseCursor,
+    bool? bigPictureMode,
   }) =>
       ConsoleInputState(
         device: device ?? this.device,
         deviceLabel: deviceLabel ?? this.deviceLabel,
         hideMouseCursor: hideMouseCursor ?? this.hideMouseCursor,
+        bigPictureMode: bigPictureMode ?? this.bigPictureMode,
       );
 }
 
@@ -404,10 +409,26 @@ class ConsoleInputController extends StateNotifier<ConsoleInputState> {
   }
 
   void notifyMouseMoved() {
+    // No Modo TV / Big Picture, o mouse é 100% ignorado!
+    if (state.bigPictureMode) return;
     if (state.hideMouseCursor) {
       state = state.copyWith(hideMouseCursor: false);
     }
   }
+
+  Future<void> setBigPictureMode(bool enabled) async {
+    state = state.copyWith(
+      bigPictureMode: enabled,
+      hideMouseCursor: enabled ? true : state.hideMouseCursor,
+    );
+    if (Platform.isWindows) {
+      try {
+        await windowManager.setFullScreen(enabled);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> toggleBigPictureMode() => setBigPictureMode(!state.bigPictureMode);
 
   @override
   void dispose() {

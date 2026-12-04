@@ -15,6 +15,7 @@ import '../../core/input/spatial_focus_helper.dart';
 import '../widgets/console_prompt_bar.dart';
 import '../widgets/tv_focusable.dart';
 import 'category_browser_screen.dart';
+import 'live_tv_hub_screen.dart';
 import 'cinema_player_screen.dart';
 import 'movie_detail_screen.dart';
 import 'dvr_library_screen.dart';
@@ -38,7 +39,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   final FocusNode _homeFocusNode = FocusNode();
   final FocusNode _sidebarActiveFocusNode = FocusNode(debugLabel: 'sidebar_active');
   final FocusNode _homeFirstContentFocusNode = FocusNode(debugLabel: 'home_first_content');
-  final FocusScopeNode _contentFocusScopeNode = FocusScopeNode(debugLabel: 'main_content_scope');
+  final FocusNode _contentPanelNode = FocusNode(debugLabel: 'main_content_panel');
   StreamSubscription<GamepadCommand>? _gpSub;
 
   @override
@@ -80,7 +81,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     _sidebarActiveFocusNode.dispose();
     _homeFirstContentFocusNode.dispose();
     _gpSub?.cancel();
-    _contentFocusScopeNode.dispose();
+    _contentPanelNode.dispose();
     super.dispose();
   }
 
@@ -451,18 +452,28 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           children: [
             // Full-bleed main canvas (Apple TV+ style)
             Positioned.fill(
-              child: FocusScope(
-                node: _contentFocusScopeNode,
+              child: Focus(
+                focusNode: _contentPanelNode,
+                skipTraversal: true,
                 child: FocusTraversalGroup(
                   child: AnimatedPadding(
                   duration: const Duration(milliseconds: 240),
                   curve: Curves.easeOutCubic,
                   padding: EdgeInsets.only(left: _sidebarOpen && _tabIndex >= 4 ? 266 : 0),
                   child: switch (_tabIndex) {
-                  1 => CategoryBrowserScreen(
-                      contentType: MediaContentType.live,
-                      onSelectItem: _openItemSmart,
-                      onSelectSeries: _openSeries,
+                  1 => LiveTvHubScreen(
+                      onOpenFullscreen: (channel, groupChannels) {
+                        final idx = groupChannels.indexWhere((c) => c.id == channel.id);
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => CinemaPlayerScreen(
+                              item: channel,
+                              queueItems: groupChannels,
+                              initialQueueIndex: idx >= 0 ? idx : 0,
+                            ),
+                          ),
+                        );
+                      },
                       onBackToMainMenu: () => setState(() {
                         _tabIndex = 0;
                         _sidebarOpen = true;
@@ -563,12 +574,20 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   onOpenProfiles: _openProfiles,
                   onOpenSearch: _openSearch,
                   onAddSource: () => appState.profiles.isEmpty ? _showAddSourceDialog() : _showManagePlaylistsDialog(),
+                  bigPictureMode: ref.watch(consoleInputProvider).bigPictureMode,
+                  onToggleBigPicture: () async {
+                    final next = !ref.read(consoleInputProvider).bigPictureMode;
+                    await ref.read(consoleInputProvider.notifier).setBigPictureMode(next);
+                    await ref.read(appStateProvider.notifier).updateAvSettings(
+                          appState.avSettings.copyWith(bigPictureMode: next),
+                        );
+                  },
                   onCollapse: () => setState(() => _sidebarOpen = false),
                   activeItemFocusNode: _sidebarActiveFocusNode,
                   onMoveRightToContent: () {
                     final anchor = FocusManager.instance.primaryFocus?.rect.center;
-                    SpatialFocusHelper.focusBestVisibleInScope(
-                      _contentFocusScopeNode,
+                    SpatialFocusHelper.focusBestVisibleInNode(
+                      _contentPanelNode,
                       context,
                       anchorCenter: anchor,
                     );
@@ -1237,6 +1256,14 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     color: Color(0x80FFFFFF),
                   ),
                 ),
+              ),
+              _AppleSettingSwitchRow(
+                title: 'Modo TV / Big Picture (Tela cheia, ignora mouse, 100% controle)',
+                value: ref.watch(consoleInputProvider).bigPictureMode,
+                onChanged: (v) async {
+                  await ref.read(consoleInputProvider.notifier).setBigPictureMode(v);
+                  await notifier.updateAvSettings(s.copyWith(bigPictureMode: v));
+                },
               ),
               _AppleSettingSwitchRow(
                 title: 'Gravação Automática ao Vivo (Timeshift — pausar e voltar canais)',

@@ -300,6 +300,7 @@ class PlayerAudioVideoSettings {
   final int bufferDurationMs;
   final bool enableLiveTimeshift; // Gravação automática em buffer para pausar/voltar TV ao vivo
   final String autoUpdateInterval; // 'manual', 'daily', 'weekly', 'monthly'
+  final bool bigPictureMode; // Modo TV / Big Picture (tela cheia sem mouse)
 
   const PlayerAudioVideoSettings({
     this.audioPassthrough = false,
@@ -311,6 +312,7 @@ class PlayerAudioVideoSettings {
     this.bufferDurationMs = 8000,
     this.enableLiveTimeshift = true,
     this.autoUpdateInterval = 'manual',
+    this.bigPictureMode = false,
   });
 
   PlayerAudioVideoSettings copyWith({
@@ -323,6 +325,7 @@ class PlayerAudioVideoSettings {
     int? bufferDurationMs,
     bool? enableLiveTimeshift,
     String? autoUpdateInterval,
+    bool? bigPictureMode,
   }) =>
       PlayerAudioVideoSettings(
         audioPassthrough: audioPassthrough ?? this.audioPassthrough,
@@ -337,6 +340,7 @@ class PlayerAudioVideoSettings {
         bufferDurationMs: bufferDurationMs ?? this.bufferDurationMs,
         enableLiveTimeshift: enableLiveTimeshift ?? this.enableLiveTimeshift,
         autoUpdateInterval: autoUpdateInterval ?? this.autoUpdateInterval,
+        bigPictureMode: bigPictureMode ?? this.bigPictureMode,
       );
 
   Map<String, dynamic> toJson() => {
@@ -349,6 +353,7 @@ class PlayerAudioVideoSettings {
         'bufferDurationMs': bufferDurationMs,
         'enableLiveTimeshift': enableLiveTimeshift,
         'autoUpdateInterval': autoUpdateInterval,
+        'bigPictureMode': bigPictureMode,
       };
 
   factory PlayerAudioVideoSettings.fromJson(Map<String, dynamic> json) =>
@@ -363,6 +368,7 @@ class PlayerAudioVideoSettings {
         bufferDurationMs: json['bufferDurationMs'] as int? ?? 8000,
         enableLiveTimeshift: json['enableLiveTimeshift'] as bool? ?? true,
         autoUpdateInterval: json['autoUpdateInterval'] as String? ?? 'manual',
+        bigPictureMode: json['bigPictureMode'] as bool? ?? false,
       );
 }
 
