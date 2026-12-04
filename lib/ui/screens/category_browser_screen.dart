@@ -106,9 +106,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
     super.dispose();
   }
 
-  void _focusFirstGridItem() {
+  void _focusFirstGridItem({bool waitForRebuild = false}) {
     final anchor = FocusManager.instance.primaryFocus?.rect.center;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    void moveNow() {
       if (!mounted) return;
       SpatialFocusHelper.focusBestVisibleInNode(
         _gridPanelNode,
@@ -116,7 +116,14 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
         anchorCenter: anchor,
         minRightX: 280.0,
       );
-    });
+    }
+
+    if (!waitForRebuild) {
+      moveNow();
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => moveNow());
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   List<IptvItem> _applyMovieSort(List<IptvItem> list) {
@@ -213,18 +220,16 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
   }
 
   void _focusActiveGroup() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _activeGroupFocusNode.canRequestFocus) {
-        _activeGroupFocusNode.requestFocus();
-      }
-    });
+    if (!mounted) return;
+    SpatialFocusHelper.focusSidebar(_activeGroupFocusNode, _sidebarScopeNode);
   }
 
   void _selectGroupAndEnterGrid(String key) {
-    if (_selectedGroupKey != key) {
+    final changed = _selectedGroupKey != key;
+    if (changed) {
       setState(() => _selectedGroupKey = key);
     }
-    _focusFirstGridItem();
+    _focusFirstGridItem(waitForRebuild: changed);
   }
 
   bool _isReleasesGroup(String name) {

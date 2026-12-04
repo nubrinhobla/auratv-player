@@ -142,23 +142,33 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
   }
 
   void _selectGroup(String key, List<IptvItem> groupChannels) {
-    setState(() {
-      _selectedGroupKey = key;
-      _searchText = '';
-      _searchCtrl.clear();
-    });
-    if (groupChannels.isNotEmpty) {
-      _tunePreviewChannel(groupChannels.first);
-    }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        SpatialFocusHelper.focusBestVisibleInNode(
-          _channelsScopeNode,
-          context,
-          minRightX: 250.0,
-        );
+    final changed = _selectedGroupKey != key;
+    if (changed) {
+      setState(() {
+        _selectedGroupKey = key;
+        _searchText = '';
+        _searchCtrl.clear();
+      });
+      if (groupChannels.isNotEmpty) {
+        _tunePreviewChannel(groupChannels.first);
       }
-    });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          SpatialFocusHelper.focusBestVisibleInNode(
+            _channelsScopeNode,
+            context,
+            minRightX: 250.0,
+          );
+        }
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    } else {
+      SpatialFocusHelper.focusBestVisibleInNode(
+        _channelsScopeNode,
+        context,
+        minRightX: 250.0,
+      );
+    }
   }
 
   void _focusBackToGroups() {

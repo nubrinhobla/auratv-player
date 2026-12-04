@@ -59,6 +59,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) SpatialFocusHelper.focusSidebar(_sidebarActiveFocusNode, null);
         });
+        WidgetsBinding.instance.ensureVisualUpdate();
       }
     });
   }
