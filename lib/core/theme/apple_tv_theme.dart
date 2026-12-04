@@ -24,11 +24,18 @@ class AppleTvTheme {
   static WidgetStateProperty<BorderSide?> _focusRingSide([Color defaultColor = Colors.transparent]) =>
       WidgetStateProperty.resolveWith((states) {
         if (states.contains(WidgetState.focused)) {
-          return const BorderSide(color: Colors.white, width: 2.5);
+          return const BorderSide(color: Colors.white, width: 2.6);
         }
         return defaultColor == Colors.transparent
             ? null
             : BorderSide(color: defaultColor, width: 1.0);
+      });
+
+  static WidgetStateProperty<Color?> _focusOverlay([Color focusColor = const Color(0x3DFFFFFF)]) =>
+      WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.focused)) return focusColor;
+        if (states.contains(WidgetState.hovered)) return const Color(0x1EFFFFFF);
+        return null;
       });
 
   static ThemeData dark() {
@@ -36,8 +43,9 @@ class AppleTvTheme {
       useMaterial3: true,
       brightness: Brightness.dark,
       scaffoldBackgroundColor: AppleTvColors.obsidian,
-      focusColor: const Color(0x38FFFFFF),
-      hoverColor: const Color(0x1CFFFFFF),
+      focusColor: const Color(0x40FFFFFF),
+      hoverColor: const Color(0x1EFFFFFF),
+      highlightColor: const Color(0x33FFFFFF),
       colorScheme: const ColorScheme.dark(
         surface: AppleTvColors.cinemaSurface,
         primary: AppleTvColors.accentBlue,
@@ -45,33 +53,67 @@ class AppleTvTheme {
         onSurface: AppleTvColors.textPrimary,
       ),
       fontFamily: 'SF Pro Display',
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ButtonStyle(
+          side: _focusRingSide(),
+          overlayColor: _focusOverlay(),
+        ),
+      ),
       filledButtonTheme: FilledButtonThemeData(
         style: ButtonStyle(
           side: _focusRingSide(),
-          overlayColor: WidgetStateProperty.resolveWith((states) =>
-              states.contains(WidgetState.focused) ? Colors.white24 : null),
+          overlayColor: _focusOverlay(),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: ButtonStyle(
           side: _focusRingSide(AppleTvColors.glassBorder),
-          overlayColor: WidgetStateProperty.resolveWith((states) =>
-              states.contains(WidgetState.focused) ? Colors.white24 : null),
+          overlayColor: _focusOverlay(),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: ButtonStyle(
           side: _focusRingSide(),
-          overlayColor: WidgetStateProperty.resolveWith((states) =>
-              states.contains(WidgetState.focused) ? Colors.white24 : null),
+          overlayColor: _focusOverlay(),
         ),
       ),
       iconButtonTheme: IconButtonThemeData(
         style: ButtonStyle(
           side: _focusRingSide(),
-          overlayColor: WidgetStateProperty.resolveWith((states) =>
-              states.contains(WidgetState.focused) ? Colors.white30 : null),
+          overlayColor: _focusOverlay(const Color(0x45FFFFFF)),
         ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: const Color(0xFF1F222C),
+        labelStyle: const TextStyle(color: Colors.white70),
+        hintStyle: const TextStyle(color: AppleTvColors.textMuted),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0x33FFFFFF), width: 1),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Colors.white, width: 2.5),
+        ),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return Colors.white;
+          return Colors.white70;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return AppleTvColors.accentBlue;
+          return const Color(0x33FFFFFF);
+        }),
+        trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.focused)) return Colors.white;
+          return Colors.transparent;
+        }),
+      ),
+      listTileTheme: ListTileThemeData(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        selectedTileColor: const Color(0x33FFFFFF),
       ),
       textTheme: const TextTheme(
         displayMedium: TextStyle(

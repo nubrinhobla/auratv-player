@@ -9,6 +9,7 @@ import '../widgets/apple_tv_focus_card.dart';
 import '../widgets/apple_tv_sidebar.dart';
 import '../widgets/netflix_top10_card.dart';
 import '../widgets/storage_backup_panel.dart';
+import '../widgets/tv_focusable.dart';
 import 'category_browser_screen.dart';
 import 'cinema_player_screen.dart';
 import 'movie_detail_screen.dart';
@@ -102,6 +103,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               children: [
                 const Expanded(child: Text('Gerenciar Listas IPTV')),
                 FilledButton.tonalIcon(
+                  autofocus: true,
                   onPressed: () {
                     Navigator.pop(ctx);
                     _showAddSourceDialog();
@@ -231,14 +233,50 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'm3u', label: Text('M3U / M3U8')),
-                    ButtonSegment(value: 'xtream', label: Text('Xtream')),
-                    ButtonSegment(value: 'stalker', label: Text('Stalker / MAC')),
-                  ],
-                  selected: {mode},
-                  onSelectionChanged: (v) => setLocal(() => mode = v.first),
+                FocusTraversalGroup(
+                  child: Row(
+                    children: [
+                      for (final opt in const [
+                        ('m3u', 'M3U / M3U8'),
+                        ('xtream', 'Xtream'),
+                        ('stalker', 'Stalker / MAC'),
+                      ])
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: TvFocusable(
+                              borderRadius: 12,
+                              focusScale: 1.04,
+                              onActivate: () => setLocal(() => mode = opt.$1),
+                              builder: (_, focused) {
+                                final active = mode == opt.$1 || focused;
+                                return AnimatedContainer(
+                                  duration: const Duration(milliseconds: 140),
+                                  padding: const EdgeInsets.symmetric(vertical: 11),
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: active
+                                        ? const Color(0xFFF5F5F7)
+                                        : const Color(0x22FFFFFF),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Text(
+                                    opt.$2,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: active
+                                          ? const Color(0xFF111114)
+                                          : Colors.white,
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 16),
                 TextField(
@@ -349,8 +387,18 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     return KeyboardListener(
       focusNode: _homeFocusNode,
       onKeyEvent: (e) {
-        if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.tab) {
+        if (e is! KeyDownEvent) return;
+        final k = e.logicalKey;
+        if (k == LogicalKeyboardKey.tab) {
           setState(() => _sidebarOpen = !_sidebarOpen);
+        } else if ((k == LogicalKeyboardKey.escape ||
+                k == LogicalKeyboardKey.goBack ||
+                k == LogicalKeyboardKey.gameButtonB) &&
+            _tabIndex >= 4) {
+          setState(() {
+            _sidebarOpen = true;
+            _tabIndex = 0;
+          });
         }
       },
       child: Scaffold(
@@ -359,11 +407,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           children: [
             // Full-bleed main canvas (Apple TV+ style)
             Positioned.fill(
-              child: AnimatedPadding(
-                duration: const Duration(milliseconds: 240),
-                curve: Curves.easeOutCubic,
-                padding: EdgeInsets.only(left: _sidebarOpen && _tabIndex >= 4 ? 266 : 0),
-                child: switch (_tabIndex) {
+              child: FocusTraversalGroup(
+                child: AnimatedPadding(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  padding: EdgeInsets.only(left: _sidebarOpen && _tabIndex >= 4 ? 266 : 0),
+                  child: switch (_tabIndex) {
                   1 => CategoryBrowserScreen(
                       contentType: MediaContentType.live,
                       onSelectItem: _openItemSmart,
@@ -397,6 +446,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   7 => _buildAppleTvSettingsView(appState),
                   _ => _buildAppleTvHomeView(appState),
                 },
+                ),
               ),
             ),
 
@@ -409,27 +459,32 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   borderRadius: BorderRadius.circular(999),
                   child: BackdropFilter(
                     filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(999),
-                      onTap: () => setState(() => _sidebarOpen = true),
-                      child: Container(
+                    child: TvFocusable(
+                      borderRadius: 999,
+                      focusScale: 1.05,
+                      onActivate: () => setState(() => _sidebarOpen = true),
+                      builder: (_, focused) => Container(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
                         decoration: BoxDecoration(
-                          color: const Color(0x881C1C1E),
+                          color: focused ? const Color(0xFFF5F5F7) : const Color(0x881C1C1E),
                           borderRadius: BorderRadius.circular(999),
                           border: Border.all(color: const Color(0x33FFFFFF)),
                         ),
-                        child: const Row(
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.menu_rounded, size: 17, color: Colors.white),
-                            SizedBox(width: 8),
+                            Icon(
+                              Icons.menu_rounded,
+                              size: 17,
+                              color: focused ? const Color(0xFF111114) : Colors.white,
+                            ),
+                            const SizedBox(width: 8),
                             Text(
                               'AuraTV',
                               style: TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w700,
-                                color: Colors.white,
+                                color: focused ? const Color(0xFF111114) : Colors.white,
                               ),
                             ),
                           ],
@@ -935,12 +990,22 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                       tooltip: isFav ? 'Nos Favoritos' : 'Adicionar aos Favoritos',
                       onTap: () => ref.read(appStateProvider.notifier).toggleFavorite(hero.id),
                     ),
-                    const SizedBox(width: 10),
-                    _HeroCircleButton(
-                      icon: Icons.chevron_right_rounded,
-                      tooltip: 'Próximo Destaque',
-                      onTap: () => setState(() => _heroIndex = (_heroIndex + 1) % pool.length),
-                    ),
+                    if (pool.length > 1) ...[
+                      const SizedBox(width: 10),
+                      _HeroCircleButton(
+                        icon: Icons.chevron_left_rounded,
+                        tooltip: 'Destaque Anterior',
+                        onTap: () => setState(
+                          () => _heroIndex = (_heroIndex - 1 + pool.length) % pool.length,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      _HeroCircleButton(
+                        icon: Icons.chevron_right_rounded,
+                        tooltip: 'Próximo Destaque',
+                        onTap: () => setState(() => _heroIndex = (_heroIndex + 1) % pool.length),
+                      ),
+                    ],
                   ],
                 ),
               ],
@@ -1162,20 +1227,26 @@ class _HeroCircleButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Tooltip(
       message: tooltip,
-      child: ClipOval(
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-          child: InkWell(
-            onTap: onTap,
+      child: TvFocusable(
+        borderRadius: 999,
+        focusScale: 1.1,
+        onActivate: onTap,
+        builder: (_, focused) => ClipOval(
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
             child: Container(
               width: 46,
               height: 46,
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.18),
+                color: focused ? const Color(0xFFF5F5F7) : Colors.white.withOpacity(0.18),
                 shape: BoxShape.circle,
-                border: Border.all(color: Colors.white24),
+                border: Border.all(color: focused ? Colors.white : Colors.white24),
               ),
-              child: Icon(icon, color: Colors.white, size: 22),
+              child: Icon(
+                icon,
+                color: focused ? const Color(0xFF111114) : Colors.white,
+                size: 22,
+              ),
             ),
           ),
         ),
@@ -1197,10 +1268,11 @@ class _CategoryGradientCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(18),
-      onTap: onTap,
-      child: Container(
+    return TvFocusable(
+      borderRadius: 18,
+      focusScale: 1.05,
+      onActivate: onTap,
+      builder: (_, focused) => Container(
         width: 240,
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
@@ -1239,24 +1311,44 @@ class _AppleSettingRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1C1C1E),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: ListTile(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(valueText, style: const TextStyle(color: Color(0x99FFFFFF))),
-            const SizedBox(width: 6),
-            const Icon(Icons.chevron_right_rounded, color: Color(0x66FFFFFF)),
-          ],
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: TvFocusable(
+        borderRadius: 13,
+        focusScale: 1.02,
+        onActivate: onTap,
+        builder: (_, focused) => AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
+          decoration: BoxDecoration(
+            color: focused ? const Color(0xFFF5F5F7) : const Color(0xFF1C1C1E),
+            borderRadius: BorderRadius.circular(13),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: focused ? const Color(0xFF111114) : Colors.white,
+                  ),
+                ),
+              ),
+              Text(
+                valueText,
+                style: TextStyle(
+                  color: focused ? const Color(0x99111114) : const Color(0x99FFFFFF),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: focused ? const Color(0xFF111114) : const Color(0x66FFFFFF),
+              ),
+            ],
+          ),
         ),
-        onTap: onTap,
       ),
     );
   }
@@ -1275,16 +1367,36 @@ class _AppleSettingSwitchRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1C1C1E),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: SwitchListTile(
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-        value: value,
-        onChanged: onChanged,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: TvFocusable(
+        borderRadius: 13,
+        focusScale: 1.02,
+        onActivate: () => onChanged(!value),
+        builder: (_, focused) => AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+          decoration: BoxDecoration(
+            color: focused ? const Color(0xFFF5F5F7) : const Color(0xFF1C1C1E),
+            borderRadius: BorderRadius.circular(13),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: focused ? const Color(0xFF111114) : Colors.white,
+                  ),
+                ),
+              ),
+              IgnorePointer(
+                child: Switch(value: value, onChanged: (_) {}),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

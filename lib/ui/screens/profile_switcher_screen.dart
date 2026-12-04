@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/user_profile_models.dart';
 import '../../core/storage/playlist_repository.dart';
 import '../../core/theme/apple_tv_theme.dart';
+import '../widgets/tv_focusable.dart';
 
 class ProfileSwitcherScreen extends ConsumerWidget {
   const ProfileSwitcherScreen({super.key});
@@ -69,6 +71,8 @@ class ProfileSwitcherScreen extends ConsumerWidget {
               children: [
                 TextField(
                   controller: nameCtrl,
+                  autofocus: true,
+                  textInputAction: TextInputAction.next,
                   decoration: const InputDecoration(labelText: 'Nome do Perfil'),
                 ),
                 const SizedBox(height: 12),
@@ -81,23 +85,51 @@ class ProfileSwitcherScreen extends ConsumerWidget {
                     labelText: 'PIN de 4 dígitos (opcional)',
                   ),
                 ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Perfil Infantil (Kids)'),
-                  subtitle: const Text('Filtra categorias +18 / adultas automaticamente.'),
-                  value: isKids,
-                  onChanged: (v) => setLocal(() => isKids = v),
+                TvFocusable(
+                  borderRadius: 12,
+                  focusScale: 1.02,
+                  onActivate: () => setLocal(() => isKids = !isKids),
+                  builder: (_, focused) => Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: focused ? const Color(0x28FFFFFF) : const Color(0x14FFFFFF),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: [
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Perfil Infantil (Kids)',
+                                  style: TextStyle(fontWeight: FontWeight.w700)),
+                              SizedBox(height: 2),
+                              Text(
+                                'Filtra categorias +18 / adultas automaticamente.',
+                                style: TextStyle(fontSize: 12, color: Colors.white60),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IgnorePointer(
+                          child: Switch(value: isKids, onChanged: (_) {}),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 12),
                 Row(
                   children: [
                     for (final c in palette)
                       Padding(
                         padding: const EdgeInsets.only(right: 10),
-                        child: GestureDetector(
-                          onTap: () => setLocal(() => selectedColor = c),
-                          child: CircleAvatar(
-                            radius: 16,
+                        child: TvFocusable(
+                          borderRadius: 99,
+                          focusScale: 1.15,
+                          onActivate: () => setLocal(() => selectedColor = c),
+                          builder: (_, focused) => CircleAvatar(
+                            radius: 17,
                             backgroundColor: Color(c),
                             child: selectedColor == c
                                 ? const Icon(Icons.check, size: 16, color: Colors.white)
@@ -136,62 +168,74 @@ class ProfileSwitcherScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final appState = ref.watch(appStateProvider);
-    return Scaffold(
-      backgroundColor: AppleTvColors.obsidian,
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: RadialGradient(
-            center: Alignment(0, -0.3),
-            radius: 1.3,
-            colors: [Color(0xFF19233D), AppleTvColors.obsidian],
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
+        const SingleActivator(LogicalKeyboardKey.goBack): () => Navigator.of(context).pop(),
+        const SingleActivator(LogicalKeyboardKey.gameButtonB): () => Navigator.of(context).pop(),
+      },
+      child: Scaffold(
+        backgroundColor: AppleTvColors.obsidian,
+        body: Container(
+          decoration: const BoxDecoration(
+            gradient: RadialGradient(
+              center: Alignment(0, -0.3),
+              radius: 1.3,
+              colors: [Color(0xFF19233D), AppleTvColors.obsidian],
+            ),
           ),
-        ),
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('Quem está assistindo?', style: Theme.of(context).textTheme.displayMedium),
-              const SizedBox(height: 36),
-              Wrap(
-                spacing: 28,
-                runSpacing: 24,
-                alignment: WrapAlignment.center,
+          child: Center(
+            child: FocusTraversalGroup(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  for (final user in appState.userProfiles)
-                    _ProfileAvatarTile(
-                      profile: user,
-                      active: user.id == appState.activeUserProfileId,
-                      onTap: () => _selectProfile(context, ref, user),
-                    ),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(24),
-                    onTap: () => _showCreateProfileDialog(context, ref),
-                    child: Container(
-                      width: 148,
-                      height: 176,
-                      decoration: BoxDecoration(
-                        color: AppleTvColors.glassFill,
-                        borderRadius: BorderRadius.circular(24),
-                        border: Border.all(color: AppleTvColors.glassBorder),
+                  Text('Quem está assistindo?', style: Theme.of(context).textTheme.displayMedium),
+                  const SizedBox(height: 36),
+                  Wrap(
+                    spacing: 28,
+                    runSpacing: 24,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      for (final user in appState.userProfiles)
+                        _ProfileAvatarTile(
+                          profile: user,
+                          active: user.id == appState.activeUserProfileId,
+                          onTap: () => _selectProfile(context, ref, user),
+                        ),
+                      TvFocusable(
+                        borderRadius: 24,
+                        focusScale: 1.07,
+                        onActivate: () => _showCreateProfileDialog(context, ref),
+                        builder: (_, focused) => Container(
+                          width: 148,
+                          height: 176,
+                          decoration: BoxDecoration(
+                            color: focused
+                                ? AppleTvColors.glassFillFocused
+                                : AppleTvColors.glassFill,
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(color: AppleTvColors.glassBorder),
+                          ),
+                          child: const Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.add_rounded, size: 44, color: Colors.white70),
+                              SizedBox(height: 12),
+                              Text('Adicionar', style: TextStyle(fontWeight: FontWeight.w600)),
+                            ],
+                          ),
+                        ),
                       ),
-                      child: const Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.add_rounded, size: 44, color: Colors.white70),
-                          SizedBox(height: 12),
-                          Text('Adicionar', style: TextStyle(fontWeight: FontWeight.w600)),
-                        ],
-                      ),
-                    ),
+                    ],
+                  ),
+                  const SizedBox(height: 36),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Voltar'),
                   ),
                 ],
               ),
-              const SizedBox(height: 36),
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Voltar'),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -199,7 +243,7 @@ class ProfileSwitcherScreen extends ConsumerWidget {
   }
 }
 
-class _ProfileAvatarTile extends StatefulWidget {
+class _ProfileAvatarTile extends StatelessWidget {
   final UserProfile profile;
   final bool active;
   final VoidCallback onTap;
@@ -211,70 +255,52 @@ class _ProfileAvatarTile extends StatefulWidget {
   });
 
   @override
-  State<_ProfileAvatarTile> createState() => _ProfileAvatarTileState();
-}
-
-class _ProfileAvatarTileState extends State<_ProfileAvatarTile> {
-  bool _focused = false;
-
-  @override
   Widget build(BuildContext context) {
-    return Focus(
-      onFocusChange: (v) => setState(() => _focused = v),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(24),
-        onTap: widget.onTap,
-        child: AnimatedScale(
-          scale: _focused ? 1.08 : 1.0,
-          duration: const Duration(milliseconds: 180),
-          child: Container(
-            width: 148,
-            height: 176,
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              color: AppleTvColors.elevatedCard,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(
-                color: _focused || widget.active
-                    ? AppleTvColors.glassBorderFocused
-                    : AppleTvColors.glassBorder,
-                width: _focused || widget.active ? 2.2 : 1,
+    return TvFocusable(
+      autofocus: active,
+      borderRadius: 24,
+      focusScale: 1.07,
+      onActivate: onTap,
+      builder: (_, focused) => Container(
+        width: 148,
+        height: 176,
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: focused ? AppleTvColors.glassFillFocused : AppleTvColors.elevatedCard,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(
+            color: active ? AppleTvColors.accentBlue : AppleTvColors.glassBorder,
+            width: active ? 2 : 1,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            CircleAvatar(
+              radius: 38,
+              backgroundColor: Color(profile.colorValue),
+              child: Text(
+                profile.name.isNotEmpty ? profile.name[0].toUpperCase() : 'A',
+                style: const TextStyle(
+                  fontSize: 30,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
+                ),
               ),
             ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                CircleAvatar(
-                  radius: 38,
-                  backgroundColor: Color(widget.profile.colorValue),
-                  child: Text(
-                    widget.profile.name.isNotEmpty
-                        ? widget.profile.name[0].toUpperCase()
-                        : 'A',
-                    style: const TextStyle(
-                      fontSize: 30,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  widget.profile.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  widget.profile.isKids
-                      ? 'Kids'
-                      : (widget.profile.hasPin ? 'PIN Ativo' : 'Padrão'),
-                  style: const TextStyle(fontSize: 11.5, color: AppleTvColors.textMuted),
-                ),
-              ],
+            const SizedBox(height: 14),
+            Text(
+              profile.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
             ),
-          ),
+            const SizedBox(height: 4),
+            Text(
+              profile.isKids ? 'Kids' : (profile.hasPin ? 'PIN Ativo' : 'Padrão'),
+              style: const TextStyle(fontSize: 11.5, color: AppleTvColors.textMuted),
+            ),
+          ],
         ),
       ),
     );

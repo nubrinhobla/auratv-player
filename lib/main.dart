@@ -48,6 +48,9 @@ class AuraTvApp extends StatelessWidget {
         SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
         SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
         SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.goBack): DismissIntent(),
+        SingleActivator(LogicalKeyboardKey.gameButtonB): DismissIntent(),
+        SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
         SingleActivator(LogicalKeyboardKey.arrowUp):
             DirectionalFocusIntent(TraversalDirection.up),
         SingleActivator(LogicalKeyboardKey.arrowDown):
