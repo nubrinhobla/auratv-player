@@ -6,6 +6,7 @@ import '../../core/models/iptv_models.dart';
 import '../../core/storage/playlist_repository.dart';
 import '../../core/theme/apple_tv_theme.dart';
 import '../widgets/apple_tv_focus_card.dart';
+import '../../core/input/spatial_focus_helper.dart';
 import '../widgets/tv_focusable.dart';
 
 enum _CatalogSortMode {
@@ -106,16 +107,15 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
   }
 
   void _focusFirstGridItem() {
+    final anchor = FocusManager.instance.primaryFocus?.rect.center;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (_firstGridItemFocusNode.context != null && _firstGridItemFocusNode.canRequestFocus) {
-        _firstGridItemFocusNode.requestFocus();
-        return;
-      }
-      _gridFocusScopeNode.requestFocus();
-      if (_gridFocusScopeNode.focusedChild == null) {
-        _gridFocusScopeNode.nextFocus();
-      }
+      SpatialFocusHelper.focusBestVisibleInScope(
+        _gridFocusScopeNode,
+        context,
+        anchorCenter: anchor,
+        minRightX: 280.0,
+      );
     });
   }
 

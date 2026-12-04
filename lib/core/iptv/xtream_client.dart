@@ -230,8 +230,8 @@ class XtreamClient {
             episodeNumber: epNum,
             title: _safeStr(ep['title']) ?? 'Episódio $epNum',
             streamUrl: '$baseUrl/series/$username/$password/$epId.$ext',
-            synopsis: _safeStr(info['plot']),
-            thumbnailUrl: _safeStr(info['movie_image']),
+            synopsis: _safeStr(info['plot']) ?? _safeStr(info['overview']) ?? _safeStr(info['description']) ?? _safeStr(ep['plot']),
+            thumbnailUrl: _safeStr(info['movie_image']) ?? _safeStr(info['cover_big']) ?? _safeStr(info['still_path']) ?? _safeStr(ep['cover']),
             durationLabel: _safeDuration(info['duration'] ?? info['duration_secs']),
           ),
         );

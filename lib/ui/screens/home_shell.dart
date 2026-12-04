@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +10,9 @@ import '../widgets/apple_tv_focus_card.dart';
 import '../widgets/apple_tv_sidebar.dart';
 import '../widgets/netflix_top10_card.dart';
 import '../widgets/storage_backup_panel.dart';
+import '../../core/input/console_input_controller.dart';
+import '../../core/input/spatial_focus_helper.dart';
+import '../widgets/console_prompt_bar.dart';
 import '../widgets/tv_focusable.dart';
 import 'category_browser_screen.dart';
 import 'cinema_player_screen.dart';
@@ -35,6 +39,28 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   final FocusNode _sidebarActiveFocusNode = FocusNode(debugLabel: 'sidebar_active');
   final FocusNode _homeFirstContentFocusNode = FocusNode(debugLabel: 'home_first_content');
   final FocusScopeNode _contentFocusScopeNode = FocusScopeNode(debugLabel: 'main_content_scope');
+  StreamSubscription<GamepadCommand>? _gpSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _gpSub = ref.read(consoleInputProvider.notifier).commands.listen((cmd) {
+      if (!mounted) return;
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      if (cmd == GamepadCommand.nextTab) {
+        setState(() => _tabIndex = (_tabIndex + 1) % _navItems.length);
+      } else if (cmd == GamepadCommand.prevTab) {
+        setState(() => _tabIndex = (_tabIndex - 1 + _navItems.length) % _navItems.length);
+      } else if (cmd == GamepadCommand.search) {
+        _openSearch();
+      } else if (cmd == GamepadCommand.menu) {
+        setState(() => _sidebarOpen = true);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) SpatialFocusHelper.focusSidebar(_sidebarActiveFocusNode, null);
+        });
+      }
+    });
+  }
   String _selectedCategory = 'Todas';
 
   static const _navItems = [
@@ -53,6 +79,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     _homeFocusNode.dispose();
     _sidebarActiveFocusNode.dispose();
     _homeFirstContentFocusNode.dispose();
+    _gpSub?.cancel();
     _contentFocusScopeNode.dispose();
     super.dispose();
   }
@@ -539,20 +566,17 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   onCollapse: () => setState(() => _sidebarOpen = false),
                   activeItemFocusNode: _sidebarActiveFocusNode,
                   onMoveRightToContent: () {
-                    if (_tabIndex == 0 &&
-                        _homeFirstContentFocusNode.context != null &&
-                        _homeFirstContentFocusNode.canRequestFocus) {
-                      _homeFirstContentFocusNode.requestFocus();
-                      return;
-                    }
-                    _contentFocusScopeNode.requestFocus();
-                    if (_contentFocusScopeNode.focusedChild == null) {
-                      _contentFocusScopeNode.nextFocus();
-                    }
+                    final anchor = FocusManager.instance.primaryFocus?.rect.center;
+                    SpatialFocusHelper.focusBestVisibleInScope(
+                      _contentFocusScopeNode,
+                      context,
+                      anchorCenter: anchor,
+                    );
                   },
                 ),
               ),
 
+            const ConsolePromptBar(),
             if (appState.isLoading || (appState.statusMessage != null && appState.statusMessage!.isNotEmpty))
               Positioned(
                 bottom: 24,

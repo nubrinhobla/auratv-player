@@ -320,7 +320,7 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                 sliver: SliverGrid(
                   gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                     maxCrossAxisExtent: 360,
-                    mainAxisExtent: 196,
+                    mainAxisExtent: 284,
                     crossAxisSpacing: 22,
                     mainAxisSpacing: 22,
                   ),
@@ -329,6 +329,8 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                       final ep = activeSeason!.episodes[idx];
                       return _EpisodeCard(
                         episode: ep,
+                        fallbackThumbUrl: _show.backdropUrl ?? _show.posterUrl,
+                        fallbackSynopsis: _show.synopsis,
                         onTap: () => _playEpisode(activeSeason, idx),
                       );
                     },
@@ -353,90 +355,175 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
 
 class _EpisodeCard extends StatelessWidget {
   final SeriesEpisode episode;
+  final String? fallbackThumbUrl;
+  final String? fallbackSynopsis;
   final VoidCallback onTap;
 
-  const _EpisodeCard({required this.episode, required this.onTap});
+  const _EpisodeCard({
+    required this.episode,
+    required this.onTap,
+    this.fallbackThumbUrl,
+    this.fallbackSynopsis,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final thumb = (episode.thumbnailUrl != null && episode.thumbnailUrl!.isNotEmpty)
+        ? episode.thumbnailUrl
+        : fallbackThumbUrl;
+    final plot = (episode.synopsis != null && episode.synopsis!.trim().isNotEmpty)
+        ? episode.synopsis!.trim()
+        : (fallbackSynopsis != null && fallbackSynopsis!.trim().isNotEmpty
+            ? fallbackSynopsis!.trim()
+            : 'Sinopse do episódio não informada pelo provedor IPTV.');
+
     return TvFocusable(
       borderRadius: 18,
       focusScale: 1.045,
       onActivate: onTap,
       builder: (_, focused) => ClipRRect(
         borderRadius: BorderRadius.circular(18),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-          child: Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              color: focused
-                  ? AppleTvColors.glassFillFocused
-                  : AppleTvColors.elevatedCard,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: focused
-                    ? AppleTvColors.glassBorderFocused
-                    : AppleTvColors.glassBorder,
-                width: focused ? 1.5 : 1,
-              ),
+        child: Container(
+          decoration: BoxDecoration(
+            color: focused ? const Color(0xFF232735) : AppleTvColors.elevatedCard,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: focused ? Colors.white : AppleTvColors.glassBorder,
+              width: focused ? 2.0 : 1.0,
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Thumbnail 16:9 do episódio com badge EPISÓDIO + duração + botão Play no foco
+              SizedBox(
+                height: 150,
+                width: double.infinity,
+                child: Stack(
+                  fit: StackFit.expand,
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: AppleTvColors.accentBlue.withOpacity(0.85),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        'EPISÓDIO ${episode.episodeNumber}',
-                        style: const TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Color(0xFF25304A), Color(0xFF10131C)],
                         ),
                       ),
                     ),
-                    const Spacer(),
+                    if (thumb != null && thumb.isNotEmpty)
+                      Image.network(
+                        thumb,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const Center(
+                          child: Icon(Icons.play_circle_outline_rounded,
+                              size: 42, color: Colors.white24),
+                        ),
+                      ),
+                    Container(
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Color(0x66000000),
+                            Colors.transparent,
+                            Color(0xB8000000),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      top: 10,
+                      left: 10,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                        decoration: BoxDecoration(
+                          color: AppleTvColors.accentBlue.withOpacity(0.92),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          'EPISÓDIO ${episode.episodeNumber}',
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
                     if (episode.durationLabel != null)
-                      Text(
-                        episode.durationLabel!,
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          color: AppleTvColors.textMuted,
+                      Positioned(
+                        top: 10,
+                        right: 10,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: Colors.black64,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            episode.durationLabel!,
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (focused)
+                      Center(
+                        child: Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: const BoxDecoration(
+                            color: Color(0xE6FFFFFF),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.play_arrow_rounded,
+                            size: 28,
+                            color: Color(0xFF111114),
+                          ),
                         ),
                       ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                Text(
-                  episode.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppleTvColors.textPrimary,
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        episode.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: AppleTvColors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Expanded(
+                        child: Text(
+                          plot,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            height: 1.35,
+                            color: AppleTvColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 6),
-                Expanded(
-                  child: Text(
-                    episode.synopsis ?? 'Pressione OK para reproduzir este episódio.',
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: AppleTvColors.textSecondary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
