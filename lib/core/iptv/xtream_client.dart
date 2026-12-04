@@ -261,4 +261,33 @@ class XtreamClient {
     seasons.sort((a, b) => a.seasonNumber.compareTo(b.seasonNumber));
     return seasons;
   }
+
+  Future<Map<String, String?>> fetchVodInfo(String vodId) async {
+    final raw = await IptvHttpLoader.loadTextSource(
+      _apiUri('get_vod_info', {'vod_id': vodId}).toString(),
+    );
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) return {};
+    final info = decoded['info'];
+    if (info is! Map) return {};
+
+    String? backdrop;
+    final bp = info['backdrop_path'];
+    if (bp is List && bp.isNotEmpty) {
+      backdrop = _safeStr(bp.first);
+    } else if (bp is String) {
+      backdrop = _safeStr(bp);
+    }
+
+    return {
+      'synopsis': _safeStr(info['plot']) ?? _safeStr(info['description']),
+      'genre': _safeStr(info['genre']),
+      'releaseDate': _safeStr(info['releasedate']) ?? _safeStr(info['release_date']),
+      'duration': _safeDuration(info['duration'] ?? info['duration_secs']),
+      'rating': _safeStr(info['rating']),
+      'director': _safeStr(info['director']),
+      'cast': _safeStr(info['cast']) ?? _safeStr(info['actors']),
+      'backdropUrl': backdrop ?? _safeStr(info['movie_image']) ?? _safeStr(info['cover_big']),
+    };
+  }
 }

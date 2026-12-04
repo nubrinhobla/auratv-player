@@ -1,5 +1,6 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/iptv_models.dart';
 import '../../core/storage/playlist_repository.dart';
@@ -21,9 +22,13 @@ class _CategoryGroupEntry {
   });
 }
 
-/// Tela exclusiva de categoria (TV ao Vivo, Filmes ou Séries) com barra lateral esquerda
-/// em vidro fosco idêntica à aba principal, contendo os grupos ordenados:
-/// 1. Favoritos -> 2. Assistidos Recentemente -> 3. Lançamentos -> 4. Ordem exata da lista IPTV.
+/// Tela exclusiva de categoria (TV ao Vivo, Filmes ou Séries) com navegação
+/// D-Pad 100% DETERMINÍSTICA entre Barra de Grupos, Busca e Grade de Conteúdos:
+/// - ▶ em qualquer grupo -> foca imediatamente o 1º item da grade à direita
+/// - ◀ na coluna 0 da grade -> retorna imediatamente ao grupo ativo na barra esquerda
+/// - ▲ na linha 0 da grade -> foca a barra de busca no topo
+/// - ▼ na barra de busca -> foca o 1º item da grade
+/// - Voltar/Esc na grade -> retorna para a barra de grupos; na barra -> volta ao Menu Principal
 class CategoryBrowserScreen extends ConsumerStatefulWidget {
   final MediaContentType contentType;
   final ValueChanged<IptvItem> onSelectItem;
@@ -51,6 +56,19 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
   String _searchText = '';
   final TextEditingController _searchCtrl = TextEditingController();
 
+  final FocusNode _activeGroupFocusNode = FocusNode(debugLabel: 'cat_active_group');
+  final FocusNode _firstGridItemFocusNode = FocusNode(debugLabel: 'cat_first_grid_item');
+  final FocusNode _searchFocusNode = FocusNode(debugLabel: 'cat_search');
+  final FocusNode _sidebarScopeNode = FocusNode(debugLabel: 'cat_sidebar_scope');
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _activeGroupFocusNode.requestFocus();
+    });
+  }
+
   @override
   void didUpdateWidget(covariant CategoryBrowserScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -58,13 +76,43 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
       _selectedGroupKey = _kAll;
       _searchText = '';
       _searchCtrl.clear();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _activeGroupFocusNode.requestFocus();
+      });
     }
   }
 
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _activeGroupFocusNode.dispose();
+    _firstGridItemFocusNode.dispose();
+    _searchFocusNode.dispose();
+    _sidebarScopeNode.dispose();
     super.dispose();
+  }
+
+  void _focusFirstGridItem() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _firstGridItemFocusNode.canRequestFocus) {
+        _firstGridItemFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _focusActiveGroup() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _activeGroupFocusNode.canRequestFocus) {
+        _activeGroupFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _selectGroupAndEnterGrid(String key) {
+    if (_selectedGroupKey != key) {
+      setState(() => _selectedGroupKey = key);
+    }
+    _focusFirstGridItem();
   }
 
   bool _isReleasesGroup(String name) {
@@ -77,8 +125,6 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
         l.contains('2025');
   }
 
-  /// Preserva a ordem exata da lista IPTV, apenas elevando grupos de "Lançamentos"
-  /// para logo abaixo de Favoritos e Assistidos Recentemente.
   List<String> _orderPlaylistGroups(List<String> rawOrder) {
     final seen = <String>{};
     final unique = <String>[];
@@ -86,12 +132,27 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
       if (seen.add(g)) unique.add(g);
     }
     if (widget.contentType == MediaContentType.live) {
-      // Na TV ao Vivo, segue rigorosamente a ordem original da lista IPTV
       return unique;
     }
     final releases = unique.where(_isReleasesGroup).toList();
     final others = unique.where((g) => !_isReleasesGroup(g)).toList();
     return [...releases, ...others];
+  }
+
+  KeyEventResult _handleScreenBack(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final k = event.logicalKey;
+    if (k == LogicalKeyboardKey.escape ||
+        k == LogicalKeyboardKey.goBack ||
+        k == LogicalKeyboardKey.gameButtonB) {
+      if (_sidebarScopeNode.hasFocus) {
+        widget.onBackToMainMenu();
+      } else {
+        _focusActiveGroup();
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   @override
@@ -109,16 +170,18 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
     };
 
     if (widget.contentType == MediaContentType.series) {
-      return _buildSeriesLayout(
-        appState: appState,
-        categoryTitle: categoryTitle,
-        favSet: favSet,
-        hist: hist,
-        query: q,
+      return Focus(
+        onKeyEvent: _handleScreenBack,
+        child: _buildSeriesLayout(
+          appState: appState,
+          categoryTitle: categoryTitle,
+          favSet: favSet,
+          hist: hist,
+          query: q,
+        ),
       );
     }
 
-    // Canais ao Vivo ou Filmes (na ordem exata da lista IPTV!)
     final allItems = appState.visibleItems
         .where((i) => i.contentType == widget.contentType)
         .toList();
@@ -198,16 +261,19 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
         .label;
     final isMovie = widget.contentType == MediaContentType.movie;
 
-    return Row(
-      children: [
-        FocusTraversalGroup(
-          child: _buildCategoryGroupsSidebar(
-            categoryTitle: categoryTitle,
-            entries: sidebarEntries,
+    return Focus(
+      onKeyEvent: _handleScreenBack,
+      child: Row(
+        children: [
+          Focus(
+            focusNode: _sidebarScopeNode,
+            skipTraversal: true,
+            child: _buildCategoryGroupsSidebar(
+              categoryTitle: categoryTitle,
+              entries: sidebarEntries,
+            ),
           ),
-        ),
-        Expanded(
-          child: FocusTraversalGroup(
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -228,25 +294,38 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                             style: const TextStyle(color: Colors.white54, fontSize: 15.5),
                           ),
                         )
-                      : GridView.builder(
-                          padding: const EdgeInsets.fromLTRB(28, 8, 36, 48),
-                          gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: isMovie ? 225 : 300,
-                            mainAxisExtent: isMovie ? 315 : 220,
-                            crossAxisSpacing: 20,
-                            mainAxisSpacing: 20,
-                          ),
-                          itemCount: activeList.length,
-                          itemBuilder: (_, idx) {
-                            final it = activeList[idx];
-                            return AppleTvFocusCard(
-                              item: it,
-                              width: isMovie ? 205 : 284,
-                              height: isMovie ? 295 : 160,
-                              isPortraitPoster: isMovie,
-                              watchProgressRatio: hist[it.id]?.ratio,
-                              isFavorite: favSet.contains(it.id),
-                              onSelect: () => widget.onSelectItem(it),
+                      : LayoutBuilder(
+                          builder: (ctx, box) {
+                            const padH = 64.0;
+                            const spacing = 20.0;
+                            final maxExtent = isMovie ? 225.0 : 300.0;
+                            final usable = (box.maxWidth - padH).clamp(220.0, 4000.0);
+                            final cols = ((usable + spacing) / (maxExtent + spacing)).ceil().clamp(1, 12);
+
+                            return GridView.builder(
+                              padding: const EdgeInsets.fromLTRB(28, 8, 36, 48),
+                              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: cols,
+                                mainAxisExtent: isMovie ? 315 : 220,
+                                crossAxisSpacing: spacing,
+                                mainAxisSpacing: spacing,
+                              ),
+                              itemCount: activeList.length,
+                              itemBuilder: (_, idx) {
+                                final it = activeList[idx];
+                                return AppleTvFocusCard(
+                                  focusNode: idx == 0 ? _firstGridItemFocusNode : null,
+                                  item: it,
+                                  width: isMovie ? 205 : 284,
+                                  height: isMovie ? 295 : 160,
+                                  isPortraitPoster: isMovie,
+                                  watchProgressRatio: hist[it.id]?.ratio,
+                                  isFavorite: favSet.contains(it.id),
+                                  onMoveLeft: idx % cols == 0 ? _focusActiveGroup : null,
+                                  onMoveUp: idx < cols ? () => _searchFocusNode.requestFocus() : null,
+                                  onSelect: () => widget.onSelectItem(it),
+                                );
+                              },
                             );
                           },
                         ),
@@ -254,8 +333,8 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
               ],
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -339,70 +418,81 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
 
     return Row(
       children: [
-        FocusTraversalGroup(
+        Focus(
+          focusNode: _sidebarScopeNode,
+          skipTraversal: true,
           child: _buildCategoryGroupsSidebar(
             categoryTitle: categoryTitle,
             entries: sidebarEntries,
           ),
         ),
         Expanded(
-          child: FocusTraversalGroup(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _buildRightHeader(
-                  title: activeLabel,
-                  countText: '${activeList.length} série(s)',
-                  hint: 'Buscar em $activeLabel...',
-                ),
-                Expanded(
-                  child: activeList.isEmpty
-                      ? const Center(
-                          child: Text(
-                            'Nenhuma série encontrada neste grupo.',
-                            style: TextStyle(color: Colors.white54, fontSize: 15.5),
-                          ),
-                        )
-                      : GridView.builder(
-                          padding: const EdgeInsets.fromLTRB(28, 8, 36, 48),
-                          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: 225,
-                            mainAxisExtent: 315,
-                            crossAxisSpacing: 20,
-                            mainAxisSpacing: 20,
-                          ),
-                          itemCount: activeList.length,
-                          itemBuilder: (_, idx) {
-                            final show = activeList[idx];
-                            return AppleTvFocusCard(
-                              item: IptvItem(
-                                id: show.id,
-                                title: show.title,
-                                streamUrl: '',
-                                groupTitle: show.groupTitle,
-                                contentType: MediaContentType.series,
-                                logoUrl: show.posterUrl,
-                                backdropUrl: show.backdropUrl,
-                                qualityBadges: show.qualityBadges,
-                              ),
-                              width: 205,
-                              height: 295,
-                              isPortraitPoster: true,
-                              isFavorite: favSet.contains(show.id),
-                              onSelect: () => widget.onSelectSeries(show),
-                            );
-                          },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildRightHeader(
+                title: activeLabel,
+                countText: '${activeList.length} série(s)',
+                hint: 'Buscar em $activeLabel...',
+              ),
+              Expanded(
+                child: activeList.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'Nenhuma série encontrada neste grupo.',
+                          style: TextStyle(color: Colors.white54, fontSize: 15.5),
                         ),
-                ),
-              ],
-            ),
+                      )
+                    : LayoutBuilder(
+                        builder: (ctx, box) {
+                          const padH = 64.0;
+                          const spacing = 20.0;
+                          final usable = (box.maxWidth - padH).clamp(220.0, 4000.0);
+                          final cols = ((usable + spacing) / (225.0 + spacing)).ceil().clamp(1, 12);
+
+                          return GridView.builder(
+                            padding: const EdgeInsets.fromLTRB(28, 8, 36, 48),
+                            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: cols,
+                              mainAxisExtent: 315,
+                              crossAxisSpacing: spacing,
+                              mainAxisSpacing: spacing,
+                            ),
+                            itemCount: activeList.length,
+                            itemBuilder: (_, idx) {
+                              final show = activeList[idx];
+                              return AppleTvFocusCard(
+                                focusNode: idx == 0 ? _firstGridItemFocusNode : null,
+                                item: IptvItem(
+                                  id: show.id,
+                                  title: show.title,
+                                  streamUrl: '',
+                                  groupTitle: show.groupTitle,
+                                  contentType: MediaContentType.series,
+                                  logoUrl: show.posterUrl,
+                                  backdropUrl: show.backdropUrl,
+                                  qualityBadges: show.qualityBadges,
+                                ),
+                                width: 205,
+                                height: 295,
+                                isPortraitPoster: true,
+                                isFavorite: favSet.contains(show.id),
+                                onMoveLeft: idx % cols == 0 ? _focusActiveGroup : null,
+                                onMoveUp: idx < cols ? () => _searchFocusNode.requestFocus() : null,
+                                onSelect: () => widget.onSelectSeries(show),
+                              );
+                            },
+                          );
+                        },
+                      ),
+              ),
+            ],
           ),
         ),
       ],
     );
   }
 
-  /// Barra lateral flutuante em vidro fosco idêntica à aba principal do Apple TV+
   Widget _buildCategoryGroupsSidebar({
     required String categoryTitle,
     required List<_CategoryGroupEntry> entries,
@@ -430,13 +520,13 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Botão Voltar ao Menu Principal + Título da Categoria
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 14, 12, 8),
                   child: TvFocusable(
                     borderRadius: 14,
                     focusScale: 1.03,
                     onActivate: widget.onBackToMainMenu,
+                    onMoveRight: _focusFirstGridItem,
                     builder: (_, isFocused) => Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       decoration: BoxDecoration(
@@ -450,14 +540,14 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                             size: 15,
                             color: isFocused ? const Color(0xFF111114) : Colors.white,
                           ),
-                          const SizedBox(width: 10),
+                          const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               'Menu • $categoryTitle',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 14.5,
+                                fontSize: 14,
                                 fontWeight: FontWeight.w700,
                                 color: isFocused ? const Color(0xFF111114) : Colors.white,
                               ),
@@ -469,39 +559,39 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                   ),
                 ),
                 const Padding(
-                  padding: EdgeInsets.fromLTRB(18, 8, 18, 6),
+                  padding: EdgeInsets.fromLTRB(18, 4, 18, 8),
                   child: Text(
-                    'GRUPOS',
+                    'GRUPOS  (▶ entrar na grade)',
                     style: TextStyle(
-                      fontSize: 11,
+                      fontSize: 10.5,
                       fontWeight: FontWeight.w700,
-                      letterSpacing: 0.9,
+                      letterSpacing: 0.7,
                       color: Color(0x80FFFFFF),
                     ),
                   ),
                 ),
                 Expanded(
                   child: ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(10, 2, 10, 14),
+                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 14),
                     itemCount: entries.length,
                     separatorBuilder: (_, __) => const SizedBox(height: 3),
                     itemBuilder: (_, idx) {
                       final entry = entries[idx];
-                      final selected = entry.key == _selectedGroupKey;
+                      final isSelected = entry.key == _selectedGroupKey;
                       return TvFocusable(
-                        autofocus: idx == 2, // Foco inicial limpo em "Todos"
+                        focusNode: isSelected ? _activeGroupFocusNode : null,
+                        autofocus: isSelected,
                         borderRadius: 13,
-                        focusScale: 1.03,
-                        onActivate: () => setState(() => _selectedGroupKey = entry.key),
+                        focusScale: 1.025,
+                        onActivate: () => _selectGroupAndEnterGrid(entry.key),
+                        onMoveRight: () => _selectGroupAndEnterGrid(entry.key),
                         builder: (_, isFocused) {
-                          final highlight = selected || isFocused;
+                          final active = isSelected || isFocused;
                           return AnimatedContainer(
-                            duration: const Duration(milliseconds: 150),
+                            duration: const Duration(milliseconds: 140),
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                             decoration: BoxDecoration(
-                              color: highlight
-                                  ? const Color(0xFFF5F5F7)
-                                  : Colors.transparent,
+                              color: active ? const Color(0xFFF5F5F7) : Colors.transparent,
                               borderRadius: BorderRadius.circular(13),
                             ),
                             child: Row(
@@ -509,11 +599,11 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                                 Icon(
                                   entry.icon,
                                   size: 18,
-                                  color: highlight
+                                  color: active
                                       ? const Color(0xFF111114)
                                       : (entry.key == _kFavorites
                                           ? AppleTvColors.liveRed
-                                          : const Color(0xCCFFFFFF)),
+                                          : const Color(0xC8FFFFFF)),
                                 ),
                                 const SizedBox(width: 11),
                                 Expanded(
@@ -522,9 +612,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: highlight ? FontWeight.w700 : FontWeight.w500,
-                                      color: highlight
+                                      fontSize: 13.5,
+                                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                                      color: active
                                           ? const Color(0xFF111114)
                                           : const Color(0xEBFFFFFF),
                                     ),
@@ -536,9 +626,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w600,
-                                    color: highlight
+                                    color: active
                                         ? const Color(0x99111114)
-                                        : const Color(0x73FFFFFF),
+                                        : const Color(0x66FFFFFF),
                                   ),
                                 ),
                               ],
@@ -563,7 +653,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
     required String hint,
   }) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(28, 26, 36, 12),
+      padding: const EdgeInsets.fromLTRB(28, 26, 36, 14),
       child: Row(
         children: [
           Expanded(
@@ -586,31 +676,71 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
-                    color: Colors.white12,
-                    borderRadius: BorderRadius.circular(999),
+                    color: const Color(0x1EFFFFFF),
+                    borderRadius: BorderRadius.circular(99),
                   ),
                   child: Text(
                     countText,
-                    style: const TextStyle(fontSize: 12.5, color: Colors.white70),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white70,
+                    ),
                   ),
                 ),
               ],
             ),
           ),
+          const SizedBox(width: 16),
           SizedBox(
-            width: 280,
-            child: TextField(
-              controller: _searchCtrl,
-              onChanged: (v) => setState(() => _searchText = v),
-              decoration: InputDecoration(
-                isDense: true,
-                filled: true,
-                fillColor: const Color(0xFF1C1C1E),
-                prefixIcon: const Icon(Icons.search_rounded, size: 19),
-                hintText: hint,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: Colors.white12),
+            width: 300,
+            child: Focus(
+              onKeyEvent: (_, event) {
+                if (event is! KeyDownEvent) return KeyEventResult.ignored;
+                if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                  _focusFirstGridItem();
+                  return KeyEventResult.handled;
+                }
+                if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
+                    _searchCtrl.selection.baseOffset <= 0) {
+                  _focusActiveGroup();
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              },
+              child: TextField(
+                focusNode: _searchFocusNode,
+                controller: _searchCtrl,
+                onChanged: (v) => setState(() => _searchText = v),
+                style: const TextStyle(fontSize: 13.5, color: Colors.white),
+                decoration: InputDecoration(
+                  isDense: true,
+                  filled: true,
+                  fillColor: const Color(0x1EFFFFFF),
+                  prefixIcon: const Icon(Icons.search_rounded, size: 19, color: Colors.white60),
+                  suffixIcon: _searchText.isNotEmpty
+                      ? IconButton(
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            setState(() => _searchText = '');
+                          },
+                          icon: const Icon(Icons.close_rounded, size: 17, color: Colors.white60),
+                        )
+                      : null,
+                  hintText: hint,
+                  hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: Color(0x26FFFFFF)),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: Color(0x26FFFFFF)),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: Colors.white, width: 2.5),
+                  ),
                 ),
               ),
             ),

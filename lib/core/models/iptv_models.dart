@@ -64,6 +64,32 @@ class IptvItem {
     this.sourceProfileId,
   });
 
+  IptvItem copyWith({
+    String? synopsis,
+    String? backdropUrl,
+    String? logoUrl,
+    List<String>? qualityBadges,
+  }) =>
+      IptvItem(
+        id: id,
+        title: title,
+        streamUrl: streamUrl,
+        groupTitle: groupTitle,
+        contentType: contentType,
+        logoUrl: logoUrl ?? this.logoUrl,
+        backdropUrl: backdropUrl ?? this.backdropUrl,
+        tvgId: tvgId,
+        synopsis: synopsis ?? this.synopsis,
+        userAgent: userAgent,
+        referrer: referrer,
+        drm: drm,
+        qualityBadges: qualityBadges ?? this.qualityBadges,
+        catchupDays: catchupDays,
+        catchupType: catchupType,
+        catchupSource: catchupSource,
+        sourceProfileId: sourceProfileId,
+      );
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'title': title,
@@ -243,13 +269,14 @@ class MediaTrackOption {
 }
 
 class PlayerAudioVideoSettings {
-  final bool audioPassthrough;
-  final bool matchContentFrameRate; // Android TV 14 Seamless Refresh Rate
-  final bool preferHardwareDecoding;
+  final bool audioPassthrough; // AC-3, E-AC-3, Atmos, TrueHD, DTS, DTS-HD MA
+  final bool matchContentFrameRate; // Android TV 14 23.976/24/50/60Hz switching
+  final bool preferHardwareDecoding; // D3D11/Vulkan/MediaCodec 4K HEVC/AV1
   final bool enableDolbyVision;
   final bool enableHdrPassthrough;
   final bool useLibmpvFallbackOnAndroid;
   final int bufferDurationMs;
+  final bool enableLiveTimeshift; // Gravação automática em buffer para pausar/voltar TV ao vivo
 
   const PlayerAudioVideoSettings({
     this.audioPassthrough = false,
@@ -258,7 +285,8 @@ class PlayerAudioVideoSettings {
     this.enableDolbyVision = true,
     this.enableHdrPassthrough = true,
     this.useLibmpvFallbackOnAndroid = false,
-    this.bufferDurationMs = 15000,
+    this.bufferDurationMs = 8000,
+    this.enableLiveTimeshift = true,
   });
 
   PlayerAudioVideoSettings copyWith({
@@ -269,6 +297,7 @@ class PlayerAudioVideoSettings {
     bool? enableHdrPassthrough,
     bool? useLibmpvFallbackOnAndroid,
     int? bufferDurationMs,
+    bool? enableLiveTimeshift,
   }) =>
       PlayerAudioVideoSettings(
         audioPassthrough: audioPassthrough ?? this.audioPassthrough,
@@ -281,6 +310,31 @@ class PlayerAudioVideoSettings {
         useLibmpvFallbackOnAndroid:
             useLibmpvFallbackOnAndroid ?? this.useLibmpvFallbackOnAndroid,
         bufferDurationMs: bufferDurationMs ?? this.bufferDurationMs,
+        enableLiveTimeshift: enableLiveTimeshift ?? this.enableLiveTimeshift,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'audioPassthrough': audioPassthrough,
+        'matchContentFrameRate': matchContentFrameRate,
+        'preferHardwareDecoding': preferHardwareDecoding,
+        'enableDolbyVision': enableDolbyVision,
+        'enableHdrPassthrough': enableHdrPassthrough,
+        'useLibmpvFallbackOnAndroid': useLibmpvFallbackOnAndroid,
+        'bufferDurationMs': bufferDurationMs,
+        'enableLiveTimeshift': enableLiveTimeshift,
+      };
+
+  factory PlayerAudioVideoSettings.fromJson(Map<String, dynamic> json) =>
+      PlayerAudioVideoSettings(
+        audioPassthrough: json['audioPassthrough'] as bool? ?? false,
+        matchContentFrameRate: json['matchContentFrameRate'] as bool? ?? true,
+        preferHardwareDecoding: json['preferHardwareDecoding'] as bool? ?? true,
+        enableDolbyVision: json['enableDolbyVision'] as bool? ?? true,
+        enableHdrPassthrough: json['enableHdrPassthrough'] as bool? ?? true,
+        useLibmpvFallbackOnAndroid:
+            json['useLibmpvFallbackOnAndroid'] as bool? ?? false,
+        bufferDurationMs: json['bufferDurationMs'] as int? ?? 8000,
+        enableLiveTimeshift: json['enableLiveTimeshift'] as bool? ?? true,
       );
 }
 
@@ -359,14 +413,14 @@ class SeriesShow {
     this.sourceProfileId,
   });
 
-  SeriesShow copyWith({List<SeriesSeason>? seasons}) => SeriesShow(
+  SeriesShow copyWith({List<SeriesSeason>? seasons, String? synopsis, String? year, String? backdropUrl}) => SeriesShow(
         id: id,
         title: title,
         groupTitle: groupTitle,
         posterUrl: posterUrl,
-        backdropUrl: backdropUrl,
-        synopsis: synopsis,
-        year: year,
+        backdropUrl: backdropUrl ?? this.backdropUrl,
+        synopsis: synopsis ?? this.synopsis,
+        year: year ?? this.year,
         qualityBadges: qualityBadges,
         seasons: seasons ?? this.seasons,
         xtreamSeriesId: xtreamSeriesId,

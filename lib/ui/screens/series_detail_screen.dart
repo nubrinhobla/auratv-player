@@ -97,7 +97,7 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
           slivers: [
             SliverToBoxAdapter(
               child: SizedBox(
-                height: 420,
+                height: 470,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
@@ -169,13 +169,41 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                           Text(_show.title, style: Theme.of(context).textTheme.displayMedium),
                           const SizedBox(height: 10),
                           ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 700),
-                            child: Text(
-                              _show.synopsis ??
-                                  'Assista em máxima qualidade 4K HDR com áudio espacial.',
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodyMedium,
+                            constraints: const BoxConstraints(maxWidth: 780),
+                            child: Container(
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: const Color(0x22FFFFFF),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: const Color(0x24FFFFFF)),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'SINOPSE',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.9,
+                                      color: AppleTvColors.hdrCyan,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    (_show.synopsis != null && _show.synopsis!.trim().isNotEmpty)
+                                        ? _show.synopsis!
+                                        : 'Sinopse não informada pelo provedor IPTV para esta série.',
+                                    maxLines: 5,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      height: 1.45,
+                                      color: Color(0xE6FFFFFF),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                           const SizedBox(height: 22),

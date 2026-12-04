@@ -32,6 +32,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   int _heroIndex = 0;
   bool _sidebarOpen = true;
   final FocusNode _homeFocusNode = FocusNode();
+  final FocusNode _sidebarActiveFocusNode = FocusNode(debugLabel: 'sidebar_active');
+  final FocusNode _homeFirstContentFocusNode = FocusNode(debugLabel: 'home_first_content');
   String _selectedCategory = 'Todas';
 
   static const _navItems = [
@@ -48,6 +50,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   @override
   void dispose() {
     _homeFocusNode.dispose();
+    _sidebarActiveFocusNode.dispose();
+    _homeFirstContentFocusNode.dispose();
     super.dispose();
   }
 
@@ -517,6 +521,14 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   onOpenSearch: _openSearch,
                   onAddSource: () => appState.profiles.isEmpty ? _showAddSourceDialog() : _showManagePlaylistsDialog(),
                   onCollapse: () => setState(() => _sidebarOpen = false),
+                  activeItemFocusNode: _sidebarActiveFocusNode,
+                  onMoveRightToContent: () {
+                    if (_tabIndex == 0 && _homeFirstContentFocusNode.canRequestFocus) {
+                      _homeFirstContentFocusNode.requestFocus();
+                    } else {
+                      FocusScope.of(context).focusInDirection(TraversalDirection.right);
+                    }
+                  },
                 ),
               ),
 
@@ -687,6 +699,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               itemBuilder: (_, idx) {
                 final it = appState.continueWatchingItems[idx];
                 return AppleTvFocusCard(
+                  onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
                   item: it,
                   watchProgressRatio: appState.activeUser.watchHistory[it.id]?.ratio,
                   isFavorite: appState.activeUser.favoriteIds.contains(it.id),
@@ -710,6 +723,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               itemBuilder: (_, idx) {
                 final m = featuredMovies[idx];
                 return AppleTvFocusCard(
+                  onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
                   item: m,
                   width: 214,
                   height: 306,
@@ -735,6 +749,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               itemBuilder: (_, idx) {
                 final s = featuredSeries[idx];
                 return AppleTvFocusCard(
+                  onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
                   item: IptvItem(
                     id: s.id,
                     title: s.title,
@@ -769,6 +784,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               itemBuilder: (_, idx) {
                 final m = featuredMovies[idx];
                 return NetflixTop10Card(
+                  onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
                   rank: idx + 1,
                   title: m.title,
                   subtitle: m.groupTitle,
@@ -794,6 +810,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               itemBuilder: (_, idx) {
                 final s = featuredSeries[idx];
                 return NetflixTop10Card(
+                  onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
                   rank: idx + 1,
                   title: s.title,
                   subtitle: s.year != null && s.year!.isNotEmpty
@@ -968,7 +985,16 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 const SizedBox(height: 22),
                 Row(
                   children: [
-                    FilledButton.icon(
+                    Focus(
+                      onKeyEvent: (_, e) {
+                        if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.arrowLeft) {
+                          _sidebarActiveFocusNode.requestFocus();
+                          return KeyEventResult.handled;
+                        }
+                        return KeyEventResult.ignored;
+                      },
+                      child: FilledButton.icon(
+                      focusNode: _homeFirstContentFocusNode,
                       onPressed: openHero,
                       style: FilledButton.styleFrom(
                         backgroundColor: const Color(0xFFF5F5F7),
@@ -983,6 +1009,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                         hero.isSeries ? 'Ver Episódios' : 'Ver Detalhes',
                         style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
                       ),
+                    ),
                     ),
                     const SizedBox(width: 12),
                     _HeroCircleButton(
@@ -1151,6 +1178,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     color: Color(0x80FFFFFF),
                   ),
                 ),
+              ),
+              _AppleSettingSwitchRow(
+                title: 'Gravação Automática ao Vivo (Timeshift — pausar e voltar canais)',
+                value: s.enableLiveTimeshift,
+                onChanged: (v) => notifier.updateAvSettings(s.copyWith(enableLiveTimeshift: v)),
               ),
               _AppleSettingSwitchRow(
                 title: 'Decodificação por Hardware (GPU 4K/HDR)',

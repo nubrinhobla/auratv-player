@@ -11,6 +11,8 @@ class PlaybackState {
   final Duration position;
   final Duration duration;
   final String? errorMessage;
+  final int timeshiftBufferSeconds;
+  final int timeshiftBehindSeconds;
 
   const PlaybackState({
     this.isPlaying = false,
@@ -18,6 +20,8 @@ class PlaybackState {
     this.position = Duration.zero,
     this.duration = Duration.zero,
     this.errorMessage,
+    this.timeshiftBufferSeconds = 0,
+    this.timeshiftBehindSeconds = 0,
   });
 }
 
@@ -34,6 +38,8 @@ abstract class AuraPlayerEngine {
   Future<void> play();
   Future<void> pause();
   Future<void> seek(Duration position);
+  Future<void> seekRelative(Duration delta);
+  Future<void> jumpToLive();
   Future<void> setVolume(double volume);
   Future<void> setPlaybackSpeed(double speed);
   Future<void> selectAudioTrack(String trackId);

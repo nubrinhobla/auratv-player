@@ -475,3 +475,202 @@ class _TvVolumeControlState extends State<TvVolumeControl> {
     );
   }
 }
+
+
+/// Barra de Timeshift ao Vivo (Gravação Automática em Buffer) 100% controle remoto:
+/// - Exibe o tempo gravado no buffer e o atraso atual em relação ao ao vivo
+/// - Quando focada: ◀ (-10s) / ▶ (+10s) navega no buffer sem perder o foco; OK pausa/retoma
+/// - Botão "AO VIVO" retorna instantaneamente ao tempo real
+class TvTimeshiftBar extends StatefulWidget {
+  final int bufferedSeconds;
+  final int behindLiveSeconds;
+  final ValueChanged<Duration> onSeekRelative;
+  final VoidCallback onTogglePlayPause;
+  final VoidCallback onJumpToLive;
+  final VoidCallback? onInteraction;
+
+  const TvTimeshiftBar({
+    super.key,
+    required this.bufferedSeconds,
+    required this.behindLiveSeconds,
+    required this.onSeekRelative,
+    required this.onTogglePlayPause,
+    required this.onJumpToLive,
+    this.onInteraction,
+  });
+
+  @override
+  State<TvTimeshiftBar> createState() => _TvTimeshiftBarState();
+}
+
+class _TvTimeshiftBarState extends State<TvTimeshiftBar> {
+  bool _focused = false;
+
+  String _fmtSec(int sec) {
+    final s = sec.abs();
+    final m = (s ~/ 60).toString().padLeft(2, '0');
+    final r = (s % 60).toString().padLeft(2, '0');
+    return '$m:$r';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final buf = widget.bufferedSeconds.clamp(1, 3600);
+    final behind = widget.behindLiveSeconds.clamp(0, buf);
+    final posRatio = ((buf - behind) / buf).clamp(0.0, 1.0);
+    final isRewound = behind > 3;
+
+    return Focus(
+      onFocusChange: (v) {
+        if (mounted) setState(() => _focused = v);
+        if (v) widget.onInteraction?.call();
+      },
+      onKeyEvent: (node, event) {
+        if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+          return KeyEventResult.ignored;
+        }
+        final k = event.logicalKey;
+        final step = event is KeyRepeatEvent ? 20 : 10;
+        if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.mediaRewind) {
+          widget.onInteraction?.call();
+          widget.onSeekRelative(Duration(seconds: -step));
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.arrowRight || k == LogicalKeyboardKey.mediaFastForward) {
+          widget.onInteraction?.call();
+          widget.onSeekRelative(Duration(seconds: step));
+          return KeyEventResult.handled;
+        }
+        if (event is KeyDownEvent &&
+            (k == LogicalKeyboardKey.select ||
+                k == LogicalKeyboardKey.enter ||
+                k == LogicalKeyboardKey.numpadEnter ||
+                k == LogicalKeyboardKey.space ||
+                k == LogicalKeyboardKey.gameButtonA)) {
+          widget.onInteraction?.call();
+          widget.onTogglePlayPause();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: _focused ? const Color(0x28FFFFFF) : const Color(0x14FFFFFF),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: _focused ? Colors.white : const Color(0x22FFFFFF),
+            width: _focused ? 2.2 : 1.0,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_focused)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 6),
+                child: Text(
+                  'TIMESHIFT AO VIVO  •  ◀ Voltar 10s   •   OK Pausar   •   Avançar 10s ▶   (▲▼ trocar controle)',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppleTvColors.hdrCyan,
+                  ),
+                ),
+              ),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: isRewound
+                        ? AppleTvColors.dolbyGold.withOpacity(0.24)
+                        : AppleTvColors.liveRed.withOpacity(0.22),
+                    borderRadius: BorderRadius.circular(7),
+                    border: Border.all(
+                      color: isRewound ? AppleTvColors.dolbyGold : AppleTvColors.liveRed,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        isRewound ? Icons.history_rounded : Icons.fiber_manual_record_rounded,
+                        size: 11,
+                        color: isRewound ? AppleTvColors.dolbyGold : AppleTvColors.liveRed,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        isRewound
+                            ? 'TIMESHIFT -${_fmtSec(behind)}'
+                            : 'BUFFER ${_fmtSec(widget.bufferedSeconds)}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: isRewound ? AppleTvColors.dolbyGold : Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: SizedBox(
+                    height: 20,
+                    child: Stack(
+                      alignment: Alignment.centerLeft,
+                      children: [
+                        Container(
+                          height: _focused ? 7 : 5,
+                          decoration: BoxDecoration(
+                            color: Colors.white24,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                        ),
+                        FractionallySizedBox(
+                          widthFactor: posRatio,
+                          child: Container(
+                            height: _focused ? 7 : 5,
+                            decoration: BoxDecoration(
+                              color: isRewound ? AppleTvColors.dolbyGold : AppleTvColors.hdrCyan,
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                          ),
+                        ),
+                        Align(
+                          alignment: Alignment((posRatio * 2) - 1, 0),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 140),
+                            width: _focused ? 16 : 12,
+                            height: _focused ? 16 : 12,
+                            decoration: const BoxDecoration(
+                              color: Colors.white,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                GestureDetector(
+                  onTap: widget.onJumpToLive,
+                  child: Text(
+                    isRewound ? '● IR AO VIVO' : '● AO VIVO',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: isRewound ? AppleTvColors.hdrCyan : AppleTvColors.liveRed,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

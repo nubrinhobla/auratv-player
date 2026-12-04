@@ -110,6 +110,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
   static const _usersKey = 'auratv_users_v1';
   static const _activeUserKey = 'auratv_active_user_v1';
   static const _epgUrlKey = 'auratv_epg_url_v1';
+  static const _avSettingsKey = 'auratv_av_settings_v1';
 
   AppStateNotifier()
       : super(
@@ -717,8 +718,57 @@ class AppStateNotifier extends StateNotifier<AppState> {
     return matches;
   }
 
-  void updateAvSettings(PlayerAudioVideoSettings next) {
+  Future<void> updateAvSettings(PlayerAudioVideoSettings next) async {
     state = state.copyWith(avSettings: next);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_avSettingsKey, jsonEncode(next.toJson()));
+  }
+
+  /// Carrega sinopse e ficha técnica completa do filme via Xtream `get_vod_info`
+  Future<IptvItem> loadMovieDetailsIfNeeded(IptvItem movie) async {
+    if (movie.synopsis != null && movie.synopsis!.trim().length > 20) {
+      return movie;
+    }
+    if (!movie.id.startsWith('xt_vod_')) return movie;
+    final vodId = movie.id.replaceFirst('xt_vod_', '');
+    final profile = state.profiles.firstWhere(
+      (p) => p.type == 'xtream' && p.username != null && p.password != null,
+      orElse: () => const PlaylistProfile(id: '', name: '', type: '', url: ''),
+    );
+    if (profile.url.isEmpty || profile.username == null || profile.password == null) {
+      return movie;
+    }
+    try {
+      final client = XtreamClient(
+        serverUrl: profile.url,
+        username: profile.username!,
+        password: profile.password!,
+      );
+      final info = await client.fetchVodInfo(vodId);
+      final parts = <String>[];
+      final meta = <String>[
+        if ((info['releaseDate'] ?? '').isNotEmpty) info['releaseDate']!,
+        if ((info['duration'] ?? '').isNotEmpty) info['duration']!,
+        if ((info['genre'] ?? '').isNotEmpty) info['genre']!,
+        if ((info['rating'] ?? '').isNotEmpty) '★ ${info['rating']}',
+      ];
+      if (meta.isNotEmpty) parts.add(meta.join('  •  '));
+      if ((info['synopsis'] ?? '').isNotEmpty) parts.add(info['synopsis']!);
+      if ((info['director'] ?? '').isNotEmpty) parts.add('Direção: ${info['director']}');
+      if ((info['cast'] ?? '').isNotEmpty) parts.add('Elenco: ${info['cast']}');
+
+      if (parts.isEmpty) return movie;
+      final updated = movie.copyWith(
+        synopsis: parts.join('\n\n'),
+        backdropUrl: info['backdropUrl'] ?? movie.backdropUrl,
+      );
+      state = state.copyWith(
+        items: state.items.map((i) => i.id == movie.id ? updated : i).toList(),
+      );
+      return updated;
+    } catch (_) {
+      return movie;
+    }
   }
 
   Future<void> _persistProfiles(List<PlaylistProfile> profiles) async {

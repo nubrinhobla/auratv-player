@@ -140,6 +140,16 @@ class AndroidTvMedia3Engine implements AuraPlayerEngine {
   Future<void> pause() => _method.invokeMethod('pause');
 
   @override
+  Future<void> seekRelative(Duration delta) async {
+    await _method.invokeMethod('seekRelative', {'deltaMs': delta.inMilliseconds});
+  }
+
+  @override
+  Future<void> jumpToLive() async {
+    await _method.invokeMethod('jumpToLive');
+  }
+
+  @override
   Future<void> seek(Duration position) =>
       _method.invokeMethod('seek', {'positionMs': position.inMilliseconds});
 

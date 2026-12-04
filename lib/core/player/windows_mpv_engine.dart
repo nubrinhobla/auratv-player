@@ -30,6 +30,10 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   String? _error;
+  bool _isLiveItem = false;
+  DateTime? _liveOpenTime;
+  int _timeshiftBufferSec = 0;
+  int _timeshiftBehindSec = 0;
 
   @override
   String get engineName => 'libmpv (Windows Native GPU)';
@@ -70,7 +74,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     }
     await applySettings(settings);
     _bindListeners();
-    _telemetryTimer = Timer.periodic(const Duration(seconds: 2), (_) => _pollLiveMpvStats());
+    _telemetryTimer = Timer.periodic(const Duration(seconds: 1), (_) => _pollLiveMpvStats());
   }
 
   Future<void> _safeSetMpvProperty(String key, String value) async {
@@ -104,10 +108,20 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       await _safeSetMpvProperty('audio-channels', 'auto-safe');
     }
 
-    // Cache e resiliência para streams IPTV (HLS/TS/HTTP)
+    // Cache, resiliência e gravação automática em buffer (Timeshift ao vivo)
     await _safeSetMpvProperty('cache', 'yes');
-    await _safeSetMpvProperty('demuxer-max-bytes', '80MiB');
-    await _safeSetMpvProperty('demuxer-max-back-bytes', '32MiB');
+    if (settings.enableLiveTimeshift) {
+      await _safeSetMpvProperty('cache-secs', '3600');
+      await _safeSetMpvProperty('demuxer-max-bytes', '512MiB');
+      await _safeSetMpvProperty('demuxer-max-back-bytes', '512MiB');
+      await _safeSetMpvProperty('demuxer-seekable-cache', 'yes');
+      await _safeSetMpvProperty('force-seekable', 'yes');
+      await _safeSetMpvProperty('cache-on-disk', 'yes');
+    } else {
+      await _safeSetMpvProperty('demuxer-max-bytes', '80MiB');
+      await _safeSetMpvProperty('demuxer-max-back-bytes', '32MiB');
+      await _safeSetMpvProperty('cache-on-disk', 'no');
+    }
     await _safeSetMpvProperty('network-timeout', '15');
   }
 
@@ -182,10 +196,21 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       position: _position,
       duration: _duration,
       errorMessage: _error,
+      timeshiftBufferSeconds: _timeshiftBufferSec,
+      timeshiftBehindSeconds: _timeshiftBehindSec,
     ));
   }
 
   Future<void> _pollLiveMpvStats() async {
+    if (_isLiveItem && _settings.enableLiveTimeshift && _liveOpenTime != null) {
+      _timeshiftBufferSec = DateTime.now().difference(_liveOpenTime!).inSeconds.clamp(0, 3600);
+      if (!_isPlaying) {
+        _timeshiftBehindSec = (_timeshiftBehindSec + 1).clamp(0, _timeshiftBufferSec);
+      } else {
+        _timeshiftBehindSec = _timeshiftBehindSec.clamp(0, _timeshiftBufferSec);
+      }
+      _emitState();
+    }
     if (_disposed || !_initialized) return;
     final platform = _player.platform;
     if (platform is! NativePlayer) return;
@@ -255,6 +280,10 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     if (_disposed) return;
     _error = null;
     _isBuffering = true;
+    _isLiveItem = item.contentType == MediaContentType.live;
+    _liveOpenTime = _isLiveItem ? DateTime.now() : null;
+    _timeshiftBufferSec = 0;
+    _timeshiftBehindSec = 0;
     _emitState();
 
     final headers = <String, String>{
@@ -292,6 +321,35 @@ class WindowsMpvEngine implements AuraPlayerEngine {
 
   @override
   Future<void> seek(Duration position) => _player.seek(position);
+
+  @override
+  Future<void> seekRelative(Duration delta) async {
+    if (!_initialized || _disposed) return;
+    if (_isLiveItem && _settings.enableLiveTimeshift) {
+      final deltaSec = delta.inSeconds;
+      final nextBehind = (_timeshiftBehindSec - deltaSec).clamp(0, _timeshiftBufferSec);
+      final actualDelta = _timeshiftBehindSec - nextBehind;
+      _timeshiftBehindSec = nextBehind;
+      final target = _position + Duration(seconds: actualDelta);
+      await _player.seek(target.isNegative ? Duration.zero : target);
+      _emitState();
+      return;
+    }
+    final target = _position + delta;
+    await _player.seek(target.isNegative ? Duration.zero : target);
+  }
+
+  @override
+  Future<void> jumpToLive() async {
+    if (!_initialized || _disposed) return;
+    if (_isLiveItem && _timeshiftBehindSec > 0) {
+      final jump = Duration(seconds: _timeshiftBehindSec);
+      _timeshiftBehindSec = 0;
+      await _player.seek(_position + jump);
+      if (!_isPlaying) await _player.play();
+      _emitState();
+    }
+  }
 
   @override
   Future<void> setVolume(double volume) => _player.setVolume(volume.clamp(0.0, 100.0));

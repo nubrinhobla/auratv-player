@@ -14,11 +14,8 @@ class SidebarNavItem {
   const SidebarNavItem(this.label, this.icon, this.index);
 }
 
-/// Barra lateral flutuante em vidro fosco idêntica ao Apple TV+ (tvOS 18):
-/// - 100% navegável via D-Pad/Controle Remoto dentro de seu próprio FocusTraversalGroup
-/// - Topo: Avatar do perfil + Nome + Relógio ao vivo (ex: 13:24)
-/// - Itens principais com pílula branca sólida (#F5F5F7) e anel de foco no item ativo/focado
-/// - Seção inferior "Canais & Listas" com as listas IPTV adicionadas + botão Adicionar
+/// Barra lateral flutuante em vidro fosco idêntica ao Apple TV+ (tvOS 18)
+/// com transferência determinística de foco para a direita (`onMoveRightToContent`).
 class AppleTvSidebar extends StatefulWidget {
   final List<SidebarNavItem> items;
   final int selectedIndex;
@@ -29,6 +26,8 @@ class AppleTvSidebar extends StatefulWidget {
   final VoidCallback onOpenSearch;
   final VoidCallback onAddSource;
   final VoidCallback? onCollapse;
+  final FocusNode? activeItemFocusNode;
+  final VoidCallback? onMoveRightToContent;
 
   const AppleTvSidebar({
     super.key,
@@ -41,6 +40,8 @@ class AppleTvSidebar extends StatefulWidget {
     required this.onOpenSearch,
     required this.onAddSource,
     this.onCollapse,
+    this.activeItemFocusNode,
+    this.onMoveRightToContent,
   });
 
   @override
@@ -69,79 +70,170 @@ class _AppleTvSidebarState extends State<AppleTvSidebar> {
 
   @override
   Widget build(BuildContext context) {
-    return FocusTraversalGroup(
-      policy: OrderedTraversalPolicy(),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 18, 0, 18),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(26),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 36, sigmaY: 36),
-            child: Container(
-              width: 248,
-              decoration: BoxDecoration(
-                color: const Color(0xBD1A1A1E),
-                borderRadius: BorderRadius.circular(26),
-                border: Border.all(color: const Color(0x26FFFFFF), width: 1),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.55),
-                    blurRadius: 32,
-                    offset: const Offset(6, 10),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 18, 0, 18),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(26),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 36, sigmaY: 36),
+          child: Container(
+            width: 248,
+            decoration: BoxDecoration(
+              color: const Color(0xBD1A1A1E),
+              borderRadius: BorderRadius.circular(26),
+              border: Border.all(color: const Color(0x26FFFFFF), width: 1),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.55),
+                  blurRadius: 32,
+                  offset: const Offset(6, 10),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
+                  child: TvFocusable(
+                    borderRadius: 18,
+                    focusScale: 1.02,
+                    onActivate: widget.onOpenProfiles,
+                    onMoveRight: widget.onMoveRightToContent,
+                    builder: (_, isFocused) => Container(
+                      padding: const EdgeInsets.fromLTRB(10, 10, 12, 10),
+                      decoration: BoxDecoration(
+                        color: isFocused ? const Color(0x26FFFFFF) : Colors.transparent,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Row(
+                        children: [
+                          CircleAvatar(
+                            radius: 17,
+                            backgroundColor: Color(widget.activeUser.colorValue),
+                            child: Text(
+                              widget.activeUser.name.isNotEmpty
+                                  ? widget.activeUser.name[0].toUpperCase()
+                                  : 'A',
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 11),
+                          Expanded(
+                            child: Text(
+                              widget.activeUser.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFFF5F5F7),
+                              ),
+                            ),
+                          ),
+                          Text(
+                            _timeText,
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w500,
+                              color: Color(0x99FFFFFF),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                ],
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // User Header + Live Clock (100% focável por controle remoto)
+                ),
+                const SizedBox(height: 4),
+                _SidebarTile(
+                  icon: Icons.search_rounded,
+                  label: 'Buscar',
+                  selected: false,
+                  onTap: widget.onOpenSearch,
+                  onMoveRight: widget.onMoveRightToContent,
+                ),
+                const SizedBox(height: 4),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    children: [
+                      for (final item in widget.items)
+                        _SidebarTile(
+                          icon: item.icon,
+                          label: item.label,
+                          selected: widget.selectedIndex == item.index,
+                          autofocus: widget.selectedIndex == item.index,
+                          focusNode: widget.selectedIndex == item.index
+                              ? widget.activeItemFocusNode
+                              : null,
+                          onTap: () => widget.onSelected(item.index),
+                          onMoveRight: widget.onMoveRightToContent,
+                        ),
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(18, 22, 18, 8),
+                        child: Text(
+                          'Canais & Listas',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0x80FFFFFF),
+                          ),
+                        ),
+                      ),
+                      for (final prof in widget.playlists)
+                        _SidebarTile(
+                          icon: prof.type == 'xtream'
+                              ? Icons.dns_rounded
+                              : prof.type == 'stalker'
+                                  ? Icons.router_rounded
+                                  : Icons.playlist_play_rounded,
+                          label: prof.name,
+                          selected: false,
+                          onTap: () => widget.onSelected(1),
+                          onMoveRight: widget.onMoveRightToContent,
+                        ),
+                      _SidebarTile(
+                        icon: Icons.add_circle_outline_rounded,
+                        label: 'Adicionar IPTV',
+                        selected: false,
+                        onTap: widget.onAddSource,
+                        onMoveRight: widget.onMoveRightToContent,
+                      ),
+                    ],
+                  ),
+                ),
+                if (widget.onCollapse != null)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
+                    padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
                     child: TvFocusable(
-                      borderRadius: 18,
+                      borderRadius: 12,
                       focusScale: 1.02,
-                      onActivate: widget.onOpenProfiles,
+                      onActivate: widget.onCollapse!,
+                      onMoveRight: widget.onMoveRightToContent,
                       builder: (_, isFocused) => Container(
-                        padding: const EdgeInsets.fromLTRB(10, 10, 12, 10),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                         decoration: BoxDecoration(
                           color: isFocused ? const Color(0x26FFFFFF) : Colors.transparent,
-                          borderRadius: BorderRadius.circular(18),
+                          borderRadius: BorderRadius.circular(12),
                         ),
                         child: Row(
                           children: [
-                            CircleAvatar(
-                              radius: 17,
-                              backgroundColor: Color(widget.activeUser.colorValue),
-                              child: Text(
-                                widget.activeUser.name.isNotEmpty
-                                    ? widget.activeUser.name[0].toUpperCase()
-                                    : 'A',
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white,
-                                ),
-                              ),
+                            Icon(
+                              Icons.chevron_left_rounded,
+                              size: 18,
+                              color: isFocused ? Colors.white : const Color(0x99FFFFFF),
                             ),
-                            const SizedBox(width: 11),
-                            Expanded(
-                              child: Text(
-                                widget.activeUser.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFFF5F5F7),
-                                ),
-                              ),
-                            ),
+                            const SizedBox(width: 6),
                             Text(
-                              _timeText,
-                              style: const TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w500,
-                                color: Color(0x99FFFFFF),
+                              'Recolher menu',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: isFocused ? FontWeight.w700 : FontWeight.w500,
+                                color: isFocused ? Colors.white : const Color(0x99FFFFFF),
                               ),
                             ),
                           ],
@@ -149,94 +241,7 @@ class _AppleTvSidebarState extends State<AppleTvSidebar> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  // Search item at top (exact Apple TV+ order)
-                  _SidebarTile(
-                    icon: Icons.search_rounded,
-                    label: 'Buscar',
-                    selected: false,
-                    onTap: widget.onOpenSearch,
-                  ),
-                  const SizedBox(height: 4),
-                  Expanded(
-                    child: ListView(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      children: [
-                        for (final item in widget.items)
-                          _SidebarTile(
-                            icon: item.icon,
-                            label: item.label,
-                            selected: widget.selectedIndex == item.index,
-                            autofocus: widget.selectedIndex == item.index,
-                            onTap: () => widget.onSelected(item.index),
-                          ),
-                        const Padding(
-                          padding: EdgeInsets.fromLTRB(18, 22, 18, 8),
-                          child: Text(
-                            'Canais & Listas',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0x80FFFFFF),
-                            ),
-                          ),
-                        ),
-                        for (final prof in widget.playlists)
-                          _SidebarTile(
-                            icon: prof.type == 'xtream'
-                                ? Icons.dns_rounded
-                                : prof.type == 'stalker'
-                                    ? Icons.router_rounded
-                                    : Icons.playlist_play_rounded,
-                            label: prof.name,
-                            selected: false,
-                            onTap: () => widget.onSelected(1),
-                          ),
-                        _SidebarTile(
-                          icon: Icons.add_circle_outline_rounded,
-                          label: 'Adicionar IPTV',
-                          selected: false,
-                          onTap: widget.onAddSource,
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (widget.onCollapse != null)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
-                      child: TvFocusable(
-                        borderRadius: 12,
-                        focusScale: 1.02,
-                        onActivate: widget.onCollapse!,
-                        builder: (_, isFocused) => Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                          decoration: BoxDecoration(
-                            color: isFocused ? const Color(0x26FFFFFF) : Colors.transparent,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.chevron_left_rounded,
-                                size: 18,
-                                color: isFocused ? Colors.white : const Color(0x99FFFFFF),
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                'Recolher menu',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: isFocused ? FontWeight.w700 : FontWeight.w500,
-                                  color: isFocused ? Colors.white : const Color(0x99FFFFFF),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+              ],
             ),
           ),
         ),
@@ -250,7 +255,9 @@ class _SidebarTile extends StatelessWidget {
   final String label;
   final bool selected;
   final bool autofocus;
+  final FocusNode? focusNode;
   final VoidCallback onTap;
+  final VoidCallback? onMoveRight;
 
   const _SidebarTile({
     required this.icon,
@@ -258,6 +265,8 @@ class _SidebarTile extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.autofocus = false,
+    this.focusNode,
+    this.onMoveRight,
   });
 
   @override
@@ -265,10 +274,12 @@ class _SidebarTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
       child: TvFocusable(
+        focusNode: focusNode,
         autofocus: autofocus,
         borderRadius: 13,
         focusScale: 1.025,
         onActivate: onTap,
+        onMoveRight: onMoveRight,
         builder: (_, isFocused) {
           final active = selected || isFocused;
           return AnimatedContainer(

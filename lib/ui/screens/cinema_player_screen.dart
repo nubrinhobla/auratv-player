@@ -1630,7 +1630,21 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
 
                     const SizedBox(height: 12),
 
-                    // TIER 2: Barra EPG (Live) ou TvScrubberBar 100% operável por controle remoto (VOD)
+                    // TIER 2: Linha de Timeshift ao Vivo (quando habilitada) + Barra EPG ou Scrubber VOD
+                    if (isLive && ref.watch(appStateProvider).avSettings.enableLiveTimeshift) ...[
+                      FocusTraversalGroup(
+                        child: TvTimeshiftBar(
+                          bufferedSeconds: _state.timeshiftBufferSeconds,
+                          behindLiveSeconds: _state.timeshiftBehindSeconds,
+                          onSeekRelative: (d) => _engine.seekRelative(d),
+                          onTogglePlayPause: () =>
+                              _state.isPlaying ? _engine.pause() : _engine.play(),
+                          onJumpToLive: () => _engine.jumpToLive(),
+                          onInteraction: _scheduleHudAutoHide,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     if (isLive && nowProg != null) ...[
                       Row(
                         children: [
@@ -1707,8 +1721,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                               icon: Icons.replay_10_rounded,
                               label: '-10s',
                               onActivate: () {
-                                final t = _state.position - const Duration(seconds: 10);
-                                _engine.seek(t.isNegative ? Duration.zero : t);
+                                _engine.seekRelative(const Duration(seconds: -10));
                                 _scheduleHudAutoHide();
                               },
                               onFocus: _scheduleHudAutoHide,
@@ -1733,7 +1746,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                               icon: Icons.forward_10_rounded,
                               label: '+10s',
                               onActivate: () {
-                                _engine.seek(_state.position + const Duration(seconds: 10));
+                                _engine.seekRelative(const Duration(seconds: 10));
                                 _scheduleHudAutoHide();
                               },
                               onFocus: _scheduleHudAutoHide,
@@ -1790,6 +1803,19 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                                   final next = speeds[(speeds.indexOf(_speed) + 1) % speeds.length];
                                   setState(() => _speed = next);
                                   _engine.setPlaybackSpeed(next);
+                                  _scheduleHudAutoHide();
+                                },
+                                onFocus: _scheduleHudAutoHide,
+                              ),
+                              const SizedBox(width: 8),
+                            ],
+                            if (isLive && _state.timeshiftBehindSeconds > 3) ...[
+                              _OsdActionButton(
+                                icon: Icons.sensors_rounded,
+                                label: 'Ir ao Vivo',
+                                accent: AppleTvColors.liveRed,
+                                onActivate: () {
+                                  _engine.jumpToLive();
                                   _scheduleHudAutoHide();
                                 },
                                 onFocus: _scheduleHudAutoHide,

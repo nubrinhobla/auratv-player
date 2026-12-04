@@ -26,6 +26,7 @@ class _MovieDetailScreenState extends ConsumerState<MovieDetailScreen> {
   late IptvItem _selectedVariant;
   String _preferredAudioLang = 'Automático';
   String _preferredSubLang = 'Desativadas';
+  bool _loadingSynopsis = false;
 
   static const _audioOptions = ['Automático', 'Português (BR)', 'Inglês (Original)', 'Espanhol'];
   static const _subOptions = ['Desativadas', 'Português (BR)', 'Inglês', 'Espanhol'];
@@ -34,6 +35,23 @@ class _MovieDetailScreenState extends ConsumerState<MovieDetailScreen> {
   void initState() {
     super.initState();
     _selectedVariant = widget.movie;
+    _fetchSynopsis();
+  }
+
+  Future<void> _fetchSynopsis() async {
+    if (_selectedVariant.synopsis != null && _selectedVariant.synopsis!.trim().length > 20) {
+      return;
+    }
+    setState(() => _loadingSynopsis = true);
+    final enriched = await ref
+        .read(appStateProvider.notifier)
+        .loadMovieDetailsIfNeeded(_selectedVariant);
+    if (mounted) {
+      setState(() {
+        _selectedVariant = enriched;
+        _loadingSynopsis = false;
+      });
+    }
   }
 
   void _startPlayback() {
@@ -244,13 +262,54 @@ class _MovieDetailScreenState extends ConsumerState<MovieDetailScreen> {
                                 ),
                               ),
                               const SizedBox(height: 12),
-                              Text(
-                                _selectedVariant.synopsis ??
-                                    'Disponível para reprodução imediata em qualidade nativa no motor GPU do AuraTV.',
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  height: 1.5,
-                                  color: Color(0xCCFFFFFF),
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(16),
+                                decoration: BoxDecoration(
+                                  color: const Color(0x22FFFFFF),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: const Color(0x24FFFFFF)),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        const Text(
+                                          'SINOPSE',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w800,
+                                            letterSpacing: 0.9,
+                                            color: AppleTvColors.hdrCyan,
+                                          ),
+                                        ),
+                                        if (_loadingSynopsis) ...[
+                                          const SizedBox(width: 10),
+                                          const SizedBox(
+                                            width: 12,
+                                            height: 12,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: AppleTvColors.hdrCyan,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      (_selectedVariant.synopsis != null &&
+                                              _selectedVariant.synopsis!.trim().isNotEmpty)
+                                          ? _selectedVariant.synopsis!
+                                          : 'Sinopse não informada pelo provedor IPTV para este título.',
+                                      style: const TextStyle(
+                                        fontSize: 14.5,
+                                        height: 1.5,
+                                        color: Color(0xE6FFFFFF),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                               const SizedBox(height: 26),
