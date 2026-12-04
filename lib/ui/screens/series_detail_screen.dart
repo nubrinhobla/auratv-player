@@ -459,7 +459,7 @@ class _EpisodeCard extends StatelessWidget {
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                           decoration: BoxDecoration(
-                            color: Colors.black64,
+                            color: Colors.black54,
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
