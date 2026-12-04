@@ -44,6 +44,24 @@ class XtreamClient {
     return null;
   }
 
+  static int _parseTimestamp(dynamic rawTs, String fallbackId) {
+    if (rawTs is num) return rawTs.toInt();
+    if (rawTs is String) {
+      final parsed = int.tryParse(rawTs.trim());
+      if (parsed != null && parsed > 0) return parsed;
+    }
+    return int.tryParse(fallbackId) ?? 0;
+  }
+
+  static List<String> parseCastList(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return const [];
+    return raw
+        .split(RegExp(r'[,;|]'))
+        .map((e) => e.trim())
+        .where((e) => e.length >= 2)
+        .toList();
+  }
+
   static String? _safeDuration(dynamic v) {
     if (v == null) return null;
     if (v is String) {
@@ -132,6 +150,7 @@ class XtreamClient {
         contentType: MediaContentType.movie,
         logoUrl: icon,
         backdropUrl: icon,
+        addedTimestamp: _parseTimestamp(raw['added'], streamId),
       );
     }).toList();
   }
@@ -177,6 +196,9 @@ class XtreamClient {
         year: rel != null ? rel.split('-').first : null,
         xtreamSeriesId: seriesId,
         sourceProfileId: profileId,
+        addedTimestamp: _parseTimestamp(raw['last_modified'] ?? raw['added'], seriesId),
+        castNames: parseCastList(_safeStr(raw['cast'])),
+        director: _safeStr(raw['director']),
       );
     }).toList();
   }

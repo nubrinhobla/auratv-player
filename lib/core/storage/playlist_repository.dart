@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'package:path_provider/path_provider.dart';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -111,6 +113,86 @@ class AppStateNotifier extends StateNotifier<AppState> {
   static const _activeUserKey = 'auratv_active_user_v1';
   static const _epgUrlKey = 'auratv_epg_url_v1';
   static const _avSettingsKey = 'auratv_av_settings_v1';
+
+  static String _profileKey(PlaylistProfile p) =>
+      '${p.type.trim().toLowerCase()}|${p.url.trim().replaceAll(RegExp(r'/+$'), '').toLowerCase()}|${(p.username ?? '').trim().toLowerCase()}';
+
+  Future<File> _catalogCacheFile() async {
+    final dir = await getApplicationSupportDirectory();
+    return File('${dir.path}${Platform.pathSeparator}auratv_catalog_cache_v1.json');
+  }
+
+  Future<void> _saveCatalogCache(List<IptvItem> items, List<SeriesShow> series) async {
+    try {
+      final f = await _catalogCacheFile();
+      await f.writeAsString(jsonEncode({
+        'items': items.map((e) => e.toJson()).toList(),
+        'series': series.map((e) => e.toJson()).toList(),
+      }));
+    } catch (_) {}
+  }
+
+  Future<({List<IptvItem> items, List<SeriesShow> series})?> _loadCatalogCache() async {
+    try {
+      final f = await _catalogCacheFile();
+      if (!await f.exists()) return null;
+      final raw = await f.readAsString();
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      final items = (decoded['items'] as List? ?? const [])
+          .whereType<Map>()
+          .map((m) => IptvItem.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+      final series = (decoded['series'] as List? ?? const [])
+          .whereType<Map>()
+          .map((m) => SeriesShow.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+      return (items: items, series: series);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  List<PlaylistProfile> _upsertProfile(
+    List<PlaylistProfile> existing,
+    PlaylistProfile incoming,
+  ) {
+    final key = _profileKey(incoming);
+    final idx = existing.indexWhere((p) => _profileKey(p) == key);
+    final stamped = PlaylistProfile(
+      id: idx >= 0 ? existing[idx].id : incoming.id,
+      name: incoming.name,
+      type: incoming.type,
+      url: incoming.url,
+      username: incoming.username,
+      password: incoming.password,
+      epgUrl: incoming.epgUrl,
+      lastUpdatedIso: DateTime.now().toIso8601String(),
+    );
+    final out = <PlaylistProfile>[];
+    final seen = <String>{};
+    for (int i = 0; i < existing.length; i++) {
+      final p = i == idx ? stamped : existing[i];
+      if (seen.add(_profileKey(p))) out.add(p);
+    }
+    if (idx < 0 && seen.add(key)) {
+      out.add(stamped);
+    }
+    return out;
+  }
+
+  bool _shouldAutoRefresh(PlaylistProfile p, String interval) {
+    if (interval == 'manual') return false;
+    final last = p.lastUpdatedIso != null ? DateTime.tryParse(p.lastUpdatedIso!) : null;
+    if (last == null) return true;
+    final diff = DateTime.now().difference(last);
+    return switch (interval) {
+      'daily' => diff.inHours >= 24,
+      'weekly' => diff.inDays >= 7,
+      'monthly' => diff.inDays >= 30,
+      _ => false,
+    };
+  }
 
   AppStateNotifier()
       : super(
@@ -297,14 +379,44 @@ class AppStateNotifier extends StateNotifier<AppState> {
       if (decoded.isNotEmpty) users = decoded;
     }
 
+    final dedupPlaylists = <PlaylistProfile>[];
+    final seenBoot = <String>{};
+    for (final p in playlists) {
+      if (seenBoot.add(_profileKey(p))) dedupPlaylists.add(p);
+    }
+    if (dedupPlaylists.length != playlists.length) {
+      await _persistProfiles(dedupPlaylists);
+    }
+    PlayerAudioVideoSettings loadedAv = state.avSettings;
+    final savedAv = prefs.getString(_avSettingsKey);
+    if (savedAv != null && savedAv.isNotEmpty) {
+      try {
+        loadedAv = PlayerAudioVideoSettings.fromJson(
+          Map<String, dynamic>.from(jsonDecode(savedAv) as Map),
+        );
+      } catch (_) {}
+    }
+
+    final cached = await _loadCatalogCache();
     state = state.copyWith(
-      profiles: playlists,
+      profiles: dedupPlaylists,
       userProfiles: users,
       activeUserProfileId: activeUserId ?? users.first.id,
       activeEpgUrl: savedEpg,
+      avSettings: loadedAv,
+      items: (cached != null && cached.items.isNotEmpty) ? cached.items : state.items,
+      seriesShows: (cached != null && cached.series.isNotEmpty)
+          ? cached.series
+          : state.seriesShows,
     );
-    if (playlists.isNotEmpty) {
-      await reloadSavedPlaylist(playlists.last);
+
+    if (dedupPlaylists.isNotEmpty) {
+      final hasCache = cached != null && (cached.items.isNotEmpty || cached.series.isNotEmpty);
+      if (!hasCache) {
+        await reloadSavedPlaylist(dedupPlaylists.last);
+      } else if (_shouldAutoRefresh(dedupPlaylists.last, loadedAv.autoUpdateInterval)) {
+        await reloadSavedPlaylist(dedupPlaylists.last);
+      }
     }
   }
 
@@ -428,16 +540,16 @@ class AppStateNotifier extends StateNotifier<AppState> {
         url: cleanUrl,
         epgUrl: (epgUrl != null && epgUrl.trim().isNotEmpty) ? epgUrl.trim() : null,
       );
-      final updatedProfiles = [
-        ...state.profiles.where((p) => p.url != cleanUrl),
-        profile,
-      ];
+      final updatedProfiles = _upsertProfile(state.profiles, profile);
+      final nextItems = [...parsed, ..._demoShowcaseItems];
+      final nextSeries = [...groupedSeries, ..._demoSeriesShows];
       await _persistProfiles(updatedProfiles);
+      await _saveCatalogCache(nextItems, nextSeries);
 
       state = state.copyWith(
         profiles: updatedProfiles,
-        items: [...parsed, ..._demoShowcaseItems],
-        seriesShows: [...groupedSeries, ..._demoSeriesShows],
+        items: nextItems,
+        seriesShows: nextSeries,
         isLoading: false,
         statusMessage: '${parsed.length} itens carregados de "$cleanName"!',
       );
@@ -537,13 +649,16 @@ class AppStateNotifier extends StateNotifier<AppState> {
         password: password,
         epgUrl: client.xmltvEpgUrl,
       );
-      final updatedProfiles = [...state.profiles, profile];
+      final updatedProfiles = _upsertProfile(state.profiles, profile);
+      final nextItems = [...live, ...vod, ..._demoShowcaseItems];
+      final nextSeries = [...series, ..._demoSeriesShows];
       await _persistProfiles(updatedProfiles);
+      await _saveCatalogCache(nextItems, nextSeries);
 
       state = state.copyWith(
         profiles: updatedProfiles,
-        items: [...live, ...vod, ..._demoShowcaseItems],
-        seriesShows: [...series, ..._demoSeriesShows],
+        items: nextItems,
+        seriesShows: nextSeries,
         isLoading: false,
         statusMessage: '${live.length} canais, ${vod.length} filmes e ${series.length} séries carregados.',
       );
@@ -572,12 +687,14 @@ class AppStateNotifier extends StateNotifier<AppState> {
         url: portalUrl,
         username: macAddress.trim().toUpperCase(),
       );
-      final updatedProfiles = [...state.profiles, profile];
+      final updatedProfiles = _upsertProfile(state.profiles, profile);
+      final nextItems = [...live, ..._demoShowcaseItems];
       await _persistProfiles(updatedProfiles);
+      await _saveCatalogCache(nextItems, state.seriesShows);
 
       state = state.copyWith(
         profiles: updatedProfiles,
-        items: [...live, ..._demoShowcaseItems],
+        items: nextItems,
         isLoading: false,
         statusMessage: '${live.length} canais carregados do portal Stalker.',
       );
@@ -761,6 +878,8 @@ class AppStateNotifier extends StateNotifier<AppState> {
       final updated = movie.copyWith(
         synopsis: parts.join('\n\n'),
         backdropUrl: info['backdropUrl'] ?? movie.backdropUrl,
+        castNames: XtreamClient.parseCastList(info['cast']),
+        director: info['director'],
       );
       state = state.copyWith(
         items: state.items.map((i) => i.id == movie.id ? updated : i).toList(),

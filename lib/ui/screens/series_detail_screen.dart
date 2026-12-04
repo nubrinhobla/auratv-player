@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/iptv_models.dart';
 import '../../core/storage/playlist_repository.dart';
 import '../../core/theme/apple_tv_theme.dart';
+import '../widgets/cast_carousel.dart';
 import '../widgets/tv_focusable.dart';
 import 'cinema_player_screen.dart';
 
@@ -335,6 +336,13 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                   ),
                 ),
               ),
+              if (_show.castNames.isNotEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(48, 0, 48, 56),
+                    child: CastCarousel(castNames: _show.castNames),
+                  ),
+                ),
             ],
           ],
         ),

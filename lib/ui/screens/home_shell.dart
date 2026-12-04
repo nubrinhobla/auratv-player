@@ -34,6 +34,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   final FocusNode _homeFocusNode = FocusNode();
   final FocusNode _sidebarActiveFocusNode = FocusNode(debugLabel: 'sidebar_active');
   final FocusNode _homeFirstContentFocusNode = FocusNode(debugLabel: 'home_first_content');
+  final FocusScopeNode _contentFocusScopeNode = FocusScopeNode(debugLabel: 'main_content_scope');
   String _selectedCategory = 'Todas';
 
   static const _navItems = [
@@ -52,6 +53,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     _homeFocusNode.dispose();
     _sidebarActiveFocusNode.dispose();
     _homeFirstContentFocusNode.dispose();
+    _contentFocusScopeNode.dispose();
     super.dispose();
   }
 
@@ -205,6 +207,17 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     ),
             ),
             actions: [
+              if (profiles.isNotEmpty)
+                FilledButton.tonalIcon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    for (final p in profiles) {
+                      ref.read(appStateProvider.notifier).reloadSavedPlaylist(p);
+                    }
+                  },
+                  icon: const Icon(Icons.sync_rounded, size: 18),
+                  label: const Text('Atualizar Agora'),
+                ),
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
                 child: const Text('Fechar'),
@@ -411,8 +424,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           children: [
             // Full-bleed main canvas (Apple TV+ style)
             Positioned.fill(
-              child: FocusTraversalGroup(
-                child: AnimatedPadding(
+              child: FocusScope(
+                node: _contentFocusScopeNode,
+                child: FocusTraversalGroup(
+                  child: AnimatedPadding(
                   duration: const Duration(milliseconds: 240),
                   curve: Curves.easeOutCubic,
                   padding: EdgeInsets.only(left: _sidebarOpen && _tabIndex >= 4 ? 266 : 0),
@@ -450,6 +465,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   7 => _buildAppleTvSettingsView(appState),
                   _ => _buildAppleTvHomeView(appState),
                 },
+                  ),
                 ),
               ),
             ),
@@ -523,10 +539,15 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   onCollapse: () => setState(() => _sidebarOpen = false),
                   activeItemFocusNode: _sidebarActiveFocusNode,
                   onMoveRightToContent: () {
-                    if (_tabIndex == 0 && _homeFirstContentFocusNode.canRequestFocus) {
+                    if (_tabIndex == 0 &&
+                        _homeFirstContentFocusNode.context != null &&
+                        _homeFirstContentFocusNode.canRequestFocus) {
                       _homeFirstContentFocusNode.requestFocus();
-                    } else {
-                      FocusScope.of(context).focusInDirection(TraversalDirection.right);
+                      return;
+                    }
+                    _contentFocusScopeNode.requestFocus();
+                    if (_contentFocusScopeNode.focusedChild == null) {
+                      _contentFocusScopeNode.nextFocus();
                     }
                   },
                 ),
@@ -1163,9 +1184,23 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 onTap: _openProfiles,
               ),
               _AppleSettingRow(
-                title: 'Gerenciar Listas IPTV (Editar / Excluir / Adicionar)',
+                title: 'Gerenciar Listas IPTV (Adicionar / Editar / Excluir / Atualizar)',
                 valueText: '${appState.profiles.length} lista(s)',
                 onTap: _showManagePlaylistsDialog,
+              ),
+              _AppleSettingRow(
+                title: 'Atualização Automática das Listas IPTV',
+                valueText: switch (s.autoUpdateInterval) {
+                  'daily' => 'Diariamente',
+                  'weekly' => 'Semanalmente',
+                  'monthly' => 'Mensalmente',
+                  _ => 'Somente Manual',
+                },
+                onTap: () {
+                  const order = ['manual', 'daily', 'weekly', 'monthly'];
+                  final next = order[(order.indexOf(s.autoUpdateInterval) + 1) % order.length];
+                  notifier.updateAvSettings(s.copyWith(autoUpdateInterval: next));
+                },
               ),
               const Padding(
                 padding: EdgeInsets.fromLTRB(6, 22, 6, 10),

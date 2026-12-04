@@ -8,6 +8,16 @@ import '../../core/theme/apple_tv_theme.dart';
 import '../widgets/apple_tv_focus_card.dart';
 import '../widgets/tv_focusable.dart';
 
+enum _CatalogSortMode {
+  addedDesc('Mais novos primeiro'),
+  addedAsc('Mais antigos primeiro'),
+  alphaAsc('Alfabética (A → Z)'),
+  alphaDesc('Alfabética (Z → A)');
+
+  final String label;
+  const _CatalogSortMode(this.label);
+}
+
 class _CategoryGroupEntry {
   final String key;
   final String label;
@@ -54,12 +64,14 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
 
   String _selectedGroupKey = _kAll;
   String _searchText = '';
+  _CatalogSortMode _sortMode = _CatalogSortMode.addedDesc;
   final TextEditingController _searchCtrl = TextEditingController();
 
   final FocusNode _activeGroupFocusNode = FocusNode(debugLabel: 'cat_active_group');
   final FocusNode _firstGridItemFocusNode = FocusNode(debugLabel: 'cat_first_grid_item');
   final FocusNode _searchFocusNode = FocusNode(debugLabel: 'cat_search');
   final FocusNode _sidebarScopeNode = FocusNode(debugLabel: 'cat_sidebar_scope');
+  final FocusScopeNode _gridFocusScopeNode = FocusScopeNode(debugLabel: 'cat_grid_scope');
 
   @override
   void initState() {
@@ -89,15 +101,115 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
     _firstGridItemFocusNode.dispose();
     _searchFocusNode.dispose();
     _sidebarScopeNode.dispose();
+    _gridFocusScopeNode.dispose();
     super.dispose();
   }
 
   void _focusFirstGridItem() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _firstGridItemFocusNode.canRequestFocus) {
+      if (!mounted) return;
+      if (_firstGridItemFocusNode.context != null && _firstGridItemFocusNode.canRequestFocus) {
         _firstGridItemFocusNode.requestFocus();
+        return;
+      }
+      _gridFocusScopeNode.requestFocus();
+      if (_gridFocusScopeNode.focusedChild == null) {
+        _gridFocusScopeNode.nextFocus();
       }
     });
+  }
+
+  List<IptvItem> _applyMovieSort(List<IptvItem> list) {
+    final copy = [...list];
+    switch (_sortMode) {
+      case _CatalogSortMode.addedDesc:
+        copy.sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
+      case _CatalogSortMode.addedAsc:
+        copy.sort((a, b) => a.addedTimestamp.compareTo(b.addedTimestamp));
+      case _CatalogSortMode.alphaAsc:
+        copy.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      case _CatalogSortMode.alphaDesc:
+        copy.sort((a, b) => b.title.toLowerCase().compareTo(a.title.toLowerCase()));
+    }
+    return copy;
+  }
+
+  List<SeriesShow> _applySeriesSort(List<SeriesShow> list) {
+    final copy = [...list];
+    switch (_sortMode) {
+      case _CatalogSortMode.addedDesc:
+        copy.sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
+      case _CatalogSortMode.addedAsc:
+        copy.sort((a, b) => a.addedTimestamp.compareTo(b.addedTimestamp));
+      case _CatalogSortMode.alphaAsc:
+        copy.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      case _CatalogSortMode.alphaDesc:
+        copy.sort((a, b) => b.title.toLowerCase().compareTo(a.title.toLowerCase()));
+    }
+    return copy;
+  }
+
+  Future<void> _showSortDialog() async {
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF181A22),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: const Text('Ordenar Catálogo'),
+        content: SizedBox(
+          width: 390,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final mode in _CatalogSortMode.values)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: TvFocusable(
+                    autofocus: mode == _sortMode,
+                    borderRadius: 12,
+                    focusScale: 1.03,
+                    onActivate: () {
+                      setState(() => _sortMode = mode);
+                      Navigator.pop(ctx);
+                    },
+                    builder: (_, focused) => Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                      decoration: BoxDecoration(
+                        color: focused
+                            ? const Color(0xFFF5F5F7)
+                            : (mode == _sortMode
+                                ? const Color(0x330A84FF)
+                                : const Color(0x18FFFFFF)),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              mode.label,
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w700,
+                                color: focused ? const Color(0xFF111114) : Colors.white,
+                              ),
+                            ),
+                          ),
+                          if (mode == _sortMode)
+                            Icon(
+                              Icons.check_circle_rounded,
+                              size: 19,
+                              color: focused ? AppleTvColors.accentBlue : AppleTvColors.hdrCyan,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _focusActiveGroup() {
@@ -255,6 +367,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
               i.groupTitle.toLowerCase().contains(q))
           .toList();
     }
+    if (widget.contentType == MediaContentType.movie && _selectedGroupKey != _kRecent) {
+      activeList = _applyMovieSort(activeList);
+    }
 
     final activeLabel = sidebarEntries
         .firstWhere((e) => e.key == _selectedGroupKey)
@@ -294,7 +409,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                             style: const TextStyle(color: Colors.white54, fontSize: 15.5),
                           ),
                         )
-                      : LayoutBuilder(
+                      : FocusScope(
+                          node: _gridFocusScopeNode,
+                          child: LayoutBuilder(
                           builder: (ctx, box) {
                             const padH = 64.0;
                             const spacing = 20.0;
@@ -328,6 +445,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                               },
                             );
                           },
+                        ),
                         ),
                 ),
               ],
@@ -411,6 +529,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
               s.groupTitle.toLowerCase().contains(query))
           .toList();
     }
+    if (_selectedGroupKey != _kRecent) {
+      activeList = _applySeriesSort(activeList);
+    }
 
     final activeLabel = sidebarEntries
         .firstWhere((e) => e.key == _selectedGroupKey)
@@ -443,7 +564,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                           style: TextStyle(color: Colors.white54, fontSize: 15.5),
                         ),
                       )
-                    : LayoutBuilder(
+                    : FocusScope(
+                        node: _gridFocusScopeNode,
+                        child: LayoutBuilder(
                         builder: (ctx, box) {
                           const padH = 64.0;
                           const spacing = 20.0;
@@ -484,6 +607,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                             },
                           );
                         },
+                      ),
                       ),
               ),
             ],
@@ -691,9 +815,47 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
               ],
             ),
           ),
-          const SizedBox(width: 16),
+          if (widget.contentType != MediaContentType.live) ...[
+            const SizedBox(width: 12),
+            TvFocusable(
+              borderRadius: 12,
+              focusScale: 1.04,
+              onActivate: _showSortDialog,
+              onMoveDown: _focusFirstGridItem,
+              builder: (_, focused) => Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: focused ? const Color(0xFFF5F5F7) : const Color(0x1EFFFFFF),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: focused ? Colors.white : const Color(0x26FFFFFF),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.swap_vert_rounded,
+                      size: 18,
+                      color: focused ? const Color(0xFF111114) : AppleTvColors.hdrCyan,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _sortMode.label,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: focused ? const Color(0xFF111114) : Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(width: 12),
           SizedBox(
-            width: 300,
+            width: 280,
             child: Focus(
               onKeyEvent: (_, event) {
                 if (event is! KeyDownEvent) return KeyEventResult.ignored;

@@ -666,8 +666,21 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
       }
     }
 
-    // 4. Quando o OSD ou Zapping está ABERTO, deixamos Setas e OK fluírem
-    //    livremente para o widget focado!
+    // 4. Recuperação automática de foco no OSD (elimina travamentos do cursor!):
+    //    Se o OSD está aberto e uma seta chegou até aqui sem ser consumida (foco perdido no root),
+    //    devolve o foco imediatamente ao botão Play/Pause!
+    if (_showHud && !_showZappingDrawer) {
+      final isArrow = k == LogicalKeyboardKey.arrowLeft ||
+          k == LogicalKeyboardKey.arrowRight ||
+          k == LogicalKeyboardKey.arrowUp ||
+          k == LogicalKeyboardKey.arrowDown;
+      if (isArrow && _playerKeyFocusNode.hasPrimaryFocus) {
+        if (_playPauseFocusNode.context != null && _playPauseFocusNode.canRequestFocus) {
+          _playPauseFocusNode.requestFocus();
+          return KeyEventResult.handled;
+        }
+      }
+    }
     return KeyEventResult.ignored;
   }
 
@@ -1696,7 +1709,6 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
 
                     // TIER 3: Barra de Controles 100% focável por controle remoto
                     FocusTraversalGroup(
-                      policy: OrderedTraversalPolicy(),
                       child: SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
                         child: Row(
@@ -1975,8 +1987,8 @@ class _OsdActionButton extends StatelessWidget {
       builder: (_, isFocused) {
         final bg = isFocused
             ? const Color(0xFFF5F5F7)
-            : (primary ? const Color(0xDDFFFFFF) : const Color(0x20FFFFFF));
-        final fg = (isFocused || primary)
+            : (primary ? const Color(0x3DFFFFFF) : const Color(0x20FFFFFF));
+        final fg = isFocused
             ? const Color(0xFF111114)
             : (accent ?? Colors.white);
 
@@ -2001,7 +2013,7 @@ class _OsdActionButton extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
-                    color: (isFocused || primary) ? const Color(0xFF111114) : Colors.white,
+                    color: isFocused ? const Color(0xFF111114) : Colors.white,
                   ),
                 ),
               ],

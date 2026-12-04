@@ -43,6 +43,9 @@ class IptvItem {
   final String? catchupType; // default, append, shift, flussonic, xc
   final String? catchupSource;
   final String? sourceProfileId;
+  final int addedTimestamp;
+  final List<String> castNames;
+  final String? director;
 
   const IptvItem({
     required this.id,
@@ -62,6 +65,9 @@ class IptvItem {
     this.catchupType,
     this.catchupSource,
     this.sourceProfileId,
+    this.addedTimestamp = 0,
+    this.castNames = const [],
+    this.director,
   });
 
   IptvItem copyWith({
@@ -69,6 +75,9 @@ class IptvItem {
     String? backdropUrl,
     String? logoUrl,
     List<String>? qualityBadges,
+    int? addedTimestamp,
+    List<String>? castNames,
+    String? director,
   }) =>
       IptvItem(
         id: id,
@@ -88,6 +97,9 @@ class IptvItem {
         catchupType: catchupType,
         catchupSource: catchupSource,
         sourceProfileId: sourceProfileId,
+        addedTimestamp: addedTimestamp ?? this.addedTimestamp,
+        castNames: castNames ?? this.castNames,
+        director: director ?? this.director,
       );
 
   Map<String, dynamic> toJson() => {
@@ -107,6 +119,9 @@ class IptvItem {
         'catchupType': catchupType,
         'catchupSource': catchupSource,
         'sourceProfileId': sourceProfileId,
+        'addedTimestamp': addedTimestamp,
+        'castNames': castNames,
+        'director': director,
       };
 
   factory IptvItem.fromJson(Map<String, dynamic> json) => IptvItem(
@@ -129,6 +144,9 @@ class IptvItem {
         catchupType: json['catchupType'] as String?,
         catchupSource: json['catchupSource'] as String?,
         sourceProfileId: json['sourceProfileId'] as String?,
+        addedTimestamp: (json['addedTimestamp'] as num?)?.toInt() ?? 0,
+        castNames: (json['castNames'] as List?)?.cast<String>() ?? const [],
+        director: json['director'] as String?,
       );
 }
 
@@ -165,6 +183,7 @@ class PlaylistProfile {
   final String? username;
   final String? password;
   final String? epgUrl;
+  final String? lastUpdatedIso;
 
   const PlaylistProfile({
     required this.id,
@@ -174,6 +193,7 @@ class PlaylistProfile {
     this.username,
     this.password,
     this.epgUrl,
+    this.lastUpdatedIso,
   });
 
   Map<String, dynamic> toJson() => {
@@ -184,6 +204,7 @@ class PlaylistProfile {
         'username': username,
         'password': password,
         'epgUrl': epgUrl,
+        'lastUpdatedIso': lastUpdatedIso,
       };
 
   factory PlaylistProfile.fromJson(Map<String, dynamic> json) => PlaylistProfile(
@@ -194,6 +215,7 @@ class PlaylistProfile {
         username: json['username'] as String?,
         password: json['password'] as String?,
         epgUrl: json['epgUrl'] as String?,
+        lastUpdatedIso: json['lastUpdatedIso'] as String?,
       );
 }
 
@@ -277,6 +299,7 @@ class PlayerAudioVideoSettings {
   final bool useLibmpvFallbackOnAndroid;
   final int bufferDurationMs;
   final bool enableLiveTimeshift; // Gravação automática em buffer para pausar/voltar TV ao vivo
+  final String autoUpdateInterval; // 'manual', 'daily', 'weekly', 'monthly'
 
   const PlayerAudioVideoSettings({
     this.audioPassthrough = false,
@@ -287,6 +310,7 @@ class PlayerAudioVideoSettings {
     this.useLibmpvFallbackOnAndroid = false,
     this.bufferDurationMs = 8000,
     this.enableLiveTimeshift = true,
+    this.autoUpdateInterval = 'manual',
   });
 
   PlayerAudioVideoSettings copyWith({
@@ -298,6 +322,7 @@ class PlayerAudioVideoSettings {
     bool? useLibmpvFallbackOnAndroid,
     int? bufferDurationMs,
     bool? enableLiveTimeshift,
+    String? autoUpdateInterval,
   }) =>
       PlayerAudioVideoSettings(
         audioPassthrough: audioPassthrough ?? this.audioPassthrough,
@@ -311,6 +336,7 @@ class PlayerAudioVideoSettings {
             useLibmpvFallbackOnAndroid ?? this.useLibmpvFallbackOnAndroid,
         bufferDurationMs: bufferDurationMs ?? this.bufferDurationMs,
         enableLiveTimeshift: enableLiveTimeshift ?? this.enableLiveTimeshift,
+        autoUpdateInterval: autoUpdateInterval ?? this.autoUpdateInterval,
       );
 
   Map<String, dynamic> toJson() => {
@@ -322,6 +348,7 @@ class PlayerAudioVideoSettings {
         'useLibmpvFallbackOnAndroid': useLibmpvFallbackOnAndroid,
         'bufferDurationMs': bufferDurationMs,
         'enableLiveTimeshift': enableLiveTimeshift,
+        'autoUpdateInterval': autoUpdateInterval,
       };
 
   factory PlayerAudioVideoSettings.fromJson(Map<String, dynamic> json) =>
@@ -335,6 +362,7 @@ class PlayerAudioVideoSettings {
             json['useLibmpvFallbackOnAndroid'] as bool? ?? false,
         bufferDurationMs: json['bufferDurationMs'] as int? ?? 8000,
         enableLiveTimeshift: json['enableLiveTimeshift'] as bool? ?? true,
+        autoUpdateInterval: json['autoUpdateInterval'] as String? ?? 'manual',
       );
 }
 
@@ -398,6 +426,9 @@ class SeriesShow {
   final List<SeriesSeason> seasons;
   final String? xtreamSeriesId;
   final String? sourceProfileId;
+  final int addedTimestamp;
+  final List<String> castNames;
+  final String? director;
 
   const SeriesShow({
     required this.id,
@@ -411,9 +442,20 @@ class SeriesShow {
     this.seasons = const [],
     this.xtreamSeriesId,
     this.sourceProfileId,
+    this.addedTimestamp = 0,
+    this.castNames = const [],
+    this.director,
   });
 
-  SeriesShow copyWith({List<SeriesSeason>? seasons, String? synopsis, String? year, String? backdropUrl}) => SeriesShow(
+  SeriesShow copyWith({
+    List<SeriesSeason>? seasons,
+    String? synopsis,
+    String? year,
+    String? backdropUrl,
+    List<String>? castNames,
+    String? director,
+  }) =>
+      SeriesShow(
         id: id,
         title: title,
         groupTitle: groupTitle,
@@ -425,5 +467,40 @@ class SeriesShow {
         seasons: seasons ?? this.seasons,
         xtreamSeriesId: xtreamSeriesId,
         sourceProfileId: sourceProfileId,
+        addedTimestamp: addedTimestamp,
+        castNames: castNames ?? this.castNames,
+        director: director ?? this.director,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'groupTitle': groupTitle,
+        'posterUrl': posterUrl,
+        'backdropUrl': backdropUrl,
+        'synopsis': synopsis,
+        'year': year,
+        'qualityBadges': qualityBadges,
+        'xtreamSeriesId': xtreamSeriesId,
+        'sourceProfileId': sourceProfileId,
+        'addedTimestamp': addedTimestamp,
+        'castNames': castNames,
+        'director': director,
+      };
+
+  factory SeriesShow.fromJson(Map<String, dynamic> json) => SeriesShow(
+        id: json['id'] as String,
+        title: json['title'] as String,
+        groupTitle: json['groupTitle'] as String? ?? 'Séries',
+        posterUrl: json['posterUrl'] as String?,
+        backdropUrl: json['backdropUrl'] as String?,
+        synopsis: json['synopsis'] as String?,
+        year: json['year'] as String?,
+        qualityBadges: (json['qualityBadges'] as List?)?.cast<String>() ?? const [],
+        xtreamSeriesId: json['xtreamSeriesId'] as String?,
+        sourceProfileId: json['sourceProfileId'] as String?,
+        addedTimestamp: (json['addedTimestamp'] as num?)?.toInt() ?? 0,
+        castNames: (json['castNames'] as List?)?.cast<String>() ?? const [],
+        director: json['director'] as String?,
       );
 }
