@@ -1,4 +1,4 @@
-name: Build AuraTV (Windows x64 & Android TV 14)
+name: Build AuraTV (Windows x64 & Android TV 14 PC/Box)
 
 on:
   push:
@@ -7,8 +7,10 @@ on:
 
 jobs:
   build_android_tv_14:
-    name: Build Android TV 14 APK (API 34)
+    name: Build Android TV 14 APK (PC x86_64 + ARM64 + ARM)
     runs-on: ubuntu-latest
+    env:
+      GRADLE_OPTS: "-Dorg.gradle.vfs.watch=false -Xmx4g"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -18,28 +20,38 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
-      - name: Bootstrap Flutter & Build Android TV 14 APK
+      - name: Bootstrap Flutter & Build Android TV 14 APKs (PC x86_64 + Universal)
         run: |
           if [ -f "auratv/pubspec.yaml" ]; then cd auratv; fi
           mkdir -p /tmp/auratv_native
           cp android/app/src/main/AndroidManifest.xml /tmp/auratv_native/
           cp -r android/app/src/main/kotlin /tmp/auratv_native/
           rm -rf android
-          flutter create --platforms=android --org com.auratv --project-name auratv .
+          flutter create --platforms=android --org com.auratv --project-name player .
           cp -f /tmp/auratv_native/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           rm -rf android/app/src/main/kotlin
           cp -r /tmp/auratv_native/kotlin android/app/src/main/kotlin
+          echo "org.gradle.vfs.watch=false" >> android/gradle.properties
           python3 - << 'PYEOF'
           from pathlib import Path
+          import re
           kts = Path("android/app/build.gradle.kts")
           groovy = Path("android/app/build.gradle")
           target = kts if kts.exists() else groovy
           text = target.read_text(encoding="utf-8")
-          text = text.replace("minSdk = flutter.minSdkVersion", "minSdk = 26")
-          text = text.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 26")
-          text = text.replace("minSdk = 21", "minSdk = 26")
-          media3 = """
+          text = re.sub(r'namespace\s*=\s*"[^"]+"', 'namespace = "com.auratv.player"', text)
+          text = re.sub(r'applicationId\s*=\s*"[^"]+"', 'applicationId = "com.auratv.player"', text)
+          text = text.replace("minSdk = flutter.minSdkVersion", "minSdk = 24")
+          text = text.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 24")
+          text = text.replace("minSdk = 21", "minSdk = 24")
+          if "isMinifyEnabled" not in text and "buildTypes {" in text:
+              text = text.replace(
+                  'signingConfig = signingConfigs.getByName("debug")',
+                  'signingConfig = signingConfigs.getByName("debug")\n            isMinifyEnabled = false\n            isShrinkResources = false',
+              )
+          media3 = '''
           dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
               implementation("androidx.media3:media3-exoplayer:1.5.1")
               implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
               implementation("androidx.media3:media3-exoplayer-dash:1.5.1")
@@ -48,17 +60,19 @@ jobs:
               implementation("androidx.media3:media3-ui:1.5.1")
               implementation("androidx.media3:media3-common:1.5.1")
           }
-          """
+          '''
           target.write_text(text + "\n" + media3, encoding="utf-8")
           PYEOF
           flutter pub get
-          flutter build apk --release --target-platform android-arm64
           mkdir -p "$GITHUB_WORKSPACE/dist_android"
-          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14.apk"
+          flutter build apk --release --target-platform android-x64
+          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-PC-x86_64.apk"
+          flutter build apk --release --target-platform android-x64,android-arm64,android-arm
+          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-Universal.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: AuraTV-AndroidTV14-APK
-          path: dist_android/AuraTV-AndroidTV14.apk
+          name: AuraTV-AndroidTV14-APKs
+          path: dist_android/
 
   build_windows_x64:
     name: Build Windows x64 Release
