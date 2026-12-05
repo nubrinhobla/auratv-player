@@ -115,3 +115,25 @@ jobs:
         with:
           name: AuraTV-Windows-x64
           path: AuraTV-Windows-x64.zip
+build_android_kitkat_next_uhd:
+    name: Build Android 4.4 KitKat APK (Next UHD)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '7.6.4'
+      - name: Build KitKat 4.4 (API 19) Release APK
+        run: |
+          if [ -d "auratv/auratv_kitkat" ]; then cd auratv/auratv_kitkat; else cd auratv_kitkat; fi
+          gradle assembleRelease --no-daemon
+          mkdir -p "$GITHUB_WORKSPACE/dist_kitkat"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/dist_kitkat/AuraTV-KitKat4.4-NextUHD.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AuraTV-KitKat4.4-NextUHD
+          path: dist_kitkat/
