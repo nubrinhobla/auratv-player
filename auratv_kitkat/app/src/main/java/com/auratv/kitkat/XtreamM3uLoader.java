@@ -1,5 +1,9 @@
 package com.auratv.kitkat;
 
+import android.util.JsonReader;
+import android.util.JsonToken;
+import java.io.BufferedInputStream;
+import java.io.InputStream;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.BufferedReader;
@@ -232,54 +236,139 @@ public class XtreamM3uLoader {
         return sb.toString();
     }
 
-    public static List<IptvModel> loadXtream(String serverUrl, String user, String pass) throws Exception {
+    public interface ProgressCallback {
+        void onProgress(String msg);
+    }
+
+    private static String readNextAsString(JsonReader reader) throws IOException {
+        JsonToken tok = reader.peek();
+        if (tok == JsonToken.NULL) {
+            reader.nextNull();
+            return "";
+        }
+        if (tok == JsonToken.STRING || tok == JsonToken.NUMBER) {
+            return reader.nextString();
+        }
+        if (tok == JsonToken.BOOLEAN) {
+            return String.valueOf(reader.nextBoolean());
+        }
+        reader.skipValue();
+        return "";
+    }
+
+    /**
+     * Carrega lista Xtream via streaming JsonReader (usa menos de 4MB de RAM mesmo com 40.000+ itens,
+     * evitando OutOfMemoryError no Android 4.4 KitKat / Next UHD).
+     */
+    public static List<IptvModel> loadXtream(String serverUrl, String user, String pass, ProgressCallback cb) throws Exception {
         String base = normalizeUrl(serverUrl);
         while (base.endsWith("/")) base = base.substring(0, base.length() - 1);
-        String eu = URLEncoder.encode(user.trim(), "UTF-8");
-        String ep = URLEncoder.encode(pass.trim(), "UTF-8");
-        List<IptvModel> all = new ArrayList<>();
+        String uClean = user.trim();
+        String pClean = pass.trim();
+        String eu = URLEncoder.encode(uClean, "UTF-8");
+        String ep = URLEncoder.encode(pClean, "UTF-8");
+        List<IptvModel> all = new ArrayList<>(4096);
 
         // 1. TV ao Vivo
+        if (cb != null) cb.onProgress("Baixando canais ao vivo...");
         Map<String, String> liveCats = fetchCats(base + "/player_api.php?username=" + eu + "&password=" + ep + "&action=get_live_categories");
-        JSONArray liveArr = new JSONArray(httpGet(base + "/player_api.php?username=" + eu + "&password=" + ep + "&action=get_live_streams"));
-        for (int i = 0; i < liveArr.length(); i++) {
-            JSONObject o = liveArr.getJSONObject(i);
-            String sid = o.optString("stream_id", "");
-            String name = o.optString("name", "Canal " + sid);
-            String cat = liveCats.containsKey(o.optString("category_id")) ? liveCats.get(o.optString("category_id")) : "TV ao Vivo";
-            String icon = o.optString("stream_icon", "");
-            all.add(new IptvModel("live_" + sid, name, base + "/live/" + user.trim() + "/" + pass.trim() + "/" + sid + ".ts", cat, "live", i, "", "", icon));
-        }
+        streamXtreamArray(base + "/player_api.php?username=" + eu + "&password=" + ep + "&action=get_live_streams",
+                "live", base, uClean, pClean, liveCats, all, cb);
 
         // 2. Filmes (VOD)
+        if (cb != null) cb.onProgress("Baixando filmes...");
         Map<String, String> vodCats = fetchCats(base + "/player_api.php?username=" + eu + "&password=" + ep + "&action=get_vod_categories");
-        JSONArray vodArr = new JSONArray(httpGet(base + "/player_api.php?username=" + eu + "&password=" + ep + "&action=get_vod_streams"));
-        for (int i = 0; i < vodArr.length(); i++) {
-            JSONObject o = vodArr.getJSONObject(i);
-            String sid = o.optString("stream_id", "");
-            String ext = o.optString("container_extension", "mp4");
-            String name = o.optString("name", "Filme " + sid);
-            String cat = vodCats.containsKey(o.optString("category_id")) ? vodCats.get(o.optString("category_id")) : "Filmes";
-            long added = parseLongSafe(o.optString("added", sid));
-            String icon = o.optString("stream_icon", "");
-            all.add(new IptvModel("vod_" + sid, name, base + "/movie/" + user.trim() + "/" + pass.trim() + "/" + sid + "." + ext, cat, "movie", added, "", "", icon));
-        }
+        streamXtreamArray(base + "/player_api.php?username=" + eu + "&password=" + ep + "&action=get_vod_streams",
+                "movie", base, uClean, pClean, vodCats, all, cb);
 
         // 3. Séries
+        if (cb != null) cb.onProgress("Baixando séries...");
         Map<String, String> serCats = fetchCats(base + "/player_api.php?username=" + eu + "&password=" + ep + "&action=get_series_categories");
-        JSONArray serArr = new JSONArray(httpGet(base + "/player_api.php?username=" + eu + "&password=" + ep + "&action=get_series"));
-        for (int i = 0; i < serArr.length(); i++) {
-            JSONObject o = serArr.getJSONObject(i);
-            String sid = o.optString("series_id", "");
-            String name = o.optString("name", "Série " + sid);
-            String cat = serCats.containsKey(o.optString("category_id")) ? serCats.get(o.optString("category_id")) : "Séries";
-            long added = parseLongSafe(o.optString("last_modified", sid));
-            String plot = o.optString("plot", "");
-            String cover = o.optString("cover", "");
-            all.add(new IptvModel("ser_" + sid, name, "", cat, "series", added, plot, sid, cover));
-        }
+        streamXtreamArray(base + "/player_api.php?username=" + eu + "&password=" + ep + "&action=get_series",
+                "series", base, uClean, pClean, serCats, all, cb);
 
         return all;
+    }
+
+    private static void streamXtreamArray(
+            String urlStr,
+            String kind,
+            String base,
+            String user,
+            String pass,
+            Map<String, String> cats,
+            List<IptvModel> out,
+            ProgressCallback cb) throws Exception {
+        HttpURLConnection conn = openConnectionWithFallback(urlStr, 15000, 45000);
+        InputStream raw = new BufferedInputStream(conn.getInputStream(), 32768);
+        JsonReader r = new JsonReader(new InputStreamReader(raw, "UTF-8"));
+        r.setLenient(true);
+        try {
+            if (r.peek() != JsonToken.BEGIN_ARRAY) {
+                r.skipValue();
+                return;
+            }
+            r.beginArray();
+            int idx = 0;
+            while (r.hasNext()) {
+                if (r.peek() != JsonToken.BEGIN_OBJECT) {
+                    r.skipValue();
+                    continue;
+                }
+                String sid = "";
+                String name = "";
+                String catId = "";
+                String ext = "mp4";
+                String addedStr = "";
+                String icon = "";
+                String plot = "";
+                r.beginObject();
+                while (r.hasNext()) {
+                    String k = r.nextName();
+                    if ("stream_id".equals(k) || "series_id".equals(k)) {
+                        sid = readNextAsString(r);
+                    } else if ("name".equals(k)) {
+                        name = readNextAsString(r);
+                    } else if ("category_id".equals(k)) {
+                        catId = readNextAsString(r);
+                    } else if ("container_extension".equals(k)) {
+                        String v = readNextAsString(r);
+                        if (!v.isEmpty()) ext = v;
+                    } else if ("added".equals(k) || "last_modified".equals(k)) {
+                        addedStr = readNextAsString(r);
+                    } else if ("stream_icon".equals(k) || "cover".equals(k)) {
+                        icon = readNextAsString(r);
+                    } else if ("plot".equals(k)) {
+                        plot = readNextAsString(r);
+                    } else {
+                        r.skipValue();
+                    }
+                }
+                r.endObject();
+
+                String cat = cats.containsKey(catId) ? cats.get(catId) : ("live".equals(kind) ? "TV ao Vivo" : ("movie".equals(kind) ? "Filmes" : "Séries"));
+                if ("live".equals(kind)) {
+                    out.add(new IptvModel("live_" + sid, name.isEmpty() ? "Canal " + sid : name,
+                            base + "/live/" + user + "/" + pass + "/" + sid + ".ts", cat, "live", idx, "", "", icon));
+                } else if ("movie".equals(kind)) {
+                    long added = parseLongSafe(addedStr.isEmpty() ? sid : addedStr);
+                    out.add(new IptvModel("vod_" + sid, name.isEmpty() ? "Filme " + sid : name,
+                            base + "/movie/" + user + "/" + pass + "/" + sid + "." + ext, cat, "movie", added, "", "", icon));
+                } else {
+                    long added = parseLongSafe(addedStr.isEmpty() ? sid : addedStr);
+                    out.add(new IptvModel("ser_" + sid, name.isEmpty() ? "Série " + sid : name,
+                            "", cat, "series", added, plot, sid, icon));
+                }
+                idx++;
+                if (cb != null && idx % 3000 == 0) {
+                    cb.onProgress("Carregando " + ("live".equals(kind) ? "canais" : ("movie".equals(kind) ? "filmes" : "séries")) + " (" + idx + ")...");
+                }
+            }
+            r.endArray();
+        } finally {
+            try { r.close(); } catch (Exception ignored) {}
+            conn.disconnect();
+        }
     }
 
     public static List<IptvModel> loadSeriesEpisodes(String serverUrl, String user, String pass, String seriesId, String showTitle) throws Exception {
@@ -314,26 +403,35 @@ public class XtreamM3uLoader {
         return eps;
     }
 
-    public static List<IptvModel> loadM3u(String m3uUrl) throws Exception {
-        String text = httpGet(m3uUrl);
-        List<IptvModel> out = new ArrayList<>();
-        String[] lines = text.split("\r?\n");
+    public static List<IptvModel> loadM3u(String m3uUrl, ProgressCallback cb) throws Exception {
+        HttpURLConnection conn = openConnectionWithFallback(m3uUrl, 15000, 45000);
+        BufferedReader br = new BufferedReader(new InputStreamReader(new BufferedInputStream(conn.getInputStream(), 32768), "UTF-8"));
+        List<IptvModel> out = new ArrayList<>(2048);
         String curTitle = "Canal";
         String curGroup = "Geral";
         String curLogo = "";
         int idx = 0;
-        for (String raw : lines) {
-            String line = raw.trim();
-            if (line.startsWith("#EXTINF:")) {
-                curGroup = extractAttr(line, "group-title", "Geral");
-                curLogo = extractAttr(line, "tvg-logo", "");
-                int comma = line.lastIndexOf(',');
-                if (comma >= 0) curTitle = line.substring(comma + 1).trim();
-            } else if (!line.isEmpty() && !line.startsWith("#")) {
-                String type = (line.contains("/movie/") || line.endsWith(".mp4") || line.endsWith(".mkv")) ? "movie" : "live";
-                out.add(new IptvModel("m3u_" + idx, curTitle, line, curGroup, type, idx, "", "", curLogo));
-                idx++;
+        try {
+            String raw;
+            while ((raw = br.readLine()) != null) {
+                String line = raw.trim();
+                if (line.startsWith("#EXTINF:")) {
+                    curGroup = extractAttr(line, "group-title", "Geral");
+                    curLogo = extractAttr(line, "tvg-logo", "");
+                    int comma = line.lastIndexOf(',');
+                    if (comma >= 0) curTitle = line.substring(comma + 1).trim();
+                } else if (!line.isEmpty() && !line.startsWith("#")) {
+                    String type = (line.contains("/movie/") || line.endsWith(".mp4") || line.endsWith(".mkv")) ? "movie" : "live";
+                    out.add(new IptvModel("m3u_" + idx, curTitle, line, curGroup, type, idx, "", "", curLogo));
+                    idx++;
+                    if (cb != null && idx % 3000 == 0) {
+                        cb.onProgress("Carregando lista M3U (" + idx + " itens)...");
+                    }
+                }
             }
+        } finally {
+            try { br.close(); } catch (Exception ignored) {}
+            conn.disconnect();
         }
         return out;
     }

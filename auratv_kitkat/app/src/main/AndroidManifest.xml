@@ -13,7 +13,8 @@
         android:label="AuraTV KitKat"
         android:theme="@style/AuraDarkTheme"
         android:usesCleartextTraffic="true"
-        android:hardwareAccelerated="true">
+        android:hardwareAccelerated="true"
+        android:largeHeap="true">
 
         <activity
             android:name=".MainActivity"

@@ -137,7 +137,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     // 3. Na Tela Inicial: exige apertar Voltar 2 vezes seguidas para fechar o aplicativo!
     final now = DateTime.now();
     if (_lastBackPressAt != null && now.difference(_lastBackPressAt!).inMilliseconds < 2500) {
-      SystemNavigator.pop();
+      if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+        exit(0);
+      } else {
+        SystemNavigator.pop();
+      }
       return;
     }
     _lastBackPressAt = now;

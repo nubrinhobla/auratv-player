@@ -26,6 +26,9 @@ import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.util.JsonReader;
+import android.util.JsonToken;
+import java.io.BufferedInputStream;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.BufferedReader;
@@ -578,9 +581,17 @@ public class MainActivity extends Activity {
         new Thread(new Runnable() {
             @Override public void run() {
                 try {
+                    XtreamM3uLoader.ProgressCallback cb = new XtreamM3uLoader.ProgressCallback() {
+                        @Override public void onProgress(final String msg) {
+                            runOnUiThread(new Runnable() {
+                                @Override public void run() { headerSub.setText(msg); }
+                            });
+                        }
+                    };
                     final List<IptvModel> loaded = (!user.isEmpty() && !pass.isEmpty())
-                            ? XtreamM3uLoader.loadXtream(url, user, pass)
-                            : XtreamM3uLoader.loadM3u(url);
+                            ? XtreamM3uLoader.loadXtream(url, user, pass, cb)
+                            : XtreamM3uLoader.loadM3u(url, cb);
+                    cb.onProgress("Salvando catálogo em cache local...");
                     writeCacheFile(loaded);
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
@@ -591,7 +602,7 @@ public class MainActivity extends Activity {
                                     Toast.LENGTH_SHORT).show();
                         }
                     });
-                } catch (final Exception e) {
+                } catch (final Throwable e) {
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
                             headerTitle.setText("Erro ao carregar lista IPTV");
@@ -621,22 +632,40 @@ public class MainActivity extends Activity {
     }
 
     private List<IptvModel> readCacheFile() {
+        JsonReader r = null;
         try {
             File f = new File(getFilesDir(), CACHE_FILE);
             if (!f.exists()) return null;
-            BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = br.readLine()) != null) sb.append(line);
-            br.close();
-            JSONArray arr = new JSONArray(sb.toString());
-            List<IptvModel> out = new ArrayList<>(arr.length());
-            for (int i = 0; i < arr.length(); i++) {
-                out.add(IptvModel.fromJson(arr.getJSONObject(i)));
+            r = new JsonReader(new InputStreamReader(new BufferedInputStream(new FileInputStream(f), 32768), "UTF-8"));
+            List<IptvModel> out = new ArrayList<>(2048);
+            r.beginArray();
+            while (r.hasNext()) {
+                String id = "", t = "", u = "", g = "Geral", tp = "live", s = "", sid = "", l = "";
+                long a = 0L;
+                r.beginObject();
+                while (r.hasNext()) {
+                    String k = r.nextName();
+                    if (r.peek() == JsonToken.NULL) { r.nextNull(); continue; }
+                    if ("id".equals(k)) id = r.nextString();
+                    else if ("t".equals(k)) t = r.nextString();
+                    else if ("u".equals(k)) u = r.nextString();
+                    else if ("g".equals(k)) g = r.nextString();
+                    else if ("tp".equals(k)) tp = r.nextString();
+                    else if ("a".equals(k)) a = r.nextLong();
+                    else if ("s".equals(k)) s = r.nextString();
+                    else if ("sid".equals(k)) sid = r.nextString();
+                    else if ("l".equals(k)) l = r.nextString();
+                    else r.skipValue();
+                }
+                r.endObject();
+                out.add(new IptvModel(id, t, u, g, tp, a, s, sid, l));
             }
+            r.endArray();
             return out;
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return null;
+        } finally {
+            if (r != null) try { r.close(); } catch (Exception ignored) {}
         }
     }
 

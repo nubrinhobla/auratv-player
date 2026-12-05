@@ -127,7 +127,15 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     await _engine.initialize(settings);
     _subs.add(_engine.stateStream.listen((s) {
       if (!mounted) return;
-      setState(() => _state = s);
+      final statusChanged = s.isBuffering != _state.isBuffering ||
+          s.isPlaying != _state.isPlaying ||
+          s.errorMessage != _state.errorMessage ||
+          s.duration != _state.duration;
+      _state = s;
+      // Só reconstrói a UI quando o HUD está visível ou o estado de reprodução/buffer muda
+      if (_showHud || _showTechHud || _showZappingDrawer || statusChanged) {
+        setState(() {});
+      }
       // Retomada precisa assim que o stream informa a duração (evita falha de seek prematuro)
       final pending = _pendingResumeMs;
       if (pending != null &&
@@ -144,7 +152,11 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
       }
     }));
     _subs.add(_engine.telemetryStream.listen((t) {
-      if (mounted) setState(() => _telemetry = t);
+      if (!mounted) return;
+      _telemetry = t;
+      if (_showHud || _showTechHud) {
+        setState(() {});
+      }
     }));
     _subs.add(_engine.audioTracksStream.listen((a) {
       if (mounted) setState(() => _audioTracks = a);
@@ -182,7 +194,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     }
     await _engine.open(_currentItem);
     _progressSaveTimer =
-        Timer.periodic(const Duration(seconds: 5), (_) => _saveCurrentProgress());
+        Timer.periodic(const Duration(seconds: 15), (_) => _saveCurrentProgress());
     _showHudAndFocusPlay();
   }
 
@@ -1298,11 +1310,9 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
         ? '${_telemetry.width}×${_telemetry.height}'
         : _telemetry.resolutionLabel;
     final favTargetId = _currentItem.seriesId ?? _currentItem.id;
-    final isFav = ref
-        .watch(appStateProvider)
-        .activeUser
-        .favoriteIds
-        .contains(favTargetId);
+    final isFav = ref.watch(
+      appStateProvider.select((s) => s.activeUser.favoriteIds.contains(favTargetId)),
+    );
 
     return Container(
       decoration: const BoxDecoration(

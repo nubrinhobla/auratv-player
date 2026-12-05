@@ -34,6 +34,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   DateTime? _liveOpenTime;
   int _timeshiftBufferSec = 0;
   int _timeshiftBehindSec = 0;
+  int _lastPositionEmitMs = 0;
 
   @override
   String get engineName => 'libmpv (Windows Native GPU)';
@@ -74,7 +75,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     }
     await applySettings(settings);
     _bindListeners();
-    _telemetryTimer = Timer.periodic(const Duration(seconds: 1), (_) => _pollLiveMpvStats());
+    _telemetryTimer = Timer.periodic(const Duration(seconds: 3), (_) => _pollLiveMpvStats());
   }
 
   Future<void> _safeSetMpvProperty(String key, String value) async {
@@ -95,7 +96,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     // Decodificação por hardware segura (d3d11va/nvdec com fallback automático para software)
     await _safeSetMpvProperty('hwdec', settings.preferHardwareDecoding ? 'auto-safe' : 'no');
     await _safeSetMpvProperty('tone-mapping', 'bt.2446a');
-    await _safeSetMpvProperty('hdr-compute-peak', 'yes');
+    await _safeSetMpvProperty('hdr-compute-peak', 'no');
 
     // Áudio: por padrão usa WASAPI compartilhado (funciona em qualquer PC/fone/caixa/HDMI).
     // Só ativa passthrough SPDIF/HDMI quando o usuário ligar explicitamente nos Ajustes.
@@ -136,7 +137,11 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     }));
     _subs.add(_player.stream.position.listen((v) {
       _position = v;
-      _emitState();
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (nowMs - _lastPositionEmitMs >= 500) {
+        _lastPositionEmitMs = nowMs;
+        _emitState();
+      }
     }));
     _subs.add(_player.stream.duration.listen((v) {
       _duration = v;
