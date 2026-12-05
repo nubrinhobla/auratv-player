@@ -62,6 +62,7 @@ class CategoryBrowserScreen extends ConsumerStatefulWidget {
 
 class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
   static const _kFavorites = '__favorites__';
+  static const _kContinue = '__continue__';
   static const _kRecent = '__recent__';
   static const _kAll = '__all__';
   static const _kRecentlyAdded = '__recently_added__';
@@ -312,6 +313,10 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
         .toList();
 
     final favItems = allItems.where((i) => favSet.contains(i.id)).toList();
+    final continueItems = allItems
+        .where((i) => hist[i.id]?.isResumable == true)
+        .toList()
+      ..sort((a, b) => hist[b.id]!.updatedAt.compareTo(hist[a.id]!.updatedAt));
     final recentItems = allItems.where((i) => hist.containsKey(i.id)).toList()
       ..sort((a, b) => hist[b.id]!.updatedAt.compareTo(hist[a.id]!.updatedAt));
 
@@ -331,9 +336,16 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
         icon: Icons.favorite_rounded,
         count: favItems.length,
       ),
+      if (widget.contentType == MediaContentType.movie)
+        _CategoryGroupEntry(
+          key: _kContinue,
+          label: 'Continue Assistindo',
+          icon: Icons.play_circle_outline_rounded,
+          count: continueItems.length,
+        ),
       _CategoryGroupEntry(
         key: _kRecent,
-        label: 'Assistidos Recentemente',
+        label: 'Histórico de Visualização',
         icon: Icons.history_rounded,
         count: recentItems.length,
       ),
@@ -365,6 +377,8 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
     List<IptvItem> activeList;
     if (_selectedGroupKey == _kFavorites) {
       activeList = favItems;
+    } else if (_selectedGroupKey == _kContinue) {
+      activeList = continueItems;
     } else if (_selectedGroupKey == _kRecent) {
       activeList = recentItems;
     } else if (_selectedGroupKey == _kAll) {
@@ -380,7 +394,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
               i.groupTitle.toLowerCase().contains(q))
           .toList();
     }
-    if (widget.contentType == MediaContentType.movie && _selectedGroupKey != _kRecent) {
+    if (widget.contentType == MediaContentType.movie && _selectedGroupKey != _kRecent && _selectedGroupKey != _kContinue) {
       activeList = _applyMovieSort(activeList);
     }
 
@@ -487,6 +501,14 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
         .where((s) => _isReleasesGroup('${s.groupTitle} ${s.title} ${s.year ?? ''}'))
         .toList()
       ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
+    final continueSeries = allSeries
+        .where((s) => appState.latestProgressForSeries(s)?.isResumable == true)
+        .toList()
+      ..sort((a, b) {
+        final pa = appState.latestProgressForSeries(a)!.updatedAt;
+        final pb = appState.latestProgressForSeries(b)!.updatedAt;
+        return pb.compareTo(pa);
+      });
     final recentSeries = allSeries
         .where((s) => appState.latestProgressForSeries(s) != null)
         .toList()
@@ -513,8 +535,14 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
         count: favSeries.length,
       ),
       _CategoryGroupEntry(
+        key: _kContinue,
+        label: 'Continue Assistindo',
+        icon: Icons.play_circle_outline_rounded,
+        count: continueSeries.length,
+      ),
+      _CategoryGroupEntry(
         key: _kRecent,
-        label: 'Assistidos Recentemente',
+        label: 'Histórico de Visualização',
         icon: Icons.history_rounded,
         count: recentSeries.length,
       ),
@@ -552,6 +580,8 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
     List<SeriesShow> activeList;
     if (_selectedGroupKey == _kFavorites) {
       activeList = favSeries;
+    } else if (_selectedGroupKey == _kContinue) {
+      activeList = continueSeries;
     } else if (_selectedGroupKey == _kRecent) {
       activeList = recentSeries;
     } else if (_selectedGroupKey == _kRecentlyAdded) {
@@ -571,7 +601,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
               s.groupTitle.toLowerCase().contains(query))
           .toList();
     }
-    if (_selectedGroupKey != _kRecent) {
+    if (_selectedGroupKey != _kRecent && _selectedGroupKey != _kContinue) {
       activeList = _applySeriesSort(activeList);
     }
 

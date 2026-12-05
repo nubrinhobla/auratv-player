@@ -172,6 +172,14 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
       if (mounted) setState(() => _subTracks = s);
     }));
     _prepareResumeForCurrentItem(ignoreSaved: widget.startFromBeginning);
+    if (_currentItem.contentType == MediaContentType.live) {
+      ref.read(appStateProvider.notifier).recordWatchProgress(
+            itemId: _currentItem.id,
+            positionMs: 1000,
+            durationMs: 0,
+            item: _currentItem,
+          );
+    }
     await _engine.open(_currentItem);
     _progressSaveTimer =
         Timer.periodic(const Duration(seconds: 5), (_) => _saveCurrentProgress());
@@ -1307,11 +1315,12 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     final resDimensions = (_telemetry.width > 0 && _telemetry.height > 0)
         ? '${_telemetry.width}×${_telemetry.height}'
         : _telemetry.resolutionLabel;
+    final favTargetId = _currentItem.seriesId ?? _currentItem.id;
     final isFav = ref
         .watch(appStateProvider)
         .activeUser
         .favoriteIds
-        .contains(_currentItem.id);
+        .contains(favTargetId);
 
     return Container(
       decoration: const BoxDecoration(
@@ -2025,7 +2034,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                               onActivate: () {
                                 ref
                                     .read(appStateProvider.notifier)
-                                    .toggleFavorite(_currentItem.id);
+                                    .toggleFavorite(_currentItem.seriesId ?? _currentItem.id);
                                 _scheduleHudAutoHide();
                               },
                               onFocus: _scheduleHudAutoHide,

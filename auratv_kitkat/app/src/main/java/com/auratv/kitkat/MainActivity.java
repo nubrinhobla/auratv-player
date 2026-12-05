@@ -6,214 +6,599 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.os.Bundle;
+import android.os.Handler;
+import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
+import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.GridView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 public class MainActivity extends Activity {
     private static final String PREFS = "auratv_kitkat_prefs";
+    private static final String CACHE_FILE = "auratv_kitkat_cache_v2.json";
+
+    private static final String K_FAV = "__fav__";
+    private static final String K_CONTINUE = "__continue__";
+    private static final String K_HISTORY = "__history__";
+    private static final String K_RECENT_ADDED = "__recent_added__";
+    private static final String K_RELEASES = "__releases__";
+    private static final String K_ALL = "__all__";
+
     private List<IptvModel> allItems = new ArrayList<>();
-    private List<String> currentGroups = new ArrayList<>();
+    private final List<GroupEntry> currentGroups = new ArrayList<>();
     private List<IptvModel> currentItems = new ArrayList<>();
     private String activeTab = "live"; // live, movie, series
-    private String activeGroup = "Todos";
+    private String activeGroupKey = K_ALL;
+    private String searchQuery = "";
+    private int sortMode = 0; // 0=Mais novos, 1=Mais antigos, 2=A-Z, 3=Z-A
     private boolean showingEpisodes = false;
+    private IptvModel activeSeriesShow = null;
     private long lastBackPressMs = 0;
 
     private ListView groupListView;
-    private ListView contentListView;
+    private ListView liveListView;
+    private GridView posterGridView;
     private TextView headerTitle;
+    private TextView headerSub;
+    private TextView clockView;
+    private Button btnSort;
+    private Button btnSearch;
+    private Button btnSeriesFav;
+    private Button navLive, navMovies, navSeries;
     private SharedPreferences prefs;
+    private SharedPreferences histPrefs;
+    private final Set<String> favoriteIds = new HashSet<>();
+    private final Handler clockHandler = new Handler();
+
+    private static class GroupEntry {
+        final String key;
+        final String label;
+        final int count;
+        GroupEntry(String k, String l, int c) { key = k; label = l; count = c; }
+    }
+
+    private final Runnable clockTick = new Runnable() {
+        @Override public void run() {
+            if (clockView != null) {
+                clockView.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date()));
+            }
+            clockHandler.postDelayed(this, 30000);
+        }
+    };
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        histPrefs = getSharedPreferences(PlayerActivity.HISTORY_PREFS, MODE_PRIVATE);
+        loadFavorites();
 
+        // Raiz OLED Black com margem de segurança contra overscan de TV
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.HORIZONTAL);
         root.setBackgroundColor(Color.parseColor("#050608"));
-        root.setPadding(16, 16, 16, 16);
+        root.setPadding(dp(28), dp(18), dp(28), dp(18));
 
-        // Coluna 1: Menu Principal (TV ao Vivo, Filmes, Séries, Listas IPTV)
+        // COLUNA 1: Menu Principal (Apple TV+ Dark Glass Rail)
         LinearLayout navCol = new LinearLayout(this);
         navCol.setOrientation(LinearLayout.VERTICAL);
-        navCol.setBackgroundColor(Color.parseColor("#14161D"));
-        navCol.setPadding(12, 16, 12, 16);
+        navCol.setBackgroundResource(R.drawable.tv_panel_bg);
+        navCol.setPadding(dp(12), dp(14), dp(12), dp(14));
+
+        LinearLayout brandRow = new LinearLayout(this);
+        brandRow.setOrientation(LinearLayout.HORIZONTAL);
+        brandRow.setGravity(Gravity.CENTER_VERTICAL);
+        brandRow.setPadding(dp(6), dp(2), dp(6), dp(14));
 
         TextView brand = new TextView(this);
-        brand.setText("AuraTV 4.4");
+        brand.setText("AuraTV");
         brand.setTextColor(Color.WHITE);
         brand.setTextSize(19);
-        brand.setPadding(8, 4, 8, 16);
-        navCol.addView(brand);
+        brand.setTypeface(null, Typeface.BOLD);
+        brandRow.addView(brand, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        navCol.addView(makeNavButton("TV ao Vivo", new View.OnClickListener() {
-            @Override public void onClick(View v) { activeTab = "live"; showingEpisodes = false; refreshGroups(); }
-        }));
-        navCol.addView(makeNavButton("Filmes", new View.OnClickListener() {
-            @Override public void onClick(View v) { activeTab = "movie"; showingEpisodes = false; refreshGroups(); }
-        }));
-        navCol.addView(makeNavButton("Séries", new View.OnClickListener() {
-            @Override public void onClick(View v) { activeTab = "series"; showingEpisodes = false; refreshGroups(); }
-        }));
-        navCol.addView(makeNavButton("Listas IPTV", new View.OnClickListener() {
+        clockView = new TextView(this);
+        clockView.setTextColor(Color.parseColor("#FF5AC8FA"));
+        clockView.setTextSize(12);
+        clockView.setTypeface(null, Typeface.BOLD);
+        brandRow.addView(clockView);
+        navCol.addView(brandRow);
+
+        navLive = makeNavButton("📺  TV ao Vivo", new View.OnClickListener() {
+            @Override public void onClick(View v) { switchTab("live"); }
+        });
+        navMovies = makeNavButton("🎬  Filmes", new View.OnClickListener() {
+            @Override public void onClick(View v) { switchTab("movie"); }
+        });
+        navSeries = makeNavButton("🎞  Séries", new View.OnClickListener() {
+            @Override public void onClick(View v) { switchTab("series"); }
+        });
+        navCol.addView(navLive);
+        navCol.addView(navMovies);
+        navCol.addView(navSeries);
+
+        View spacer = new View(this);
+        navCol.addView(spacer, new LinearLayout.LayoutParams(1, 0, 1f));
+
+        navCol.addView(makeNavButton("📋  Listas IPTV", new View.OnClickListener() {
             @Override public void onClick(View v) { showPlaylistDialog(); }
         }));
-        navCol.addView(makeNavButton("Atualizar", new View.OnClickListener() {
-            @Override public void onClick(View v) { loadSavedPlaylist(); }
+        navCol.addView(makeNavButton("🔄  Atualizar", new View.OnClickListener() {
+            @Override public void onClick(View v) { loadSavedPlaylist(true); }
         }));
 
-        root.addView(navCol, new LinearLayout.LayoutParams(210, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(navCol, new LinearLayout.LayoutParams(dp(178), ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Coluna 2: Grupos
+        // COLUNA 2: Barra de Grupos da Categoria
+        LinearLayout groupWrap = new LinearLayout(this);
+        groupWrap.setOrientation(LinearLayout.VERTICAL);
+        groupWrap.setBackgroundResource(R.drawable.tv_panel_bg);
+        groupWrap.setPadding(dp(8), dp(10), dp(8), dp(10));
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(dp(218), ViewGroup.LayoutParams.MATCH_PARENT);
+        glp.leftMargin = dp(12);
+
+        TextView grpHeader = new TextView(this);
+        grpHeader.setText("CATEGORIAS");
+        grpHeader.setTextColor(Color.parseColor("#88FFFFFF"));
+        grpHeader.setTextSize(10);
+        grpHeader.setTypeface(null, Typeface.BOLD);
+        grpHeader.setPadding(dp(10), dp(2), dp(10), dp(8));
+        groupWrap.addView(grpHeader);
+
         groupListView = new ListView(this);
-        groupListView.setBackgroundColor(Color.parseColor("#0E1016"));
-        groupListView.setDividerHeight(6);
-        groupListView.setPadding(8, 8, 8, 8);
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(250, ViewGroup.LayoutParams.MATCH_PARENT);
-        glp.leftMargin = 12;
-        root.addView(groupListView, glp);
+        groupListView.setDivider(null);
+        groupListView.setDividerHeight(dp(4));
+        groupListView.setSelector(android.R.color.transparent);
+        groupWrap.addView(groupListView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(groupWrap, glp);
 
-        // Coluna 3: Canais / Filmes / Séries / Episódios
+        // COLUNA 3: Área de Conteúdo (Top Bar + Grade de Capas / Lista de Canais)
         LinearLayout rightCol = new LinearLayout(this);
         rightCol.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        rlp.leftMargin = 12;
+        rlp.leftMargin = dp(14);
 
+        // Top Bar
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(dp(4), 0, dp(4), dp(10));
+
+        LinearLayout titleBox = new LinearLayout(this);
+        titleBox.setOrientation(LinearLayout.VERTICAL);
         headerTitle = new TextView(this);
-        headerTitle.setText("AuraTV KitKat (Next UHD) — Configure sua lista em Listas IPTV");
+        headerTitle.setText("AuraTV 4.4");
         headerTitle.setTextColor(Color.WHITE);
-        headerTitle.setTextSize(18);
-        headerTitle.setPadding(12, 8, 12, 12);
-        rightCol.addView(headerTitle);
+        headerTitle.setTextSize(19);
+        headerTitle.setTypeface(null, Typeface.BOLD);
+        headerTitle.setSingleLine(true);
+        headerTitle.setEllipsize(TextUtils.TruncateAt.END);
+        titleBox.addView(headerTitle);
 
-        contentListView = new ListView(this);
-        contentListView.setDividerHeight(6);
-        rightCol.addView(contentListView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        headerSub = new TextView(this);
+        headerSub.setText("Configure sua lista em Listas IPTV");
+        headerSub.setTextColor(Color.parseColor("#99E5E9F2"));
+        headerSub.setTextSize(12);
+        headerSub.setSingleLine(true);
+        titleBox.addView(headerSub);
+        topBar.addView(titleBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        btnSeriesFav = makeSmallPill("♡ Favoritar", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (activeSeriesShow != null) {
+                    toggleFavorite(activeSeriesShow.id);
+                    updateSeriesFavButton();
+                }
+            }
+        });
+        btnSeriesFav.setVisibility(View.GONE);
+        topBar.addView(btnSeriesFav);
+
+        btnSort = makeSmallPill("⇅ Mais novos", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                sortMode = (sortMode + 1) % 4;
+                String[] labels = {"⇅ Mais novos", "⇅ Mais antigos", "⇅ A → Z", "⇅ Z → A"};
+                btnSort.setText(labels[sortMode]);
+                refreshContent();
+            }
+        });
+        topBar.addView(btnSort);
+
+        btnSearch = makeSmallPill("🔍 Buscar", new View.OnClickListener() {
+            @Override public void onClick(View v) { showSearchDialog(); }
+        });
+        topBar.addView(btnSearch);
+        rightCol.addView(topBar);
+
+        // Container que alterna entre ListView (TV ao Vivo / Episódios) e GridView (Filmes / Séries)
+        FrameLayout contentHost = new FrameLayout(this);
+
+        liveListView = new ListView(this);
+        liveListView.setDivider(null);
+        liveListView.setDividerHeight(dp(6));
+        liveListView.setSelector(android.R.color.transparent);
+        contentHost.addView(liveListView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        posterGridView = new GridView(this);
+        posterGridView.setNumColumns(4);
+        posterGridView.setHorizontalSpacing(dp(10));
+        posterGridView.setVerticalSpacing(dp(10));
+        posterGridView.setSelector(android.R.color.transparent);
+        posterGridView.setVisibility(View.GONE);
+        contentHost.addView(posterGridView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        rightCol.addView(contentHost, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         root.addView(rightCol, rlp);
 
         setContentView(root);
+        clockTick.run();
 
         groupListView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override public void onItemClick(AdapterView<?> parent, View view, int pos, long id) {
                 if (pos >= 0 && pos < currentGroups.size()) {
-                    activeGroup = currentGroups.get(pos);
+                    activeGroupKey = currentGroups.get(pos).key;
                     showingEpisodes = false;
+                    activeSeriesShow = null;
+                    btnSeriesFav.setVisibility(View.GONE);
                     refreshContent();
-                    contentListView.requestFocus();
+                    if (posterGridView.getVisibility() == View.VISIBLE) {
+                        posterGridView.requestFocus();
+                    } else {
+                        liveListView.requestFocus();
+                    }
                 }
             }
         });
 
-        contentListView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+        AdapterView.OnItemClickListener itemClick = new AdapterView.OnItemClickListener() {
             @Override public void onItemClick(AdapterView<?> parent, View view, int pos, long id) {
                 if (pos < 0 || pos >= currentItems.size()) return;
-                final IptvModel item = currentItems.get(pos);
+                IptvModel item = currentItems.get(pos);
                 if ("series".equals(item.type) && !item.seriesId.isEmpty()) {
                     loadEpisodes(item);
+                } else if ("movie".equals(item.type) && !showingEpisodes) {
+                    showMovieDetailDialog(item, pos);
                 } else {
-                    openPlayer(pos);
+                    openPlayer(pos, false);
                 }
             }
-        });
+        };
+        liveListView.setOnItemClickListener(itemClick);
+        posterGridView.setOnItemClickListener(itemClick);
+
+        // Long-press em canal/filme/série favorita rapidamente!
+        AdapterView.OnItemLongClickListener longFav = new AdapterView.OnItemLongClickListener() {
+            @Override public boolean onItemLongClick(AdapterView<?> parent, View view, int pos, long id) {
+                if (pos >= 0 && pos < currentItems.size()) {
+                    IptvModel item = currentItems.get(pos);
+                    toggleFavorite(item.id);
+                    refreshGroups();
+                    return true;
+                }
+                return false;
+            }
+        };
+        liveListView.setOnItemLongClickListener(longFav);
+        posterGridView.setOnItemLongClickListener(longFav);
+
+        updateNavHighlight();
 
         if (prefs.getString("url", "").isEmpty()) {
             showPlaylistDialog();
         } else {
-            loadSavedPlaylist();
+            loadFromCacheThenOptionalRefresh();
         }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!allItems.isEmpty() && !showingEpisodes) {
+            refreshGroups();
+        }
+    }
+
+    private void switchTab(String tab) {
+        activeTab = tab;
+        activeGroupKey = K_ALL;
+        searchQuery = "";
+        showingEpisodes = false;
+        activeSeriesShow = null;
+        btnSeriesFav.setVisibility(View.GONE);
+        btnSearch.setText("🔍 Buscar");
+        updateNavHighlight();
+        refreshGroups();
+    }
+
+    private void updateNavHighlight() {
+        navLive.setSelected("live".equals(activeTab));
+        navMovies.setSelected("movie".equals(activeTab));
+        navSeries.setSelected("series".equals(activeTab));
+        btnSort.setVisibility("live".equals(activeTab) ? View.GONE : View.VISIBLE);
     }
 
     private Button makeNavButton(String label, View.OnClickListener listener) {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
+        b.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+        b.setTextSize(14);
+        b.setTypeface(null, Typeface.BOLD);
+        b.setPadding(dp(12), dp(10), dp(12), dp(10));
         b.setTextColor(Color.WHITE);
         b.setBackgroundResource(R.drawable.tv_item_selector);
+        b.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override public void onFocusChange(View v, boolean hasFocus) {
+                ((Button) v).setTextColor(hasFocus ? Color.parseColor("#111114") : Color.WHITE);
+            }
+        });
         b.setOnClickListener(listener);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = 8;
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(6);
         b.setLayoutParams(lp);
         return b;
     }
 
-    private void showPlaylistDialog() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(24, 16, 24, 8);
+    private Button makeSmallPill(String label, View.OnClickListener listener) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextSize(12);
+        b.setTypeface(null, Typeface.BOLD);
+        b.setPadding(dp(12), dp(6), dp(12), dp(6));
+        b.setMinimumHeight(dp(34));
+        b.setMinHeight(dp(34));
+        b.setTextColor(Color.WHITE);
+        b.setBackgroundResource(R.drawable.tv_item_selector);
+        b.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override public void onFocusChange(View v, boolean hasFocus) {
+                ((Button) v).setTextColor(hasFocus ? Color.parseColor("#111114") : Color.WHITE);
+            }
+        });
+        b.setOnClickListener(listener);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(8);
+        b.setLayoutParams(lp);
+        return b;
+    }
 
-        final EditText urlInput = new EditText(this);
-        urlInput.setHint("URL Xtream (http://...) ou Link M3U");
-        urlInput.setText(prefs.getString("url", ""));
-        box.addView(urlInput);
+    private void loadFavorites() {
+        favoriteIds.clear();
+        String raw = prefs.getString("favorites_csv", "");
+        if (!raw.isEmpty()) {
+            for (String s : raw.split(",")) {
+                if (!s.trim().isEmpty()) favoriteIds.add(s.trim());
+            }
+        }
+    }
 
-        final EditText userInput = new EditText(this);
-        userInput.setHint("Usuário Xtream (vazio para M3U)");
-        userInput.setText(prefs.getString("user", ""));
-        box.addView(userInput);
+    private void toggleFavorite(String id) {
+        if (favoriteIds.contains(id)) {
+            favoriteIds.remove(id);
+            Toast.makeText(this, "Removido dos Favoritos", Toast.LENGTH_SHORT).show();
+        } else {
+            favoriteIds.add(id);
+            Toast.makeText(this, "Adicionado aos Favoritos ♥", Toast.LENGTH_SHORT).show();
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String f : favoriteIds) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(f);
+        }
+        prefs.edit().putString("favorites_csv", sb.toString()).apply();
+    }
 
-        final EditText passInput = new EditText(this);
-        passInput.setHint("Senha Xtream (vazio para M3U)");
-        passInput.setText(prefs.getString("pass", ""));
-        box.addView(passInput);
+    private void updateSeriesFavButton() {
+        if (activeSeriesShow == null) return;
+        boolean fav = favoriteIds.contains(activeSeriesShow.id);
+        btnSeriesFav.setText(fav ? "♥ Nos Favoritos" : "♡ Favoritar");
+    }
 
+    private void showSearchDialog() {
+        final EditText input = new EditText(this);
+        input.setHint("Digite o nome do canal, filme ou série...");
+        input.setText(searchQuery);
+        input.setSingleLine(true);
         new AlertDialog.Builder(this)
-                .setTitle("Configurar Lista IPTV (Xtream / M3U)")
-                .setView(box)
-                .setPositiveButton("Salvar e Carregar", new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface dialog, int which) {
-                        prefs.edit()
-                                .putString("url", urlInput.getText().toString().trim())
-                                .putString("user", userInput.getText().toString().trim())
-                                .putString("pass", passInput.getText().toString().trim())
-                                .apply();
-                        loadSavedPlaylist();
+                .setTitle("Buscar nesta categoria")
+                .setView(input)
+                .setPositiveButton("Buscar", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        searchQuery = input.getText().toString().trim();
+                        btnSearch.setText(searchQuery.isEmpty() ? "🔍 Buscar" : "🔍 " + searchQuery);
+                        refreshContent();
+                    }
+                })
+                .setNeutralButton("Limpar", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        searchQuery = "";
+                        btnSearch.setText("🔍 Buscar");
+                        refreshContent();
                     }
                 })
                 .setNegativeButton("Cancelar", null)
                 .show();
     }
 
-    private void loadSavedPlaylist() {
+    private void showMovieDetailDialog(final IptvModel movie, final int posInList) {
+        int savedPos = histPrefs.getInt("pos_" + movie.id, 0);
+        int savedDur = histPrefs.getInt("dur_" + movie.id, 0);
+        boolean done = histPrefs.getBoolean("done_" + movie.id, false);
+        boolean resumable = !done && savedPos >= 5000;
+        boolean isFav = favoriteIds.contains(movie.id);
+
+        StringBuilder msg = new StringBuilder();
+        msg.append("Categoria: ").append(movie.group).append("\n");
+        if (done) {
+            msg.append("Status: ✓ Assistido\n");
+        } else if (resumable) {
+            msg.append("Parou em: ").append(PlayerActivity.formatMs(savedPos));
+            if (savedDur > 0) msg.append(" / ").append(PlayerActivity.formatMs(savedDur));
+            msg.append("\n");
+        }
+        if (!movie.synopsis.isEmpty()) {
+            msg.append("\n").append(movie.synopsis);
+        }
+
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle(movie.title)
+                .setMessage(msg.toString())
+                .setPositiveButton(resumable ? "▶ Retomar de " + PlayerActivity.formatMs(savedPos) : "▶ Reproduzir", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        openPlayer(posInList, false);
+                    }
+                })
+                .setNeutralButton(isFav ? "♥ Remover Favorito" : "♡ Favoritar", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        toggleFavorite(movie.id);
+                        refreshGroups();
+                    }
+                });
+        if (resumable) {
+            b.setNegativeButton("↺ Do Início", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    openPlayer(posInList, true);
+                }
+            });
+        } else {
+            b.setNegativeButton("Fechar", null);
+        }
+        b.show();
+    }
+
+    private void showPlaylistDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(12), dp(20), dp(6));
+
+        final EditText edUrl = new EditText(this);
+        edUrl.setHint("URL do Servidor Xtream (ex: http://servidor:8080) ou Link M3U");
+        edUrl.setText(prefs.getString("url", ""));
+        edUrl.setSingleLine(true);
+        box.addView(edUrl);
+
+        final EditText edUser = new EditText(this);
+        edUser.setHint("Usuário Xtream (deixe vazio se for link M3U)");
+        edUser.setText(prefs.getString("user", ""));
+        edUser.setSingleLine(true);
+        box.addView(edUser);
+
+        final EditText edPass = new EditText(this);
+        edPass.setHint("Senha Xtream (deixe vazio se for link M3U)");
+        edPass.setText(prefs.getString("pass", ""));
+        edPass.setSingleLine(true);
+        box.addView(edPass);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Configurar Lista IPTV (Xtream / M3U)")
+                .setView(box)
+                .setPositiveButton("Salvar e Carregar", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        prefs.edit()
+                                .putString("url", XtreamM3uLoader.normalizeUrl(edUrl.getText().toString()))
+                                .putString("user", edUser.getText().toString().trim())
+                                .putString("pass", edPass.getText().toString().trim())
+                                .apply();
+                        loadSavedPlaylist(true);
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void loadFromCacheThenOptionalRefresh() {
+        headerTitle.setText("Carregando catálogo salvo...");
+        headerSub.setText("Aguarde um instante");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final List<IptvModel> cached = readCacheFile();
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (cached != null && !cached.isEmpty()) {
+                            allItems = cached;
+                            refreshGroups();
+                        } else {
+                            loadSavedPlaylist(false);
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void loadSavedPlaylist(final boolean forceDownload) {
         final String url = prefs.getString("url", "");
         final String user = prefs.getString("user", "");
         final String pass = prefs.getString("pass", "");
         if (url.isEmpty()) return;
-        headerTitle.setText("Carregando lista IPTV...");
-
+        headerTitle.setText("Sincronizando lista IPTV...");
+        headerSub.setText("Conectando em " + url);
         new Thread(new Runnable() {
             @Override public void run() {
                 try {
                     final List<IptvModel> loaded = (!user.isEmpty() && !pass.isEmpty())
                             ? XtreamM3uLoader.loadXtream(url, user, pass)
                             : XtreamM3uLoader.loadM3u(url);
+                    writeCacheFile(loaded);
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
                             allItems = loaded;
                             refreshGroups();
-                            Toast.makeText(MainActivity.this, loaded.size() + " itens carregados!", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(MainActivity.this,
+                                    "Lista carregada (" + loaded.size() + " itens)",
+                                    Toast.LENGTH_SHORT).show();
                         }
                     });
                 } catch (final Exception e) {
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
-                            headerTitle.setText("Erro ao carregar lista: " + e.getMessage());
+                            headerTitle.setText("Erro ao carregar lista IPTV");
+                            headerSub.setText(e.getMessage() != null ? e.getMessage() : e.toString());
+                            Toast.makeText(MainActivity.this,
+                                    "Erro: " + (e.getMessage() != null ? e.getMessage() : e.toString()),
+                                    Toast.LENGTH_LONG).show();
                         }
                     });
                 }
@@ -221,97 +606,229 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private void loadEpisodes(final IptvModel show) {
-        final String url = prefs.getString("url", "");
-        final String user = prefs.getString("user", "");
-        final String pass = prefs.getString("pass", "");
-        headerTitle.setText("Carregando episódios de " + show.title + "...");
-        new Thread(new Runnable() {
-            @Override public void run() {
-                try {
-                    final List<IptvModel> eps = XtreamM3uLoader.loadSeriesEpisodes(url, user, pass, show.seriesId, show.title);
-                    runOnUiThread(new Runnable() {
-                        @Override public void run() {
-                            showingEpisodes = true;
-                            currentItems = eps;
-                            headerTitle.setText(show.title + " (" + eps.size() + " episódios)");
-                            bindContentList();
-                        }
-                    });
-                } catch (final Exception e) {
-                    runOnUiThread(new Runnable() {
-                        @Override public void run() {
-                            Toast.makeText(MainActivity.this, "Erro episódios: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-                        }
-                    });
-                }
+    private void writeCacheFile(List<IptvModel> items) {
+        try {
+            File f = new File(getFilesDir(), CACHE_FILE);
+            FileOutputStream fos = new FileOutputStream(f);
+            fos.write("[\n".getBytes("UTF-8"));
+            for (int i = 0; i < items.size(); i++) {
+                if (i > 0) fos.write(",\n".getBytes("UTF-8"));
+                fos.write(items.get(i).toJson().toString().getBytes("UTF-8"));
             }
-        }).start();
+            fos.write("\n]".getBytes("UTF-8"));
+            fos.close();
+        } catch (Exception ignored) {}
+    }
+
+    private List<IptvModel> readCacheFile() {
+        try {
+            File f = new File(getFilesDir(), CACHE_FILE);
+            if (!f.exists()) return null;
+            BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line);
+            br.close();
+            JSONArray arr = new JSONArray(sb.toString());
+            List<IptvModel> out = new ArrayList<>(arr.length());
+            for (int i = 0; i < arr.length(); i++) {
+                out.add(IptvModel.fromJson(arr.getJSONObject(i)));
+            }
+            return out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private long historyTsFor(IptvModel m) {
+        if ("series".equals(m.type)) {
+            return histPrefs.getLong("ts_ser_" + m.seriesId, 0L);
+        }
+        return histPrefs.getLong("ts_" + m.id, 0L);
+    }
+
+    private boolean isResumableFor(IptvModel m) {
+        if ("series".equals(m.type)) {
+            int pos = histPrefs.getInt("pos_ser_" + m.seriesId, 0);
+            boolean done = histPrefs.getBoolean("done_ser_" + m.seriesId, false);
+            return !done && pos >= 5000;
+        }
+        if ("movie".equals(m.type)) {
+            int pos = histPrefs.getInt("pos_" + m.id, 0);
+            boolean done = histPrefs.getBoolean("done_" + m.id, false);
+            return !done && pos >= 5000;
+        }
+        return false;
+    }
+
+    private boolean isReleaseItem(IptvModel m) {
+        String h = (m.group + " " + m.title).toLowerCase(Locale.ROOT);
+        return h.contains("lançamento") || h.contains("lancamento") || h.contains("2026") || h.contains("2025");
     }
 
     private void refreshGroups() {
-        Set<String> set = new LinkedHashSet<>();
-        set.add("Todos");
+        List<IptvModel> tabItems = new ArrayList<>();
+        Map<String, Integer> counts = new HashMap<>();
+        LinkedHashSet<String> groupOrder = new LinkedHashSet<>();
+        int favCount = 0, contCount = 0, histCount = 0, relCount = 0;
+
         for (IptvModel m : allItems) {
-            if (activeTab.equals(m.type)) set.add(m.group);
+            if (!activeTab.equals(m.type)) continue;
+            tabItems.add(m);
+            groupOrder.add(m.group);
+            Integer c = counts.get(m.group);
+            counts.put(m.group, c == null ? 1 : c + 1);
+            if (favoriteIds.contains(m.id)) favCount++;
+            if (isResumableFor(m)) contCount++;
+            if (historyTsFor(m) > 0) histCount++;
+            if (isReleaseItem(m)) relCount++;
         }
-        currentGroups = new ArrayList<>(set);
-        activeGroup = "Todos";
-        groupListView.setAdapter(makeSimpleAdapter(currentGroups));
+
+        currentGroups.clear();
+        currentGroups.add(new GroupEntry(K_FAV, "♥  Favoritos", favCount));
+        if ("live".equals(activeTab)) {
+            currentGroups.add(new GroupEntry(K_CONTINUE, "▶  Canais Recentes", Math.min(histCount, 15)));
+            currentGroups.add(new GroupEntry(K_HISTORY, "📜  Histórico de Canais", histCount));
+            currentGroups.add(new GroupEntry(K_ALL, "📺  Todos os Canais", tabItems.size()));
+        } else if ("movie".equals(activeTab)) {
+            currentGroups.add(new GroupEntry(K_CONTINUE, "▶  Continue Assistindo", contCount));
+            currentGroups.add(new GroupEntry(K_HISTORY, "📜  Histórico de Filmes", histCount));
+            currentGroups.add(new GroupEntry(K_RELEASES, "✨  Lançamentos", relCount));
+            currentGroups.add(new GroupEntry(K_ALL, "🎬  Todos os Filmes", tabItems.size()));
+        } else {
+            currentGroups.add(new GroupEntry(K_CONTINUE, "▶  Continue Assistindo", contCount));
+            currentGroups.add(new GroupEntry(K_HISTORY, "📜  Histórico de Séries", histCount));
+            currentGroups.add(new GroupEntry(K_RECENT_ADDED, "🆕  Adicionadas Recentes", Math.min(tabItems.size(), 150)));
+            currentGroups.add(new GroupEntry(K_RELEASES, "✨  Lançamentos", relCount));
+            currentGroups.add(new GroupEntry(K_ALL, "🎞  Todas as Séries", tabItems.size()));
+        }
+
+        for (String g : groupOrder) {
+            Integer c = counts.get(g);
+            currentGroups.add(new GroupEntry(g, g, c == null ? 0 : c));
+        }
+
+        groupListView.setAdapter(new GroupAdapter());
         refreshContent();
     }
 
     private void refreshContent() {
-        List<IptvModel> list = new ArrayList<>();
+        List<IptvModel> filtered = new ArrayList<>();
+        String q = searchQuery.toLowerCase(Locale.ROOT);
         for (IptvModel m : allItems) {
             if (!activeTab.equals(m.type)) continue;
-            if ("Todos".equals(activeGroup) || activeGroup.equals(m.group)) list.add(m);
+            boolean match;
+            if (K_FAV.equals(activeGroupKey)) match = favoriteIds.contains(m.id);
+            else if (K_CONTINUE.equals(activeGroupKey)) match = "live".equals(activeTab) ? historyTsFor(m) > 0 : isResumableFor(m);
+            else if (K_HISTORY.equals(activeGroupKey)) match = historyTsFor(m) > 0;
+            else if (K_RELEASES.equals(activeGroupKey)) match = isReleaseItem(m);
+            else if (K_RECENT_ADDED.equals(activeGroupKey) || K_ALL.equals(activeGroupKey)) match = true;
+            else match = activeGroupKey.equals(m.group);
+
+            if (!match) continue;
+            if (!q.isEmpty() && !m.title.toLowerCase(Locale.ROOT).contains(q) && !m.group.toLowerCase(Locale.ROOT).contains(q)) {
+                continue;
+            }
+            filtered.add(m);
         }
-        if (!"live".equals(activeTab)) {
-            Collections.sort(list, new Comparator<IptvModel>() {
+
+        if (K_CONTINUE.equals(activeGroupKey) || K_HISTORY.equals(activeGroupKey)) {
+            Collections.sort(filtered, new Comparator<IptvModel>() {
                 @Override public int compare(IptvModel a, IptvModel b) {
+                    return Long.compare(historyTsFor(b), historyTsFor(a));
+                }
+            });
+            if ("live".equals(activeTab) && K_CONTINUE.equals(activeGroupKey) && filtered.size() > 15) {
+                filtered = new ArrayList<>(filtered.subList(0, 15));
+            }
+        } else if (!"live".equals(activeTab)) {
+            Collections.sort(filtered, new Comparator<IptvModel>() {
+                @Override public int compare(IptvModel a, IptvModel b) {
+                    if (sortMode == 1) return Long.compare(a.added, b.added);
+                    if (sortMode == 2) return a.title.compareToIgnoreCase(b.title);
+                    if (sortMode == 3) return b.title.compareToIgnoreCase(a.title);
                     return Long.compare(b.added, a.added);
                 }
             });
-        }
-        currentItems = list;
-        headerTitle.setText(activeGroup + " (" + list.size() + ")");
-        bindContentList();
-    }
-
-    private void bindContentList() {
-        List<String> labels = new ArrayList<>();
-        for (IptvModel m : currentItems) {
-            labels.add(m.synopsis != null && !m.synopsis.isEmpty() ? m.title + "\n" + m.synopsis : m.title);
-        }
-        contentListView.setAdapter(makeSimpleAdapter(labels));
-    }
-
-    private ArrayAdapter<String> makeSimpleAdapter(List<String> data) {
-        return new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, data) {
-            @Override public View getView(int position, View convertView, ViewGroup parent) {
-                TextView tv = (TextView) super.getView(position, convertView, parent);
-                tv.setTextColor(Color.WHITE);
-                tv.setTextSize(14);
-                tv.setMaxLines(2);
-                tv.setBackgroundResource(R.drawable.tv_item_selector);
-                tv.setPadding(16, 12, 16, 12);
-                return tv;
+            if (K_RECENT_ADDED.equals(activeGroupKey) && filtered.size() > 150) {
+                filtered = new ArrayList<>(filtered.subList(0, 150));
             }
-        };
+        }
+
+        currentItems = filtered;
+        String activeLabel = "Todos";
+        for (GroupEntry ge : currentGroups) {
+            if (ge.key.equals(activeGroupKey)) { activeLabel = ge.label; break; }
+        }
+        headerTitle.setText(activeLabel);
+        headerSub.setText(filtered.size() + " item(ns) • Segure OK para favoritar");
+
+        if ("live".equals(activeTab)) {
+            posterGridView.setVisibility(View.GONE);
+            liveListView.setVisibility(View.VISIBLE);
+            liveListView.setAdapter(new LiveListAdapter(currentItems));
+        } else {
+            liveListView.setVisibility(View.GONE);
+            posterGridView.setVisibility(View.VISIBLE);
+            posterGridView.setAdapter(new PosterGridAdapter(currentItems));
+        }
     }
 
-    private void openPlayer(int idx) {
+    private void loadEpisodes(final IptvModel seriesItem) {
+        final String url = prefs.getString("url", "");
+        final String user = prefs.getString("user", "");
+        final String pass = prefs.getString("pass", "");
+        activeSeriesShow = seriesItem;
+        headerTitle.setText(seriesItem.title);
+        headerSub.setText("Carregando temporadas e episódios...");
+        btnSeriesFav.setVisibility(View.VISIBLE);
+        updateSeriesFavButton();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    final List<IptvModel> eps = XtreamM3uLoader.loadSeriesEpisodes(
+                            url, user, pass, seriesItem.seriesId, seriesItem.title);
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            showingEpisodes = true;
+                            currentItems = eps;
+                            headerTitle.setText(seriesItem.title);
+                            headerSub.setText(eps.size() + " episódio(s) • Pressione Voltar para sair da série");
+                            posterGridView.setVisibility(View.GONE);
+                            liveListView.setVisibility(View.VISIBLE);
+                            liveListView.setAdapter(new EpisodeListAdapter(eps));
+                            liveListView.requestFocus();
+                        }
+                    });
+                } catch (final Exception e) {
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            Toast.makeText(MainActivity.this, "Erro episódios: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    private void openPlayer(int index, boolean startFromBeginning) {
+        ArrayList<String> ids = new ArrayList<>();
         ArrayList<String> urls = new ArrayList<>();
         ArrayList<String> titles = new ArrayList<>();
+        ArrayList<String> sids = new ArrayList<>();
         for (IptvModel m : currentItems) {
+            ids.add(m.id);
             urls.add(m.url);
             titles.add(m.title);
+            sids.add(m.seriesId);
         }
         Intent it = new Intent(this, PlayerActivity.class);
+        it.putStringArrayListExtra("ids", ids);
         it.putStringArrayListExtra("urls", urls);
         it.putStringArrayListExtra("titles", titles);
-        it.putExtra("index", idx);
+        it.putStringArrayListExtra("seriesIds", sids);
+        it.putExtra("index", index);
+        it.putExtra("startFromBeginning", startFromBeginning);
         startActivity(it);
     }
 
@@ -320,22 +837,256 @@ public class MainActivity extends Activity {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             if (showingEpisodes) {
                 showingEpisodes = false;
+                activeSeriesShow = null;
+                btnSeriesFav.setVisibility(View.GONE);
                 refreshContent();
                 return true;
             }
-            if (contentListView.hasFocus()) {
+            if (posterGridView.hasFocus() || liveListView.hasFocus()) {
                 groupListView.requestFocus();
                 return true;
             }
             long now = System.currentTimeMillis();
             if (now - lastBackPressMs < 2500) {
                 finish();
-                return true;
+            } else {
+                lastBackPressMs = now;
+                Toast.makeText(this, "Pressione Voltar novamente para sair do AuraTV", Toast.LENGTH_SHORT).show();
             }
-            lastBackPressMs = now;
-            Toast.makeText(this, "Pressione Voltar novamente para sair do AuraTV", Toast.LENGTH_SHORT).show();
             return true;
         }
         return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    protected void onDestroy() {
+        clockHandler.removeCallbacks(clockTick);
+        super.onDestroy();
+    }
+
+    // --- ADAPTERS MODERNOS DARK GLASS ---
+
+    private class GroupAdapter extends BaseAdapter {
+        @Override public int getCount() { return currentGroups.size(); }
+        @Override public Object getItem(int pos) { return currentGroups.get(pos); }
+        @Override public long getItemId(int pos) { return pos; }
+        @Override public View getView(int pos, View cv, ViewGroup parent) {
+            GroupEntry ge = currentGroups.get(pos);
+            LinearLayout row = new LinearLayout(MainActivity.this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(9), dp(10), dp(9));
+            row.setBackgroundResource(R.drawable.tv_item_selector);
+            boolean active = ge.key.equals(activeGroupKey);
+            row.setSelected(active);
+
+            TextView tv = new TextView(MainActivity.this);
+            tv.setText(ge.label);
+            tv.setTextColor(active ? Color.parseColor("#FF5AC8FA") : Color.WHITE);
+            tv.setTextSize(13);
+            tv.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+            tv.setSingleLine(true);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView cnt = new TextView(MainActivity.this);
+            cnt.setText(String.valueOf(ge.count));
+            cnt.setTextColor(Color.parseColor("#88E5E9F2"));
+            cnt.setTextSize(11);
+            cnt.setPadding(dp(6), 0, 0, 0);
+            row.addView(cnt);
+            return row;
+        }
+    }
+
+    private class LiveListAdapter extends BaseAdapter {
+        private final List<IptvModel> data;
+        LiveListAdapter(List<IptvModel> d) { data = d; }
+        @Override public int getCount() { return data.size(); }
+        @Override public Object getItem(int pos) { return data.get(pos); }
+        @Override public long getItemId(int pos) { return pos; }
+        @Override public View getView(int pos, View cv, ViewGroup parent) {
+            IptvModel m = data.get(pos);
+            LinearLayout card = new LinearLayout(MainActivity.this);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setBackgroundResource(R.drawable.tv_card_selector);
+            card.setPadding(dp(12), dp(10), dp(14), dp(10));
+
+            ImageView logo = new ImageView(MainActivity.this);
+            logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            logo.setBackgroundColor(Color.parseColor("#18FFFFFF"));
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(54), dp(36));
+            ilp.rightMargin = dp(12);
+            card.addView(logo, ilp);
+            ImageLoader.load(m.logoUrl, logo, 108, 72);
+
+            LinearLayout col = new LinearLayout(MainActivity.this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            TextView t = new TextView(MainActivity.this);
+            t.setText(m.title);
+            t.setTextColor(Color.WHITE);
+            t.setTextSize(14);
+            t.setTypeface(null, Typeface.BOLD);
+            t.setSingleLine(true);
+            t.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(t);
+
+            TextView sub = new TextView(MainActivity.this);
+            sub.setText("● AO VIVO  •  " + m.group);
+            sub.setTextColor(Color.parseColor("#99E5E9F2"));
+            sub.setTextSize(11);
+            sub.setSingleLine(true);
+            col.addView(sub);
+            card.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            if (favoriteIds.contains(m.id)) {
+                TextView heart = new TextView(MainActivity.this);
+                heart.setText("♥");
+                heart.setTextColor(Color.parseColor("#FFFF3B30"));
+                heart.setTextSize(16);
+                card.addView(heart);
+            }
+            return card;
+        }
+    }
+
+    private class EpisodeListAdapter extends BaseAdapter {
+        private final List<IptvModel> data;
+        EpisodeListAdapter(List<IptvModel> d) { data = d; }
+        @Override public int getCount() { return data.size(); }
+        @Override public Object getItem(int pos) { return data.get(pos); }
+        @Override public long getItemId(int pos) { return pos; }
+        @Override public View getView(int pos, View cv, ViewGroup parent) {
+            IptvModel ep = data.get(pos);
+            int savedPos = histPrefs.getInt("pos_" + ep.id, 0);
+            int savedDur = histPrefs.getInt("dur_" + ep.id, 0);
+            boolean done = histPrefs.getBoolean("done_" + ep.id, false);
+
+            LinearLayout card = new LinearLayout(MainActivity.this);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setBackgroundResource(R.drawable.tv_card_selector);
+            card.setPadding(dp(10), dp(10), dp(14), dp(10));
+
+            ImageView thumb = new ImageView(MainActivity.this);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            thumb.setBackgroundColor(Color.parseColor("#FF1B2030"));
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(116), dp(66));
+            tlp.rightMargin = dp(12);
+            card.addView(thumb, tlp);
+            ImageLoader.load(ep.logoUrl, thumb, 220, 124);
+
+            LinearLayout col = new LinearLayout(MainActivity.this);
+            col.setOrientation(LinearLayout.VERTICAL);
+
+            TextView t = new TextView(MainActivity.this);
+            t.setText(ep.title);
+            t.setTextColor(Color.WHITE);
+            t.setTextSize(14);
+            t.setTypeface(null, Typeface.BOLD);
+            t.setSingleLine(true);
+            t.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(t);
+
+            if (done || savedPos >= 5000) {
+                TextView badge = new TextView(MainActivity.this);
+                badge.setText(done ? "✓ Assistido" : "Parou em " + PlayerActivity.formatMs(savedPos)
+                        + (savedDur > 0 ? " / " + PlayerActivity.formatMs(savedDur) : ""));
+                badge.setTextColor(done ? Color.parseColor("#FF30D158") : Color.parseColor("#FF5AC8FA"));
+                badge.setTextSize(11);
+                badge.setTypeface(null, Typeface.BOLD);
+                col.addView(badge);
+            }
+
+            if (!ep.synopsis.isEmpty()) {
+                TextView plot = new TextView(MainActivity.this);
+                plot.setText(ep.synopsis);
+                plot.setTextColor(Color.parseColor("#AAE5E9F2"));
+                plot.setTextSize(11);
+                plot.setMaxLines(2);
+                plot.setEllipsize(TextUtils.TruncateAt.END);
+                col.addView(plot);
+            }
+            card.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            return card;
+        }
+    }
+
+    private class PosterGridAdapter extends BaseAdapter {
+        private final List<IptvModel> data;
+        PosterGridAdapter(List<IptvModel> d) { data = d; }
+        @Override public int getCount() { return data.size(); }
+        @Override public Object getItem(int pos) { return data.get(pos); }
+        @Override public long getItemId(int pos) { return pos; }
+        @Override public View getView(int pos, View cv, ViewGroup parent) {
+            IptvModel m = data.get(pos);
+            LinearLayout card = new LinearLayout(MainActivity.this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackgroundResource(R.drawable.tv_card_selector);
+            card.setPadding(dp(6), dp(6), dp(6), dp(8));
+
+            FrameLayout imgHost = new FrameLayout(MainActivity.this);
+            ImageView poster = new ImageView(MainActivity.this);
+            poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            poster.setBackgroundColor(Color.parseColor("#FF181C28"));
+            imgHost.addView(poster, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(156)));
+            ImageLoader.load(m.logoUrl, poster, 180, 260);
+
+            if (favoriteIds.contains(m.id)) {
+                TextView fav = new TextView(MainActivity.this);
+                fav.setText("♥");
+                fav.setTextColor(Color.parseColor("#FFFF3B30"));
+                fav.setTextSize(14);
+                fav.setPadding(dp(6), dp(2), dp(6), dp(2));
+                fav.setBackgroundColor(Color.parseColor("#AA000000"));
+                FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT);
+                imgHost.addView(fav, flp);
+            }
+
+            // Barra de progresso no rodapé da capa (Filmes e Séries)
+            int pMs = "series".equals(m.type)
+                    ? histPrefs.getInt("pos_ser_" + m.seriesId, 0)
+                    : histPrefs.getInt("pos_" + m.id, 0);
+            int dMs = "series".equals(m.type)
+                    ? histPrefs.getInt("dur_ser_" + m.seriesId, 0)
+                    : histPrefs.getInt("dur_" + m.id, 0);
+            boolean done = "series".equals(m.type)
+                    ? histPrefs.getBoolean("done_ser_" + m.seriesId, false)
+                    : histPrefs.getBoolean("done_" + m.id, false);
+            if (done || (pMs >= 5000 && dMs > 0)) {
+                ProgressBar pb = new ProgressBar(MainActivity.this, null, android.R.attr.progressBarStyleHorizontal);
+                pb.setMax(100);
+                pb.setProgress(done ? 100 : Math.min(100, (int) ((pMs * 100L) / dMs)));
+                FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(4), Gravity.BOTTOM);
+                imgHost.addView(pb, plp);
+            }
+            card.addView(imgHost, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(156)));
+
+            TextView title = new TextView(MainActivity.this);
+            title.setText(m.title);
+            title.setTextColor(Color.WHITE);
+            title.setTextSize(12);
+            title.setTypeface(null, Typeface.BOLD);
+            title.setMaxLines(2);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            title.setPadding(dp(2), dp(6), dp(2), 0);
+            card.addView(title);
+
+            if (done || pMs >= 5000) {
+                TextView sub = new TextView(MainActivity.this);
+                sub.setText(done ? "✓ Assistido" : "Parou em " + PlayerActivity.formatMs(pMs));
+                sub.setTextColor(done ? Color.parseColor("#FF30D158") : Color.parseColor("#FF5AC8FA"));
+                sub.setTextSize(10);
+                sub.setSingleLine(true);
+                sub.setPadding(dp(2), dp(2), dp(2), 0);
+                card.addView(sub);
+            }
+            return card;
+        }
     }
 }

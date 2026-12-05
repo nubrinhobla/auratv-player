@@ -34,11 +34,13 @@ class _LiveGroupEntry {
 class LiveTvHubScreen extends ConsumerStatefulWidget {
   final void Function(IptvItem channel, List<IptvItem> groupChannels) onOpenFullscreen;
   final VoidCallback onBackToMainMenu;
+  final String? initialGroupKey;
 
   const LiveTvHubScreen({
     super.key,
     required this.onOpenFullscreen,
     required this.onBackToMainMenu,
+    this.initialGroupKey,
   });
 
   @override
@@ -48,9 +50,18 @@ class LiveTvHubScreen extends ConsumerStatefulWidget {
 class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
   static const _kFavorites = '__favorites__';
   static const _kRecent = '__recent__';
+  static const _kHistory = '__history__';
   static const _kAll = '__all__';
 
   String? _selectedGroupKey; // null = só Barra 1; ao clicar em um grupo, abre Barra 2 + Preview!
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialGroupKey != null) {
+      _selectedGroupKey = widget.initialGroupKey;
+    }
+  }
   IptvItem? _previewChannel;
   String _searchText = '';
   final TextEditingController _searchCtrl = TextEditingController();
@@ -135,6 +146,12 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
   }
 
   Future<void> _openFullscreenNow(IptvItem channel, List<IptvItem> groupChannels) async {
+    ref.read(appStateProvider.notifier).recordWatchProgress(
+          itemId: channel.id,
+          positionMs: 1000,
+          durationMs: 0,
+          item: channel,
+        );
     await _stopAndDisposePreview();
     if (mounted) {
       widget.onOpenFullscreen(channel, groupChannels);
@@ -272,7 +289,13 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
       ),
       _LiveGroupEntry(
         key: _kRecent,
-        label: 'Assistidos Recentemente',
+        label: 'Canais Recentes',
+        icon: Icons.play_circle_outline_rounded,
+        count: recentLive.take(15).length,
+      ),
+      _LiveGroupEntry(
+        key: _kHistory,
+        label: 'Histórico de Canais',
         icon: Icons.history_rounded,
         count: recentLive.length,
       ),
@@ -293,7 +316,8 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
 
     List<IptvItem> channelsForGroupKey(String key) {
       if (key == _kFavorites) return favLive;
-      if (key == _kRecent) return recentLive;
+      if (key == _kRecent) return recentLive.take(15).toList();
+      if (key == _kHistory) return recentLive;
       if (key == _kAll) return allLive;
       return allLive.where((c) => c.groupTitle == key).toList();
     }

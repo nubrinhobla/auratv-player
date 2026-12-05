@@ -96,6 +96,77 @@ class AppState {
     return best;
   }
 
+  /// Filmes em andamento ("Continue Assistindo — Filmes"), mais recente primeiro.
+  List<({IptvItem movie, WatchProgress progress})> get continueWatchingMovies {
+    final hist = activeUser.watchHistory;
+    final out = <({IptvItem movie, WatchProgress progress})>[];
+    for (final m in visibleItems) {
+      if (m.contentType != MediaContentType.movie) continue;
+      final prog = hist[m.id];
+      if (prog != null && prog.isResumable) {
+        out.add((movie: m, progress: prog));
+      }
+    }
+    out.sort((a, b) => b.progress.updatedAt.compareTo(a.progress.updatedAt));
+    return out;
+  }
+
+  /// Histórico completo de Filmes assistidos (em andamento + concluídos), mais recente primeiro.
+  List<({IptvItem movie, WatchProgress progress})> get watchedMoviesHistory {
+    final hist = activeUser.watchHistory;
+    final out = <({IptvItem movie, WatchProgress progress})>[];
+    for (final m in visibleItems) {
+      if (m.contentType != MediaContentType.movie) continue;
+      final prog = hist[m.id];
+      if (prog != null) {
+        out.add((movie: m, progress: prog));
+      }
+    }
+    out.sort((a, b) => b.progress.updatedAt.compareTo(a.progress.updatedAt));
+    return out;
+  }
+
+  /// Séries em andamento ("Continue Assistindo — Séries"), deduplicadas por série, mais recente primeiro.
+  List<({SeriesShow series, WatchProgress progress})> get continueWatchingSeries {
+    final out = <({SeriesShow series, WatchProgress progress})>[];
+    for (final s in visibleSeries) {
+      final prog = latestProgressForSeries(s);
+      if (prog != null && prog.isResumable) {
+        out.add((series: s, progress: prog));
+      }
+    }
+    out.sort((a, b) => b.progress.updatedAt.compareTo(a.progress.updatedAt));
+    return out;
+  }
+
+  /// Histórico completo de Séries assistidas (em andamento + concluídas), mais recente primeiro.
+  List<({SeriesShow series, WatchProgress progress})> get watchedSeriesHistory {
+    final out = <({SeriesShow series, WatchProgress progress})>[];
+    for (final s in visibleSeries) {
+      final prog = latestProgressForSeries(s);
+      if (prog != null) {
+        out.add((series: s, progress: prog));
+      }
+    }
+    out.sort((a, b) => b.progress.updatedAt.compareTo(a.progress.updatedAt));
+    return out;
+  }
+
+  /// Histórico de Canais ao Vivo assistidos, mais recente primeiro.
+  List<({IptvItem channel, WatchProgress progress})> get watchedLiveChannelsHistory {
+    final hist = activeUser.watchHistory;
+    final out = <({IptvItem channel, WatchProgress progress})>[];
+    for (final c in visibleItems) {
+      if (c.contentType != MediaContentType.live) continue;
+      final prog = hist[c.id];
+      if (prog != null) {
+        out.add((channel: c, progress: prog));
+      }
+    }
+    out.sort((a, b) => b.progress.updatedAt.compareTo(a.progress.updatedAt));
+    return out;
+  }
+
   /// Lista unificada de "Continue Assistindo" (Filmes + Séries em andamento), mais recente primeiro.
   List<({IptvItem? movie, SeriesShow? series, WatchProgress progress})> get continueWatchingUnified {
     final hist = activeUser.watchHistory;

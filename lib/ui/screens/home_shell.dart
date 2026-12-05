@@ -545,6 +545,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   padding: EdgeInsets.only(left: _sidebarOpen && _tabIndex >= 4 ? 222 : 0),
                   child: switch (_tabIndex) {
                   1 => LiveTvHubScreen(
+                      initialGroupKey: _initialCategoryGroup,
                       onOpenFullscreen: (channel, groupChannels) {
                         final idx = groupChannels.indexWhere((c) => c.id == channel.id);
                         Navigator.of(context).push(
@@ -559,6 +560,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                       },
                       onBackToMainMenu: () => setState(() {
                         _tabIndex = 0;
+                        _initialCategoryGroup = null;
                         _sidebarOpen = true;
                       }),
                     ),
@@ -884,42 +886,28 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         if (activeHero != null)
           _buildFullBleedHeroCarousel(activeHero, heroPool, leftPad, appState),
 
-        // Continue Assistindo (Filmes e Séries do ponto exato onde parou)
-        if (appState.continueWatchingUnified.isNotEmpty) ...[
-          _ShelfHeader('Continue Assistindo', leftPad),
+        // CONTINUE ASSISTINDO — FILMES
+        if (appState.continueWatchingMovies.isNotEmpty) ...[
+          _ShelfHeader(
+            'Continue Assistindo — Filmes',
+            leftPad,
+            onTap: () => setState(() {
+              _initialCategoryGroup = '__continue__';
+              _tabIndex = 2;
+            }),
+            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
+          ),
           SizedBox(
-            height: 192,
+            height: 210,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 8),
-              itemCount: appState.continueWatchingUnified.length,
+              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
+              itemCount: appState.continueWatchingMovies.length,
               separatorBuilder: (_, __) => const SizedBox(width: 16),
               itemBuilder: (_, idx) {
-                final entry = appState.continueWatchingUnified[idx];
+                final entry = appState.continueWatchingMovies[idx];
+                final mov = entry.movie;
                 final prog = entry.progress;
-                if (entry.series != null) {
-                  final show = entry.series!;
-                  final subtitle = prog.episodeTag.isNotEmpty
-                      ? '${prog.episodeTag} • Parou em ${prog.formattedPosition}'
-                      : 'Parou em ${prog.formattedPosition}';
-                  return AppleTvFocusCard(
-                    onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
-                    item: IptvItem(
-                      id: show.id,
-                      title: show.title,
-                      streamUrl: '',
-                      groupTitle: subtitle,
-                      contentType: MediaContentType.series,
-                      logoUrl: show.backdropUrl ?? show.posterUrl ?? prog.posterUrl,
-                      backdropUrl: show.backdropUrl ?? show.posterUrl,
-                      qualityBadges: show.qualityBadges,
-                    ),
-                    watchProgressRatio: prog.ratio,
-                    isFavorite: appState.activeUser.favoriteIds.contains(show.id),
-                    onSelect: () => _openSeries(show),
-                  );
-                }
-                final mov = entry.movie!;
                 return AppleTvFocusCard(
                   onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
                   item: IptvItem(
@@ -941,11 +929,92 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           ),
         ],
 
-        // Histórico de Visualização (todos os Filmes e Séries assistidos)
-        if (appState.fullWatchHistoryUnified.isNotEmpty) ...[
+        // CONTINUE ASSISTINDO — SÉRIES
+        if (appState.continueWatchingSeries.isNotEmpty) ...[
           _ShelfHeader(
-            'Histórico de Visualização',
+            'Continue Assistindo — Séries',
             leftPad,
+            onTap: () => setState(() {
+              _initialCategoryGroup = '__continue__';
+              _tabIndex = 3;
+            }),
+            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
+          ),
+          SizedBox(
+            height: 210,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
+              itemCount: appState.continueWatchingSeries.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 16),
+              itemBuilder: (_, idx) {
+                final entry = appState.continueWatchingSeries[idx];
+                final show = entry.series;
+                final prog = entry.progress;
+                final subtitle = prog.episodeTag.isNotEmpty
+                    ? '${prog.episodeTag} • Parou em ${prog.formattedPosition}'
+                    : 'Parou em ${prog.formattedPosition}';
+                return AppleTvFocusCard(
+                  onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
+                  item: IptvItem(
+                    id: show.id,
+                    title: show.title,
+                    streamUrl: '',
+                    groupTitle: subtitle,
+                    contentType: MediaContentType.series,
+                    logoUrl: show.backdropUrl ?? show.posterUrl ?? prog.posterUrl,
+                    backdropUrl: show.backdropUrl ?? show.posterUrl,
+                    qualityBadges: show.qualityBadges,
+                  ),
+                  watchProgressRatio: prog.ratio,
+                  isFavorite: appState.activeUser.favoriteIds.contains(show.id),
+                  onSelect: () => _openSeries(show),
+                );
+              },
+            ),
+          ),
+        ],
+
+        // CANAIS ASSISTIDOS RECENTEMENTE (TV AO VIVO)
+        if (appState.watchedLiveChannelsHistory.isNotEmpty) ...[
+          _ShelfHeader(
+            'Canais Assistidos Recentemente',
+            leftPad,
+            onTap: () => setState(() {
+              _initialCategoryGroup = '__recent__';
+              _tabIndex = 1;
+            }),
+            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
+          ),
+          SizedBox(
+            height: 204,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
+              itemCount: appState.watchedLiveChannelsHistory.take(20).length,
+              separatorBuilder: (_, __) => const SizedBox(width: 16),
+              itemBuilder: (_, idx) {
+                final ch = appState.watchedLiveChannelsHistory[idx].channel;
+                return AppleTvFocusCard(
+                  onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
+                  item: ch,
+                  isFavorite: appState.activeUser.favoriteIds.contains(ch.id),
+                  onSelect: () => _openItemSmart(ch),
+                );
+              },
+            ),
+          ),
+        ],
+
+        // HISTÓRICO DE FILMES
+        if (appState.watchedMoviesHistory.isNotEmpty) ...[
+          _ShelfHeader(
+            'Histórico — Filmes',
+            leftPad,
+            onTap: () => setState(() {
+              _initialCategoryGroup = '__recent__';
+              _tabIndex = 2;
+            }),
             onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
           ),
           SizedBox(
@@ -953,37 +1022,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
-              itemCount: appState.fullWatchHistoryUnified.take(30).length,
+              itemCount: appState.watchedMoviesHistory.take(25).length,
               separatorBuilder: (_, __) => const SizedBox(width: 16),
               itemBuilder: (_, idx) {
-                final entry = appState.fullWatchHistoryUnified[idx];
+                final entry = appState.watchedMoviesHistory[idx];
+                final mov = entry.movie;
                 final prog = entry.progress;
-                if (entry.series != null) {
-                  final show = entry.series!;
-                  final status = prog.isCompleted
-                      ? '✓ Assistido ${prog.episodeTag}'.trim()
-                      : '${prog.episodeTag} • ${prog.formattedPosition}'.trim();
-                  return AppleTvFocusCard(
-                    onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
-                    item: IptvItem(
-                      id: show.id,
-                      title: show.title,
-                      streamUrl: '',
-                      groupTitle: status,
-                      contentType: MediaContentType.series,
-                      logoUrl: show.posterUrl,
-                      backdropUrl: show.backdropUrl,
-                      qualityBadges: show.qualityBadges,
-                    ),
-                    width: 148,
-                    height: 214,
-                    isPortraitPoster: true,
-                    watchProgressRatio: prog.isCompleted ? 1.0 : prog.ratio,
-                    isFavorite: appState.activeUser.favoriteIds.contains(show.id),
-                    onSelect: () => _openSeries(show),
-                  );
-                }
-                final mov = entry.movie!;
                 return AppleTvFocusCard(
                   onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
                   item: IptvItem(
@@ -1004,6 +1048,55 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   watchProgressRatio: prog.isCompleted ? 1.0 : prog.ratio,
                   isFavorite: appState.activeUser.favoriteIds.contains(mov.id),
                   onSelect: () => _openItemSmart(mov),
+                );
+              },
+            ),
+          ),
+        ],
+
+        // HISTÓRICO DE SÉRIES
+        if (appState.watchedSeriesHistory.isNotEmpty) ...[
+          _ShelfHeader(
+            'Histórico — Séries',
+            leftPad,
+            onTap: () => setState(() {
+              _initialCategoryGroup = '__recent__';
+              _tabIndex = 3;
+            }),
+            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
+          ),
+          SizedBox(
+            height: 236,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
+              itemCount: appState.watchedSeriesHistory.take(25).length,
+              separatorBuilder: (_, __) => const SizedBox(width: 16),
+              itemBuilder: (_, idx) {
+                final entry = appState.watchedSeriesHistory[idx];
+                final show = entry.series;
+                final prog = entry.progress;
+                final status = prog.isCompleted
+                    ? '✓ Assistido ${prog.episodeTag}'.trim()
+                    : '${prog.episodeTag} • ${prog.formattedPosition}'.trim();
+                return AppleTvFocusCard(
+                  onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
+                  item: IptvItem(
+                    id: show.id,
+                    title: show.title,
+                    streamUrl: '',
+                    groupTitle: status,
+                    contentType: MediaContentType.series,
+                    logoUrl: show.posterUrl,
+                    backdropUrl: show.backdropUrl,
+                    qualityBadges: show.qualityBadges,
+                  ),
+                  width: 148,
+                  height: 214,
+                  isPortraitPoster: true,
+                  watchProgressRatio: prog.isCompleted ? 1.0 : prog.ratio,
+                  isFavorite: appState.activeUser.favoriteIds.contains(show.id),
+                  onSelect: () => _openSeries(show),
                 );
               },
             ),

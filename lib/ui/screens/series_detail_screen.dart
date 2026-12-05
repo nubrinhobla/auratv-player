@@ -206,30 +206,35 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
         body: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(
-              child: SizedBox(
-                height: 440,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 410),
                 child: Stack(
-                  fit: StackFit.expand,
                   children: [
-                    if (bgUrl != null && bgUrl.isNotEmpty)
-                      Image.network(
-                        bgUrl,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                      ),
-                    Container(
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Color(0x70000000),
-                            Color(0xB8080A10),
-                            AppleTvColors.obsidian,
-                          ],
+                    Positioned.fill(
+                      child: bgUrl != null && bgUrl.isNotEmpty
+                          ? Image.network(
+                              bgUrl,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                    const Positioned.fill(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Color(0x70000000),
+                              Color(0xB8080A10),
+                              AppleTvColors.obsidian,
+                            ],
+                          ),
                         ),
                       ),
                     ),
+
                     Padding(
                       padding: const EdgeInsets.fromLTRB(44, 24, 44, 22),
                       child: Column(
@@ -265,7 +270,7 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                               ),
                             ),
                           ),
-                          const Spacer(),
+                          const SizedBox(height: 28),
                           Wrap(
                             spacing: 8,
                             children: [
@@ -326,7 +331,7 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                             ),
                           ),
                           const SizedBox(height: 16),
-                          // Ações principais: Retomar / Próximo / Assistir + Do Início + Favoritar
+                          // Ações principais 100% TvFocusable (mouse + controle remoto + DualSense/Xbox)
                           Builder(
                             builder: (_) {
                               final primary = _resolvePrimaryEpisode(appState, seasons, activeSeason);
@@ -335,83 +340,133 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                                 runSpacing: 10,
                                 children: [
                                   if (primary != null) ...[
-                                    FilledButton.icon(
+                                    TvFocusable(
                                       autofocus: true,
-                                      onPressed: () => _playEpisode(
+                                      borderRadius: 12,
+                                      focusScale: 1.04,
+                                      onActivate: () => _playEpisode(
                                         primary.season,
                                         primary.epIdx,
                                         startFromBeginning: false,
                                       ),
-                                      style: FilledButton.styleFrom(
-                                        backgroundColor: const Color(0xFFF5F5F7),
-                                        foregroundColor: const Color(0xFF111114),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 24,
-                                          vertical: 14,
-                                        ),
-                                        shape: RoundedRectangleBorder(
+                                      builder: (_, focused) => AnimatedContainer(
+                                        duration: const Duration(milliseconds: 130),
+                                        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 13),
+                                        decoration: BoxDecoration(
+                                          color: focused ? Colors.white : const Color(0xFFEBEBF0),
                                           borderRadius: BorderRadius.circular(12),
+                                          border: Border.all(
+                                            color: focused ? AppleTvColors.accentBlue : Colors.transparent,
+                                            width: 2,
+                                          ),
                                         ),
-                                      ),
-                                      icon: const Icon(Icons.play_arrow_rounded, size: 22),
-                                      label: Text(
-                                        primary.label,
-                                        style: const TextStyle(fontWeight: FontWeight.w700),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(Icons.play_arrow_rounded, size: 22, color: Color(0xFF111114)),
+                                            const SizedBox(width: 8),
+                                            Text(
+                                              primary.label,
+                                              style: const TextStyle(
+                                                fontSize: 14.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: Color(0xFF111114),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
                                     ),
                                     if (primary.isResume)
-                                      OutlinedButton.icon(
-                                        onPressed: () => _playEpisode(
+                                      TvFocusable(
+                                        borderRadius: 12,
+                                        focusScale: 1.04,
+                                        onActivate: () => _playEpisode(
                                           primary.season,
                                           primary.epIdx,
                                           startFromBeginning: true,
                                         ),
-                                        style: OutlinedButton.styleFrom(
-                                          foregroundColor: Colors.white,
-                                          side: const BorderSide(color: Colors.white30),
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 18,
-                                            vertical: 14,
-                                          ),
-                                          shape: RoundedRectangleBorder(
+                                        builder: (_, focused) => AnimatedContainer(
+                                          duration: const Duration(milliseconds: 130),
+                                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+                                          decoration: BoxDecoration(
+                                            color: focused ? const Color(0xFFF5F5F7) : const Color(0x22FFFFFF),
                                             borderRadius: BorderRadius.circular(12),
+                                            border: Border.all(
+                                              color: focused ? Colors.white : Colors.white30,
+                                              width: focused ? 2 : 1,
+                                            ),
                                           ),
-                                        ),
-                                        icon: const Icon(Icons.replay_rounded, size: 19),
-                                        label: const Text(
-                                          'Do Início',
-                                          style: TextStyle(fontWeight: FontWeight.w600),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                Icons.replay_rounded,
+                                                size: 19,
+                                                color: focused ? const Color(0xFF111114) : Colors.white,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Text(
+                                                'Do Início',
+                                                style: TextStyle(
+                                                  fontSize: 14,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: focused ? const Color(0xFF111114) : Colors.white,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
                                         ),
                                       ),
                                   ],
-                              OutlinedButton.icon(
-                                onPressed: () => ref
-                                    .read(appStateProvider.notifier)
-                                    .toggleFavorite(_show.id),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: Colors.white,
-                                  side: BorderSide(
-                                    color: isFav ? AppleTvColors.liveRed : Colors.white30,
+                                  TvFocusable(
+                                    borderRadius: 12,
+                                    focusScale: 1.04,
+                                    onActivate: () => ref
+                                        .read(appStateProvider.notifier)
+                                        .toggleFavorite(_show.id),
+                                    builder: (_, focused) => AnimatedContainer(
+                                      duration: const Duration(milliseconds: 130),
+                                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+                                      decoration: BoxDecoration(
+                                        color: focused
+                                            ? const Color(0xFFF5F5F7)
+                                            : (isFav
+                                                ? const Color(0x38FF3B30)
+                                                : const Color(0x22FFFFFF)),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: focused
+                                              ? Colors.white
+                                              : (isFav ? AppleTvColors.liveRed : Colors.white30),
+                                          width: focused ? 2 : 1.2,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                                            size: 20,
+                                            color: isFav
+                                                ? AppleTvColors.liveRed
+                                                : (focused ? const Color(0xFF111114) : Colors.white),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Text(
+                                            isFav ? 'Nos Favoritos' : 'Favoritar',
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w700,
+                                              color: focused ? const Color(0xFF111114) : Colors.white,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   ),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 20,
-                                    vertical: 14,
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                ),
-                                icon: Icon(
-                                  isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                                  color: isFav ? AppleTvColors.liveRed : Colors.white,
-                                ),
-                                label: Text(
-                                  isFav ? 'Nos Favoritos' : 'Favoritar',
-                                  style: const TextStyle(fontWeight: FontWeight.w600),
-                                ),
-                              ),
-                            ],
-                          );
+                                ],
+                              );
                             },
                           ),
                         ],
