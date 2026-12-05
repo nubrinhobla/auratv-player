@@ -23,7 +23,10 @@ import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.graphics.drawable.GradientDrawable;
+import android.widget.HorizontalScrollView;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.util.JsonReader;
@@ -63,7 +66,8 @@ public class MainActivity extends Activity {
     private List<IptvModel> allItems = new ArrayList<>();
     private final List<GroupEntry> currentGroups = new ArrayList<>();
     private List<IptvModel> currentItems = new ArrayList<>();
-    private String activeTab = "live"; // live, movie, series
+    private String activeTab = "home"; // home, live, movie, series
+    private int heroIndex = 0;
     private String activeGroupKey = K_ALL;
     private String searchQuery = "";
     private int sortMode = 0; // 0=Mais novos, 1=Mais antigos, 2=A-Z, 3=Z-A
@@ -80,7 +84,11 @@ public class MainActivity extends Activity {
     private Button btnSort;
     private Button btnSearch;
     private Button btnSeriesFav;
-    private Button navLive, navMovies, navSeries;
+    private Button navHome, navLive, navMovies, navSeries;
+    private LinearLayout groupWrap;
+    private LinearLayout rightCol;
+    private ScrollView homeScroll;
+    private LinearLayout homeContainer;
     private SharedPreferences prefs;
     private SharedPreferences histPrefs;
     private final Set<String> favoriteIds = new HashSet<>();
@@ -144,6 +152,9 @@ public class MainActivity extends Activity {
         brandRow.addView(clockView);
         navCol.addView(brandRow);
 
+        navHome = makeNavButton("🏠  Início", new View.OnClickListener() {
+            @Override public void onClick(View v) { switchTab("home"); }
+        });
         navLive = makeNavButton("📺  TV ao Vivo", new View.OnClickListener() {
             @Override public void onClick(View v) { switchTab("live"); }
         });
@@ -153,6 +164,10 @@ public class MainActivity extends Activity {
         navSeries = makeNavButton("🎞  Séries", new View.OnClickListener() {
             @Override public void onClick(View v) { switchTab("series"); }
         });
+        navCol.addView(navHome);
+        navCol.addView(makeNavButton("🔍  Busca Global", new View.OnClickListener() {
+            @Override public void onClick(View v) { showGlobalSearchDialog(); }
+        }));
         navCol.addView(navLive);
         navCol.addView(navMovies);
         navCol.addView(navSeries);
@@ -163,6 +178,9 @@ public class MainActivity extends Activity {
         navCol.addView(makeNavButton("📋  Listas IPTV", new View.OnClickListener() {
             @Override public void onClick(View v) { showPlaylistDialog(); }
         }));
+        navCol.addView(makeNavButton("⚙  Ajustes", new View.OnClickListener() {
+            @Override public void onClick(View v) { showSettingsDialog(); }
+        }));
         navCol.addView(makeNavButton("🔄  Atualizar", new View.OnClickListener() {
             @Override public void onClick(View v) { loadSavedPlaylist(true); }
         }));
@@ -170,7 +188,7 @@ public class MainActivity extends Activity {
         root.addView(navCol, new LinearLayout.LayoutParams(dp(178), ViewGroup.LayoutParams.MATCH_PARENT));
 
         // COLUNA 2: Barra de Grupos da Categoria
-        LinearLayout groupWrap = new LinearLayout(this);
+        groupWrap = new LinearLayout(this);
         groupWrap.setOrientation(LinearLayout.VERTICAL);
         groupWrap.setBackgroundResource(R.drawable.tv_panel_bg);
         groupWrap.setPadding(dp(8), dp(10), dp(8), dp(10));
@@ -193,7 +211,7 @@ public class MainActivity extends Activity {
         root.addView(groupWrap, glp);
 
         // COLUNA 3: Área de Conteúdo (Top Bar + Grade de Capas / Lista de Canais)
-        LinearLayout rightCol = new LinearLayout(this);
+        rightCol = new LinearLayout(this);
         rightCol.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
         rlp.leftMargin = dp(14);
@@ -272,6 +290,18 @@ public class MainActivity extends Activity {
         rightCol.addView(contentHost, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         root.addView(rightCol, rlp);
+
+        // Tela Início estilo Apple TV+ (Hero + Prateleiras Horizontais)
+        homeScroll = new ScrollView(this);
+        homeScroll.setFillViewport(true);
+        homeContainer = new LinearLayout(this);
+        homeContainer.setOrientation(LinearLayout.VERTICAL);
+        homeContainer.setPadding(dp(4), 0, dp(4), dp(24));
+        homeScroll.addView(homeContainer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams hlpRoot = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        hlpRoot.leftMargin = dp(14);
+        root.addView(homeScroll, hlpRoot);
 
         setContentView(root);
         clockTick.run();
@@ -354,9 +384,14 @@ public class MainActivity extends Activity {
     }
 
     private void updateNavHighlight() {
+        boolean isHome = "home".equals(activeTab);
+        navHome.setSelected(isHome);
         navLive.setSelected("live".equals(activeTab));
         navMovies.setSelected("movie".equals(activeTab));
         navSeries.setSelected("series".equals(activeTab));
+        groupWrap.setVisibility(isHome ? View.GONE : View.VISIBLE);
+        rightCol.setVisibility(isHome ? View.GONE : View.VISIBLE);
+        homeScroll.setVisibility(isHome ? View.VISIBLE : View.GONE);
         btnSort.setVisibility("live".equals(activeTab) ? View.GONE : View.VISIBLE);
     }
 
@@ -696,6 +731,11 @@ public class MainActivity extends Activity {
     }
 
     private void refreshGroups() {
+        updateNavHighlight();
+        if ("home".equals(activeTab)) {
+            buildAppleTvHomeView();
+            return;
+        }
         List<IptvModel> tabItems = new ArrayList<>();
         Map<String, Integer> counts = new HashMap<>();
         LinkedHashSet<String> groupOrder = new LinkedHashSet<>();
@@ -875,6 +915,11 @@ public class MainActivity extends Activity {
                 groupListView.requestFocus();
                 return true;
             }
+            if (!"home".equals(activeTab)) {
+                switchTab("home");
+                navHome.requestFocus();
+                return true;
+            }
             long now = System.currentTimeMillis();
             if (now - lastBackPressMs < 2500) {
                 finish();
@@ -891,6 +936,410 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         clockHandler.removeCallbacks(clockTick);
         super.onDestroy();
+    }
+
+    // --- TELA INÍCIO ESTILO APPLE TV+ (HERO + PRATELEIRAS POR CATEGORIA) ---
+
+    private void buildAppleTvHomeView() {
+        homeContainer.removeAllViews();
+        if (allItems.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("Nenhuma lista IPTV carregada.\nAbra 'Listas IPTV' no menu lateral para adicionar sua lista.");
+            empty.setTextColor(Color.parseColor("#B3E5E9F2"));
+            empty.setTextSize(16);
+            empty.setPadding(dp(16), dp(40), dp(16), dp(20));
+            homeContainer.addView(empty);
+            return;
+        }
+
+        List<IptvModel> liveList = new ArrayList<>();
+        List<IptvModel> movies = new ArrayList<>();
+        List<IptvModel> series = new ArrayList<>();
+        List<IptvModel> contMovies = new ArrayList<>();
+        List<IptvModel> contSeries = new ArrayList<>();
+        List<IptvModel> recentLive = new ArrayList<>();
+
+        for (IptvModel m : allItems) {
+            if ("live".equals(m.type)) {
+                liveList.add(m);
+                if (historyTsFor(m) > 0) recentLive.add(m);
+            } else if ("movie".equals(m.type)) {
+                movies.add(m);
+                if (isResumableFor(m)) contMovies.add(m);
+            } else if ("series".equals(m.type)) {
+                series.add(m);
+                if (isResumableFor(m)) contSeries.add(m);
+            }
+        }
+
+        Comparator<IptvModel> byHistDesc = new Comparator<IptvModel>() {
+            @Override public int compare(IptvModel a, IptvModel b) {
+                return Long.compare(historyTsFor(b), historyTsFor(a));
+            }
+        };
+        Comparator<IptvModel> byAddedDesc = new Comparator<IptvModel>() {
+            @Override public int compare(IptvModel a, IptvModel b) {
+                return Long.compare(b.added, a.added);
+            }
+        };
+        Collections.sort(contMovies, byHistDesc);
+        Collections.sort(contSeries, byHistDesc);
+        Collections.sort(recentLive, byHistDesc);
+        Collections.sort(movies, byAddedDesc);
+        Collections.sort(series, byAddedDesc);
+
+        List<IptvModel> relMovies = new ArrayList<>();
+        for (IptvModel m : movies) {
+            if (isReleaseItem(m)) relMovies.add(m);
+            if (relMovies.size() >= 18) break;
+        }
+        if (relMovies.isEmpty() && !movies.isEmpty()) {
+            relMovies = movies.subList(0, Math.min(18, movies.size()));
+        }
+
+        List<IptvModel> relSeries = new ArrayList<>();
+        for (IptvModel s : series) {
+            if (isReleaseItem(s)) relSeries.add(s);
+            if (relSeries.size() >= 18) break;
+        }
+        if (relSeries.isEmpty() && !series.isEmpty()) {
+            relSeries = series.subList(0, Math.min(18, series.size()));
+        }
+
+        // 1. HERO BANNER CINEMATOGRÁFICO
+        final List<IptvModel> heroPool = new ArrayList<>();
+        for (int i = 0; i < Math.min(6, relMovies.size()); i++) heroPool.add(relMovies.get(i));
+        for (int i = 0; i < Math.min(4, relSeries.size()); i++) heroPool.add(relSeries.get(i));
+        if (!heroPool.isEmpty()) {
+            final IptvModel hero = heroPool.get(Math.abs(heroIndex) % heroPool.size());
+            FrameLayout heroBox = new FrameLayout(this);
+            heroBox.setBackgroundResource(R.drawable.tv_panel_bg);
+
+            ImageView heroBg = new ImageView(this);
+            heroBg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            heroBox.addView(heroBg, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(200)));
+            ImageLoader.load(hero.logoUrl, heroBg, 640, 360);
+
+            View scrim = new View(this);
+            GradientDrawable gd = new GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{Color.parseColor("#EE07080D"), Color.parseColor("#B007080D"), Color.parseColor("#3307080D")});
+            scrim.setBackgroundDrawable(gd);
+            heroBox.addView(scrim, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(200)));
+
+            LinearLayout heroContent = new LinearLayout(this);
+            heroContent.setOrientation(LinearLayout.VERTICAL);
+            heroContent.setGravity(Gravity.CENTER_VERTICAL);
+            heroContent.setPadding(dp(22), dp(16), dp(22), dp(16));
+
+            TextView pill = new TextView(this);
+            pill.setText("series".equals(hero.type) ? "SÉRIE • LANÇAMENTO" : "FILME • LANÇAMENTO");
+            pill.setTextColor(Color.WHITE);
+            pill.setTextSize(10);
+            pill.setTypeface(null, Typeface.BOLD);
+            pill.setBackgroundColor(Color.parseColor("#FF0A84FF"));
+            pill.setPadding(dp(8), dp(3), dp(8), dp(3));
+            heroContent.addView(pill, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            TextView ht = new TextView(this);
+            ht.setText(hero.title);
+            ht.setTextColor(Color.WHITE);
+            ht.setTextSize(22);
+            ht.setTypeface(null, Typeface.BOLD);
+            ht.setMaxLines(1);
+            ht.setEllipsize(TextUtils.TruncateAt.END);
+            ht.setPadding(0, dp(6), 0, dp(4));
+            heroContent.addView(ht);
+
+            TextView hsub = new TextView(this);
+            hsub.setText(hero.synopsis.isEmpty() ? (hero.group + " • Disponível no AuraTV 4.4") : hero.synopsis);
+            hsub.setTextColor(Color.parseColor("#CCE5E9F2"));
+            hsub.setTextSize(12);
+            hsub.setMaxLines(2);
+            hsub.setEllipsize(TextUtils.TruncateAt.END);
+            heroContent.addView(hsub);
+
+            LinearLayout hBtns = new LinearLayout(this);
+            hBtns.setOrientation(LinearLayout.HORIZONTAL);
+            hBtns.setPadding(0, dp(12), 0, 0);
+            hBtns.addView(makeSmallPill("▶  Ver Detalhes", new View.OnClickListener() {
+                @Override public void onClick(View v) { openHomeItem(hero); }
+            }));
+            hBtns.addView(makeSmallPill(favoriteIds.contains(hero.id) ? "♥  Favorito" : "♡  Favoritar", new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    toggleFavorite(hero.id);
+                    buildAppleTvHomeView();
+                }
+            }));
+            hBtns.addView(makeSmallPill("◀", new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    heroIndex = (heroIndex - 1 + heroPool.size()) % heroPool.size();
+                    buildAppleTvHomeView();
+                }
+            }));
+            hBtns.addView(makeSmallPill("▶", new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    heroIndex = (heroIndex + 1) % heroPool.size();
+                    buildAppleTvHomeView();
+                }
+            }));
+            heroContent.addView(hBtns);
+            heroBox.addView(heroContent, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(200)));
+
+            LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(200));
+            boxLp.bottomMargin = dp(14);
+            homeContainer.addView(heroBox, boxLp);
+        }
+
+        // 2. PRATELEIRAS HORIZONTAIS SEPARADAS POR CATEGORIA
+        if (!contMovies.isEmpty()) {
+            addHomeShelf("Continue Assistindo — Filmes  ›", contMovies, 12, false, "movie", K_CONTINUE);
+        }
+        if (!contSeries.isEmpty()) {
+            addHomeShelf("Continue Assistindo — Séries  ›", contSeries, 12, false, "series", K_CONTINUE);
+        }
+        if (!recentLive.isEmpty()) {
+            addHomeShelf("Canais Assistidos Recentemente  ›", recentLive, 14, false, "live", K_CONTINUE);
+        }
+        if (!relMovies.isEmpty()) {
+            addHomeShelf("Lançamentos — Filmes  ›", relMovies, 16, false, "movie", K_RELEASES);
+        }
+        if (!relSeries.isEmpty()) {
+            addHomeShelf("Lançamentos — Séries  ›", relSeries, 16, false, "series", K_RELEASES);
+        }
+        if (!movies.isEmpty()) {
+            addHomeShelf("Top 10 Filmes  ›", movies, 10, true, "movie", K_ALL);
+        }
+        if (!series.isEmpty()) {
+            addHomeShelf("Top 10 Séries  ›", series, 10, true, "series", K_ALL);
+        }
+    }
+
+    private void addHomeShelf(
+            String title,
+            List<IptvModel> items,
+            int limit,
+            boolean showRank,
+            final String targetTab,
+            final String targetGroup) {
+        Button header = new Button(this);
+        header.setText(title);
+        header.setAllCaps(false);
+        header.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+        header.setTextSize(15);
+        header.setTypeface(null, Typeface.BOLD);
+        header.setTextColor(Color.WHITE);
+        header.setBackgroundResource(R.drawable.tv_item_selector);
+        header.setPadding(dp(10), dp(6), dp(12), dp(6));
+        header.setMinimumHeight(dp(32));
+        header.setMinHeight(dp(32));
+        header.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override public void onFocusChange(View v, boolean hasFocus) {
+                ((Button) v).setTextColor(hasFocus ? Color.parseColor("#111114") : Color.WHITE);
+            }
+        });
+        header.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                activeTab = targetTab;
+                activeGroupKey = targetGroup;
+                showingEpisodes = false;
+                activeSeriesShow = null;
+                btnSeriesFav.setVisibility(View.GONE);
+                refreshGroups();
+            }
+        });
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.topMargin = dp(8);
+        hlp.bottomMargin = dp(6);
+        homeContainer.addView(header, hlp);
+
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+
+        int count = Math.min(limit, items.size());
+        for (int i = 0; i < count; i++) {
+            final IptvModel m = items.get(i);
+            final int rank = i + 1;
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setFocusable(true);
+            card.setClickable(true);
+            card.setBackgroundResource(R.drawable.tv_card_selector);
+            card.setPadding(dp(6), dp(6), dp(6), dp(8));
+            card.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { openHomeItem(m); }
+            });
+
+            boolean isLive = "live".equals(m.type);
+            int cardW = isLive ? dp(156) : dp(118);
+            int imgH = isLive ? dp(88) : dp(158);
+
+            FrameLayout imgHost = new FrameLayout(this);
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(isLive ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
+            iv.setBackgroundColor(Color.parseColor("#FF181C28"));
+            imgHost.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, imgH));
+            ImageLoader.load(m.logoUrl, iv, isLive ? 200 : 180, isLive ? 112 : 250);
+
+            if (showRank) {
+                TextView rk = new TextView(this);
+                rk.setText("#" + rank);
+                rk.setTextColor(Color.WHITE);
+                rk.setTextSize(12);
+                rk.setTypeface(null, Typeface.BOLD);
+                rk.setBackgroundColor(Color.parseColor("#CC0A84FF"));
+                rk.setPadding(dp(6), dp(2), dp(6), dp(2));
+                imgHost.addView(rk, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT));
+            } else if (isLive) {
+                TextView lv = new TextView(this);
+                lv.setText("AO VIVO");
+                lv.setTextColor(Color.WHITE);
+                lv.setTextSize(9);
+                lv.setTypeface(null, Typeface.BOLD);
+                lv.setBackgroundColor(Color.parseColor("#FFE50914"));
+                lv.setPadding(dp(5), dp(2), dp(5), dp(2));
+                imgHost.addView(lv, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT));
+            }
+
+            int pMs = "series".equals(m.type) ? histPrefs.getInt("pos_ser_" + m.seriesId, 0) : histPrefs.getInt("pos_" + m.id, 0);
+            int dMs = "series".equals(m.type) ? histPrefs.getInt("dur_ser_" + m.seriesId, 0) : histPrefs.getInt("dur_" + m.id, 0);
+            if (!isLive && pMs >= 5000 && dMs > 0) {
+                ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+                pb.setMax(100);
+                pb.setProgress(Math.min(100, (int) ((pMs * 100L) / dMs)));
+                imgHost.addView(pb, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4), Gravity.BOTTOM));
+            }
+
+            card.addView(imgHost, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, imgH));
+
+            TextView tv = new TextView(this);
+            tv.setText(m.title);
+            tv.setTextColor(Color.WHITE);
+            tv.setTextSize(11);
+            tv.setTypeface(null, Typeface.BOLD);
+            tv.setMaxLines(2);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            tv.setPadding(dp(2), dp(5), dp(2), 0);
+            card.addView(tv);
+
+            if (!isLive && pMs >= 5000) {
+                TextView sub = new TextView(this);
+                sub.setText("Parou em " + PlayerActivity.formatMs(pMs));
+                sub.setTextColor(Color.parseColor("#FF5AC8FA"));
+                sub.setTextSize(9);
+                sub.setSingleLine(true);
+                card.addView(sub);
+            }
+
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.rightMargin = dp(10);
+            row.addView(card, clp);
+        }
+
+        hsv.addView(row);
+        homeContainer.addView(hsv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void openHomeItem(IptvModel item) {
+        if ("series".equals(item.type) && !item.seriesId.isEmpty()) {
+            activeTab = "series";
+            updateNavHighlight();
+            loadEpisodes(item);
+        } else if ("movie".equals(item.type)) {
+            currentItems = Collections.singletonList(item);
+            showMovieDetailDialog(item, 0);
+        } else {
+            currentItems = Collections.singletonList(item);
+            openPlayer(0, false);
+        }
+    }
+
+    private void showGlobalSearchDialog() {
+        final EditText input = new EditText(this);
+        input.setHint("Buscar em Canais, Filmes e Séries...");
+        input.setSingleLine(true);
+        new AlertDialog.Builder(this)
+                .setTitle("Busca Global — AuraTV 4.4")
+                .setView(input)
+                .setPositiveButton("Buscar", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        String q = input.getText().toString().trim().toLowerCase(Locale.ROOT);
+                        if (q.isEmpty()) return;
+                        final List<IptvModel> hits = new ArrayList<>();
+                        final List<String> labels = new ArrayList<>();
+                        for (IptvModel m : allItems) {
+                            if (m.title.toLowerCase(Locale.ROOT).contains(q)) {
+                                hits.add(m);
+                                String tag = "live".equals(m.type) ? "[TV] " : ("series".equals(m.type) ? "[Série] " : "[Filme] ");
+                                labels.add(tag + m.title);
+                                if (hits.size() >= 60) break;
+                            }
+                        }
+                        if (hits.isEmpty()) {
+                            Toast.makeText(MainActivity.this, "Nenhum resultado encontrado.", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle("Resultados (" + hits.size() + ")")
+                                .setItems(labels.toArray(new String[0]), new DialogInterface.OnClickListener() {
+                                    @Override public void onClick(DialogInterface d2, int which) {
+                                        openHomeItem(hits.get(which));
+                                    }
+                                })
+                                .setNegativeButton("Fechar", null)
+                                .show();
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void showSettingsDialog() {
+        int liveC = 0, movC = 0, serC = 0;
+        for (IptvModel m : allItems) {
+            if ("live".equals(m.type)) liveC++;
+            else if ("movie".equals(m.type)) movC++;
+            else if ("series".equals(m.type)) serC++;
+        }
+        final boolean stretch = prefs.getBoolean("stretch_fill", false);
+        String[] opts = new String[]{
+                "Proporção do Player: " + (stretch ? "Preencher Tela" : "Ajustar Original"),
+                "Limpar Histórico de Visualização",
+                "Limpar Cache e Recarregar Lista IPTV",
+                "Catálogo: " + liveC + " canais • " + movC + " filmes • " + serC + " séries"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Ajustes — AuraTV 4.4")
+                .setItems(opts, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        if (which == 0) {
+                            prefs.edit().putBoolean("stretch_fill", !stretch).apply();
+                            Toast.makeText(MainActivity.this,
+                                    !stretch ? "Player: Preencher Tela" : "Player: Ajustar Original",
+                                    Toast.LENGTH_SHORT).show();
+                        } else if (which == 1) {
+                            histPrefs.edit().clear().apply();
+                            Toast.makeText(MainActivity.this, "Histórico limpo!", Toast.LENGTH_SHORT).show();
+                            refreshGroups();
+                        } else if (which == 2) {
+                            new File(getFilesDir(), CACHE_FILE).delete();
+                            loadSavedPlaylist(true);
+                        }
+                    }
+                })
+                .setNegativeButton("Fechar", null)
+                .show();
     }
 
     // --- ADAPTERS MODERNOS DARK GLASS ---
