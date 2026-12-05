@@ -306,24 +306,6 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     _playerKeyFocusNode.requestFocus();
   }
 
-  Future<void> _cycleTruMotion() async {
-    const modes = ['off', 'cinema', 'smooth', 'vivid120'];
-    final av = ref.read(appStateProvider).avSettings;
-    final next = modes[(modes.indexOf(av.truMotionMode) + 1) % modes.length];
-    final updated = av.copyWith(truMotionMode: next);
-    await ref.read(appStateProvider.notifier).updateAvSettings(updated);
-    await _engine.applySettings(updated);
-    _scheduleHudAutoHide();
-    if (mounted) setState(() {});
-  }
-
-  String _truMotionLabel(String mode) => switch (mode) {
-        'cinema' => 'TruMotion Cinema',
-        'smooth' => 'TruMotion Fluido',
-        'vivid120' => 'TruMotion 120Hz',
-        _ => 'TruMotion Off',
-      };
-
   Future<void> _toggleFullscreen() async {
     if (!Platform.isWindows) return;
     _isFullscreen = !_isFullscreen;
@@ -1485,16 +1467,6 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                                   ? AppleTvColors.atmosPurple
                                   : const Color(0xFF30D158),
                             ),
-                            if (ref.watch(appStateProvider).avSettings.truMotionMode != 'off') ...[
-                              const _TelemetryDivider(),
-                              _TelemetryBadge(
-                                icon: Icons.motion_photos_on_rounded,
-                                text: _truMotionLabel(
-                                  ref.watch(appStateProvider).avSettings.truMotionMode,
-                                ),
-                                accent: AppleTvColors.hdrCyan,
-                              ),
-                            ],
                             const _TelemetryDivider(),
                             Text(
                               timeFmt.format(now),
@@ -2003,18 +1975,6 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                               ),
                               const SizedBox(width: 8),
                             ],
-                            _OsdActionButton(
-                              icon: Icons.motion_photos_on_rounded,
-                              label: _truMotionLabel(
-                                ref.watch(appStateProvider).avSettings.truMotionMode,
-                              ),
-                              accent: ref.watch(appStateProvider).avSettings.truMotionMode != 'off'
-                                  ? AppleTvColors.hdrCyan
-                                  : null,
-                              onActivate: _cycleTruMotion,
-                              onFocus: _scheduleHudAutoHide,
-                            ),
-                            const SizedBox(width: 8),
                             _OsdActionButton(
                               icon: Icons.aspect_ratio_rounded,
                               label: _aspectMode == 0 ? 'Ajustar' : 'Zoom',

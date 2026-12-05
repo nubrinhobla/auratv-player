@@ -1631,20 +1631,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 value: s.enableLiveTimeshift,
                 onChanged: (v) => notifier.updateAvSettings(s.copyWith(enableLiveTimeshift: v)),
               ),
-              _AppleSettingRow(
-                title: 'TruMotion / Fluidez 120Hz (Interpolação GPU)',
-                valueText: switch (s.truMotionMode) {
-                  'cinema' => 'Cinema (Anti-Judder)',
-                  'smooth' => 'Fluido (TruMotion)',
-                  'vivid120' => 'Máximo (120Hz)',
-                  _ => 'Desativado',
-                },
-                onTap: () {
-                  const modes = ['off', 'cinema', 'smooth', 'vivid120'];
-                  final next = modes[(modes.indexOf(s.truMotionMode) + 1) % modes.length];
-                  notifier.updateAvSettings(s.copyWith(truMotionMode: next));
-                },
-              ),
               _AppleSettingSwitchRow(
                 title: 'Decodificação por Hardware (GPU 4K/HDR)',
                 value: s.preferHardwareDecoding,

@@ -108,47 +108,20 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       await _safeSetMpvProperty('audio-channels', 'auto-safe');
     }
 
-    // Cache, resiliência e gravação automática em buffer (Timeshift ao vivo)
+    // Cache em RAM pura (sem escrita em disco para evitar micro-travadas) + Timeshift ao vivo
     await _safeSetMpvProperty('cache', 'yes');
+    await _safeSetMpvProperty('cache-on-disk', 'no');
     if (settings.enableLiveTimeshift) {
-      await _safeSetMpvProperty('cache-secs', '3600');
-      await _safeSetMpvProperty('demuxer-max-bytes', '512MiB');
-      await _safeSetMpvProperty('demuxer-max-back-bytes', '512MiB');
+      await _safeSetMpvProperty('cache-secs', '1800');
+      await _safeSetMpvProperty('demuxer-max-bytes', '128MiB');
+      await _safeSetMpvProperty('demuxer-max-back-bytes', '64MiB');
       await _safeSetMpvProperty('demuxer-seekable-cache', 'yes');
       await _safeSetMpvProperty('force-seekable', 'yes');
-      await _safeSetMpvProperty('cache-on-disk', 'yes');
     } else {
       await _safeSetMpvProperty('demuxer-max-bytes', '80MiB');
       await _safeSetMpvProperty('demuxer-max-back-bytes', '32MiB');
-      await _safeSetMpvProperty('cache-on-disk', 'no');
     }
     await _safeSetMpvProperty('network-timeout', '15');
-
-    // AuraMotion / TruMotion (Interpolação Temporal GPU estilo LG TruMotion 120Hz)
-    switch (settings.truMotionMode) {
-      case 'cinema':
-        await _safeSetMpvProperty('video-sync', 'display-resample');
-        await _safeSetMpvProperty('interpolation', 'yes');
-        await _safeSetMpvProperty('tscale', 'oversample');
-        await _safeSetMpvProperty('tscale-clamp', '0.0');
-        await _safeSetMpvProperty('video-sync-max-video-change', '5');
-      case 'smooth':
-        await _safeSetMpvProperty('video-sync', 'display-resample');
-        await _safeSetMpvProperty('interpolation', 'yes');
-        await _safeSetMpvProperty('tscale', 'mitchell');
-        await _safeSetMpvProperty('tscale-clamp', '0.0');
-        await _safeSetMpvProperty('video-sync-max-video-change', '5');
-      case 'vivid120':
-        await _safeSetMpvProperty('video-sync', 'display-resample');
-        await _safeSetMpvProperty('interpolation', 'yes');
-        await _safeSetMpvProperty('tscale', 'catmull_rom');
-        await _safeSetMpvProperty('tscale-clamp', '0.0');
-        await _safeSetMpvProperty('interpolation-preserve', 'yes');
-        await _safeSetMpvProperty('video-sync-max-video-change', '5');
-      default:
-        await _safeSetMpvProperty('interpolation', 'no');
-        await _safeSetMpvProperty('video-sync', 'audio');
-    }
   }
 
   void _bindListeners() {
