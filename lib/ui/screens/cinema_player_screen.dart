@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:window_manager/window_manager.dart';
 import '../../core/dvr/dvr_models.dart';
+import '../../core/input/console_input_controller.dart';
 import '../../core/dvr/dvr_recording_service.dart';
 import '../../core/iptv/epg_service.dart';
 import '../../core/models/iptv_models.dart';
@@ -91,6 +92,31 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
 
     _engine = AuraPlayerEngine.createForCurrentPlatform(appState.avSettings);
     _bootPlayer(appState.avSettings);
+    _subs.add(ref.read(consoleInputProvider.notifier).commands.listen((cmd) {
+      if (!mounted || _closing || _isModalOpen) return;
+      final hasNext = _queue.length > 1;
+      switch (cmd) {
+        case GamepadCommand.prevTab: // L1 / LB -> Canal ou Episódio Anterior
+          if (hasNext) _switchToIndex(_queueIndex - 1);
+        case GamepadCommand.nextTab: // R1 / RB -> Próximo Canal ou Episódio
+          if (hasNext) _switchToIndex(_queueIndex + 1);
+        case GamepadCommand.rewind: // L2 / LT -> Voltar 10s (VOD e Live Timeshift)
+          _engine.seekRelative(const Duration(seconds: -10));
+          _bumpHud();
+        case GamepadCommand.fastForward: // R2 / RT -> Avançar 10s (VOD e Live Timeshift)
+          _engine.seekRelative(const Duration(seconds: 10));
+          _bumpHud();
+        case GamepadCommand.options: // △ / Y -> Zapping / Grupos
+          _toggleZapping();
+        case GamepadCommand.search: // □ / X -> Faixas de Áudio
+          _showTrackSelector(isAudio: true);
+        case GamepadCommand.menu: // Options / Start -> Informações Técnicas
+          setState(() => _showTechHud = !_showTechHud);
+          _bumpHud();
+        default:
+          break;
+      }
+    }));
   }
 
   Future<void> _bootPlayer(PlayerAudioVideoSettings settings) async {
@@ -230,6 +256,24 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     setState(() => _showHud = false);
     _playerKeyFocusNode.requestFocus();
   }
+
+  Future<void> _cycleTruMotion() async {
+    const modes = ['off', 'cinema', 'smooth', 'vivid120'];
+    final av = ref.read(appStateProvider).avSettings;
+    final next = modes[(modes.indexOf(av.truMotionMode) + 1) % modes.length];
+    final updated = av.copyWith(truMotionMode: next);
+    await ref.read(appStateProvider.notifier).updateAvSettings(updated);
+    await _engine.applySettings(updated);
+    _scheduleHudAutoHide();
+    if (mounted) setState(() {});
+  }
+
+  String _truMotionLabel(String mode) => switch (mode) {
+        'cinema' => 'TruMotion Cinema',
+        'smooth' => 'TruMotion Fluido',
+        'vivid120' => 'TruMotion 120Hz',
+        _ => 'TruMotion Off',
+      };
 
   Future<void> _toggleFullscreen() async {
     if (!Platform.isWindows) return;
@@ -1390,6 +1434,16 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                                   ? AppleTvColors.atmosPurple
                                   : const Color(0xFF30D158),
                             ),
+                            if (ref.watch(appStateProvider).avSettings.truMotionMode != 'off') ...[
+                              const _TelemetryDivider(),
+                              _TelemetryBadge(
+                                icon: Icons.motion_photos_on_rounded,
+                                text: _truMotionLabel(
+                                  ref.watch(appStateProvider).avSettings.truMotionMode,
+                                ),
+                                accent: AppleTvColors.hdrCyan,
+                              ),
+                            ],
                             const _TelemetryDivider(),
                             Text(
                               timeFmt.format(now),
@@ -1866,6 +1920,18 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                               ),
                               const SizedBox(width: 8),
                             ],
+                            _OsdActionButton(
+                              icon: Icons.motion_photos_on_rounded,
+                              label: _truMotionLabel(
+                                ref.watch(appStateProvider).avSettings.truMotionMode,
+                              ),
+                              accent: ref.watch(appStateProvider).avSettings.truMotionMode != 'off'
+                                  ? AppleTvColors.hdrCyan
+                                  : null,
+                              onActivate: _cycleTruMotion,
+                              onFocus: _scheduleHudAutoHide,
+                            ),
+                            const SizedBox(width: 8),
                             _OsdActionButton(
                               icon: Icons.aspect_ratio_rounded,
                               label: _aspectMode == 0 ? 'Ajustar' : 'Zoom',

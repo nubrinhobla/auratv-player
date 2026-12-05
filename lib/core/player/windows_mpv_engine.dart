@@ -123,6 +123,32 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       await _safeSetMpvProperty('cache-on-disk', 'no');
     }
     await _safeSetMpvProperty('network-timeout', '15');
+
+    // AuraMotion / TruMotion (Interpolação Temporal GPU estilo LG TruMotion 120Hz)
+    switch (settings.truMotionMode) {
+      case 'cinema':
+        await _safeSetMpvProperty('video-sync', 'display-resample');
+        await _safeSetMpvProperty('interpolation', 'yes');
+        await _safeSetMpvProperty('tscale', 'oversample');
+        await _safeSetMpvProperty('tscale-clamp', '0.0');
+        await _safeSetMpvProperty('video-sync-max-video-change', '5');
+      case 'smooth':
+        await _safeSetMpvProperty('video-sync', 'display-resample');
+        await _safeSetMpvProperty('interpolation', 'yes');
+        await _safeSetMpvProperty('tscale', 'mitchell');
+        await _safeSetMpvProperty('tscale-clamp', '0.0');
+        await _safeSetMpvProperty('video-sync-max-video-change', '5');
+      case 'vivid120':
+        await _safeSetMpvProperty('video-sync', 'display-resample');
+        await _safeSetMpvProperty('interpolation', 'yes');
+        await _safeSetMpvProperty('tscale', 'catmull_rom');
+        await _safeSetMpvProperty('tscale-clamp', '0.0');
+        await _safeSetMpvProperty('interpolation-preserve', 'yes');
+        await _safeSetMpvProperty('video-sync-max-video-change', '5');
+      default:
+        await _safeSetMpvProperty('interpolation', 'no');
+        await _safeSetMpvProperty('video-sync', 'audio');
+    }
   }
 
   void _bindListeners() {

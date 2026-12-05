@@ -1,4 +1,3 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +8,11 @@ import '../widgets/cast_carousel.dart';
 import '../widgets/tv_focusable.dart';
 import 'cinema_player_screen.dart';
 
+/// Tela de Detalhes de Séries (Print 2):
+/// - Botão Favoritar / Nos Favoritos
+/// - Seletor de outras versões da mesma série presentes na lista IPTV (ex: Dublado, Legendado, 4K)
+/// - Episódios em LISTA HORIZONTAL (Thumb 16:9 à esquerda + Título, Duração e Sinopse à direita)
+/// - Carrossel clicável de fotos dos atores no rodapé
 class SeriesDetailScreen extends ConsumerStatefulWidget {
   final SeriesShow show;
 
@@ -30,6 +34,18 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
     _show = widget.show;
     if (_show.seasons.isEmpty && _show.xtreamSeriesId != null) {
       _loadSeasons();
+    }
+  }
+
+  Future<void> _switchVariant(SeriesShow variant) async {
+    if (variant.id == _show.id) return;
+    setState(() {
+      _show = variant;
+      _selectedSeasonIdx = 0;
+      _loadError = null;
+    });
+    if (_show.seasons.isEmpty && _show.xtreamSeriesId != null) {
+      await _loadSeasons();
     }
   }
 
@@ -80,6 +96,9 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final appState = ref.watch(appStateProvider);
+    final variants = ref.read(appStateProvider.notifier).findSeriesVariants(widget.show);
+    final isFav = appState.activeUser.favoriteIds.contains(_show.id);
     final seasons = _show.seasons;
     final activeSeason = seasons.isNotEmpty
         ? seasons[_selectedSeasonIdx.clamp(0, seasons.length - 1)]
@@ -98,7 +117,7 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
           slivers: [
             SliverToBoxAdapter(
               child: SizedBox(
-                height: 470,
+                height: 440,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
@@ -122,7 +141,7 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                       ),
                     ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(48, 32, 48, 30),
+                      padding: const EdgeInsets.fromLTRB(44, 24, 44, 22),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -131,7 +150,7 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                             focusScale: 1.05,
                             onActivate: () => Navigator.of(context).pop(),
                             builder: (_, focused) => Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                               decoration: BoxDecoration(
                                 color: focused ? const Color(0xFFF5F5F7) : Colors.white12,
                                 borderRadius: BorderRadius.circular(12),
@@ -141,7 +160,7 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                                 children: [
                                   Icon(
                                     Icons.arrow_back_rounded,
-                                    size: 20,
+                                    size: 19,
                                     color: focused ? const Color(0xFF111114) : Colors.white,
                                   ),
                                   const SizedBox(width: 8),
@@ -160,19 +179,28 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                           Wrap(
                             spacing: 8,
                             children: [
+                              _MetaPill(_show.groupTitle),
                               if (_show.year != null && _show.year!.isNotEmpty)
                                 _MetaPill(_show.year!),
                               _MetaPill('${seasons.length} Temporada(s)'),
                               ..._show.qualityBadges.map(_MetaPill.new),
                             ],
                           ),
-                          const SizedBox(height: 12),
-                          Text(_show.title, style: Theme.of(context).textTheme.displayMedium),
+                          const SizedBox(height: 10),
+                          Text(
+                            _show.title,
+                            style: const TextStyle(
+                              fontSize: 34,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.9,
+                              color: Colors.white,
+                            ),
+                          ),
                           const SizedBox(height: 10),
                           ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 780),
                             child: Container(
-                              padding: const EdgeInsets.all(14),
+                              padding: const EdgeInsets.all(13),
                               decoration: BoxDecoration(
                                 color: const Color(0x22FFFFFF),
                                 borderRadius: BorderRadius.circular(14),
@@ -184,22 +212,22 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                                   const Text(
                                     'SINOPSE',
                                     style: TextStyle(
-                                      fontSize: 11,
+                                      fontSize: 10.5,
                                       fontWeight: FontWeight.w800,
                                       letterSpacing: 0.9,
                                       color: AppleTvColors.hdrCyan,
                                     ),
                                   ),
-                                  const SizedBox(height: 6),
+                                  const SizedBox(height: 5),
                                   Text(
                                     (_show.synopsis != null && _show.synopsis!.trim().isNotEmpty)
                                         ? _show.synopsis!
                                         : 'Sinopse não informada pelo provedor IPTV para esta série.',
-                                    maxLines: 5,
+                                    maxLines: 4,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
-                                      fontSize: 14,
-                                      height: 1.45,
+                                      fontSize: 13.5,
+                                      height: 1.42,
                                       color: Color(0xE6FFFFFF),
                                     ),
                                   ),
@@ -207,25 +235,61 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                               ),
                             ),
                           ),
-                          const SizedBox(height: 22),
-                          if (activeSeason != null && activeSeason.episodes.isNotEmpty)
-                            FilledButton.icon(
-                              autofocus: true,
-                              onPressed: () => _playEpisode(activeSeason, 0),
-                              style: FilledButton.styleFrom(
-                                backgroundColor: const Color(0xFFF5F5F7),
-                                foregroundColor: const Color(0xFF111114),
-                                padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(13),
+                          const SizedBox(height: 16),
+                          // Ações principais: Assistir + Favoritar (igual aos Filmes!)
+                          Row(
+                            children: [
+                              if (activeSeason != null && activeSeason.episodes.isNotEmpty) ...[
+                                FilledButton.icon(
+                                  autofocus: true,
+                                  onPressed: () => _playEpisode(activeSeason, 0),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFFF5F5F7),
+                                    foregroundColor: const Color(0xFF111114),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 24,
+                                      vertical: 14,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.play_arrow_rounded, size: 22),
+                                  label: Text(
+                                    'Assistir T${activeSeason.seasonNumber} E${activeSeason.episodes.first.episodeNumber}',
+                                    style: const TextStyle(fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                              ],
+                              OutlinedButton.icon(
+                                onPressed: () => ref
+                                    .read(appStateProvider.notifier)
+                                    .toggleFavorite(_show.id),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.white,
+                                  side: BorderSide(
+                                    color: isFav ? AppleTvColors.liveRed : Colors.white30,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 20,
+                                    vertical: 14,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                                icon: Icon(
+                                  isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                                  color: isFav ? AppleTvColors.liveRed : Colors.white,
+                                ),
+                                label: Text(
+                                  isFav ? 'Nos Favoritos' : 'Favoritar',
+                                  style: const TextStyle(fontWeight: FontWeight.w600),
                                 ),
                               ),
-                              icon: const Icon(Icons.play_arrow_rounded, size: 24),
-                              label: Text(
-                                'Assistir T${activeSeason.seasonNumber} E${activeSeason.episodes.first.episodeNumber}',
-                                style: const TextStyle(fontWeight: FontWeight.w700),
-                              ),
-                            ),
+                            ],
+                          ),
                         ],
                       ),
                     ),
@@ -233,6 +297,86 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                 ),
               ),
             ),
+
+            // OUTRAS VERSÕES DA MESMA SÉRIE NA LISTA IPTV (Dublado / Legendado / 4K)
+            if (variants.length > 1)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(44, 6, 44, 18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Outras versões disponíveis na sua lista (${variants.length})',
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFFF5F5F7),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          for (final v in variants)
+                            TvFocusable(
+                              borderRadius: 12,
+                              focusScale: 1.04,
+                              onActivate: () => _switchVariant(v),
+                              builder: (_, focused) {
+                                final active = v.id == _show.id || focused;
+                                return AnimatedContainer(
+                                  duration: const Duration(milliseconds: 140),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: active
+                                        ? const Color(0xFFF5F5F7)
+                                        : const Color(0xFF1A1C24),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: active ? Colors.white : const Color(0x26FFFFFF),
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        v.title,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: active
+                                              ? const Color(0xFF111114)
+                                              : Colors.white,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        v.groupTitle,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: active
+                                              ? const Color(0x99111114)
+                                              : Colors.white60,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
             if (_loading)
               const SliverFillRemaining(
                 child: Center(
@@ -270,78 +414,77 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                 ),
               )
             else ...[
+              // Seletor de Temporadas
               SliverToBoxAdapter(
-                child: FocusTraversalGroup(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(48, 8, 48, 20),
-                    child: Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: [
-                        for (int i = 0; i < seasons.length; i++)
-                          TvFocusable(
-                            borderRadius: 12,
-                            focusScale: 1.05,
-                            onActivate: () => setState(() => _selectedSeasonIdx = i),
-                            builder: (_, focused) {
-                              final active = i == _selectedSeasonIdx || focused;
-                              return AnimatedContainer(
-                                duration: const Duration(milliseconds: 150),
-                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                                decoration: BoxDecoration(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(44, 4, 44, 16),
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      for (int i = 0; i < seasons.length; i++)
+                        TvFocusable(
+                          borderRadius: 12,
+                          focusScale: 1.05,
+                          onActivate: () => setState(() => _selectedSeasonIdx = i),
+                          builder: (_, focused) {
+                            final active = i == _selectedSeasonIdx || focused;
+                            return AnimatedContainer(
+                              duration: const Duration(milliseconds: 140),
+                              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
+                              decoration: BoxDecoration(
+                                color: active
+                                    ? const Color(0xFFF5F5F7)
+                                    : AppleTvColors.elevatedCard,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: active ? Colors.white : AppleTvColors.glassBorder,
+                                ),
+                              ),
+                              child: Text(
+                                '${seasons[i].title} (${seasons[i].episodes.length})',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
                                   color: active
-                                      ? const Color(0xFFF5F5F7)
-                                      : AppleTvColors.elevatedCard,
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(
-                                    color: active ? Colors.white : AppleTvColors.glassBorder,
-                                  ),
+                                      ? const Color(0xFF111114)
+                                      : AppleTvColors.textSecondary,
                                 ),
-                                child: Text(
-                                  '${seasons[i].title} (${seasons[i].episodes.length})',
-                                  style: TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: active
-                                        ? const Color(0xFF111114)
-                                        : AppleTvColors.textSecondary,
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                      ],
-                    ),
+                              ),
+                            );
+                          },
+                        ),
+                    ],
                   ),
                 ),
               ),
+
+              // EPISÓDIOS EM FORMA DE LISTA (Thumb à esquerda + Dados e Sinopse à direita!)
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(48, 0, 48, 56),
-                sliver: SliverGrid(
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 360,
-                    mainAxisExtent: 284,
-                    crossAxisSpacing: 22,
-                    mainAxisSpacing: 22,
-                  ),
+                padding: const EdgeInsets.fromLTRB(44, 0, 44, 36),
+                sliver: SliverList(
                   delegate: SliverChildBuilderDelegate(
                     (ctx, idx) {
                       final ep = activeSeason!.episodes[idx];
-                      return _EpisodeCard(
-                        episode: ep,
-                        fallbackThumbUrl: _show.backdropUrl ?? _show.posterUrl,
-                        fallbackSynopsis: _show.synopsis,
-                        onTap: () => _playEpisode(activeSeason, idx),
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _EpisodeListTile(
+                          episode: ep,
+                          fallbackThumbUrl: _show.backdropUrl ?? _show.posterUrl,
+                          fallbackSynopsis: _show.synopsis,
+                          onTap: () => _playEpisode(activeSeason, idx),
+                        ),
                       );
                     },
                     childCount: activeSeason?.episodes.length ?? 0,
                   ),
                 ),
               ),
+
               if (_show.castNames.isNotEmpty)
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(48, 0, 48, 56),
+                    padding: const EdgeInsets.fromLTRB(44, 0, 44, 56),
                     child: CastCarousel(castNames: _show.castNames),
                   ),
                 ),
@@ -353,13 +496,15 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
   }
 }
 
-class _EpisodeCard extends StatelessWidget {
+/// Linha de episódio estilo Apple TV+ / Netflix:
+/// Thumb 16:9 à esquerda + Número, Título, Duração e Sinopse à direita!
+class _EpisodeListTile extends StatelessWidget {
   final SeriesEpisode episode;
   final String? fallbackThumbUrl;
   final String? fallbackSynopsis;
   final VoidCallback onTap;
 
-  const _EpisodeCard({
+  const _EpisodeListTile({
     required this.episode,
     required this.onTap,
     this.fallbackThumbUrl,
@@ -378,27 +523,29 @@ class _EpisodeCard extends StatelessWidget {
             : 'Sinopse do episódio não informada pelo provedor IPTV.');
 
     return TvFocusable(
-      borderRadius: 18,
-      focusScale: 1.045,
+      borderRadius: 16,
+      focusScale: 1.018,
       onActivate: onTap,
-      builder: (_, focused) => ClipRRect(
-        borderRadius: BorderRadius.circular(18),
-        child: Container(
-          decoration: BoxDecoration(
-            color: focused ? const Color(0xFF232735) : AppleTvColors.elevatedCard,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: focused ? Colors.white : AppleTvColors.glassBorder,
-              width: focused ? 2.0 : 1.0,
-            ),
+      builder: (_, focused) => AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: focused ? const Color(0xFF232735) : AppleTvColors.elevatedCard,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: focused ? Colors.white : AppleTvColors.glassBorder,
+            width: focused ? 2.0 : 1.0,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Thumbnail 16:9 do episódio com badge EPISÓDIO + duração + botão Play no foco
-              SizedBox(
-                height: 150,
-                width: double.infinity,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            // THUMB 16:9 À ESQUERDA
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: SizedBox(
+                width: 214,
+                height: 120,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
@@ -416,8 +563,11 @@ class _EpisodeCard extends StatelessWidget {
                         thumb,
                         fit: BoxFit.cover,
                         errorBuilder: (_, __, ___) => const Center(
-                          child: Icon(Icons.play_circle_outline_rounded,
-                              size: 42, color: Colors.white24),
+                          child: Icon(
+                            Icons.play_circle_outline_rounded,
+                            size: 38,
+                            color: Colors.white24,
+                          ),
                         ),
                       ),
                     Container(
@@ -425,25 +575,21 @@ class _EpisodeCard extends StatelessWidget {
                         gradient: LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
-                          colors: [
-                            Color(0x66000000),
-                            Colors.transparent,
-                            Color(0xB8000000),
-                          ],
+                          colors: [Color(0x44000000), Colors.transparent, Color(0x88000000)],
                         ),
                       ),
                     ),
                     Positioned(
-                      top: 10,
-                      left: 10,
+                      top: 8,
+                      left: 8,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                         decoration: BoxDecoration(
                           color: AppleTvColors.accentBlue.withOpacity(0.92),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
-                          'EPISÓDIO ${episode.episodeNumber}',
+                          'EP ${episode.episodeNumber}',
                           style: const TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w800,
@@ -454,8 +600,8 @@ class _EpisodeCard extends StatelessWidget {
                     ),
                     if (episode.durationLabel != null)
                       Positioned(
-                        top: 10,
-                        right: 10,
+                        bottom: 8,
+                        right: 8,
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                           decoration: BoxDecoration(
@@ -475,14 +621,14 @@ class _EpisodeCard extends StatelessWidget {
                     if (focused)
                       Center(
                         child: Container(
-                          padding: const EdgeInsets.all(10),
+                          padding: const EdgeInsets.all(8),
                           decoration: const BoxDecoration(
                             color: Color(0xE6FFFFFF),
                             shape: BoxShape.circle,
                           ),
                           child: const Icon(
                             Icons.play_arrow_rounded,
-                            size: 28,
+                            size: 24,
                             color: Color(0xFF111114),
                           ),
                         ),
@@ -490,41 +636,67 @@ class _EpisodeCard extends StatelessWidget {
                   ],
                 ),
               ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            ),
+            const SizedBox(width: 18),
+            // DADOS DO EPISÓDIO + SINOPSE À DIREITA
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
                     children: [
                       Text(
-                        episode.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        'Temporada ${episode.seasonNumber} • Episódio ${episode.episodeNumber}',
                         style: const TextStyle(
-                          fontSize: 15,
+                          fontSize: 11.5,
                           fontWeight: FontWeight.w700,
-                          color: AppleTvColors.textPrimary,
+                          color: AppleTvColors.hdrCyan,
                         ),
                       ),
-                      const SizedBox(height: 5),
-                      Expanded(
-                        child: Text(
-                          plot,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
+                      if (episode.durationLabel != null) ...[
+                        const SizedBox(width: 10),
+                        Text(
+                          '•  ${episode.durationLabel!}',
                           style: const TextStyle(
-                            fontSize: 12,
-                            height: 1.35,
-                            color: AppleTvColors.textSecondary,
+                            fontSize: 11.5,
+                            color: AppleTvColors.textMuted,
                           ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
-                ),
+                  const SizedBox(height: 5),
+                  Text(
+                    episode.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: AppleTvColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    plot,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      height: 1.4,
+                      color: AppleTvColors.textSecondary,
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 12),
+            Icon(
+              Icons.play_circle_fill_rounded,
+              size: 32,
+              color: focused ? Colors.white : Colors.white24,
+            ),
+          ],
         ),
       ),
     );

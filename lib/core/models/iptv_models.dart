@@ -307,6 +307,7 @@ class PlayerAudioVideoSettings {
   final bool enableLiveTimeshift; // Gravação automática em buffer para pausar/voltar TV ao vivo
   final String autoUpdateInterval; // 'manual', 'daily', 'weekly', 'monthly'
   final bool bigPictureMode; // Modo TV / Big Picture (tela cheia sem mouse)
+  final String truMotionMode; // 'off', 'cinema', 'smooth', 'vivid120'
 
   const PlayerAudioVideoSettings({
     this.audioPassthrough = false,
@@ -319,6 +320,7 @@ class PlayerAudioVideoSettings {
     this.enableLiveTimeshift = true,
     this.autoUpdateInterval = 'manual',
     this.bigPictureMode = false,
+    this.truMotionMode = 'off',
   });
 
   PlayerAudioVideoSettings copyWith({
@@ -332,6 +334,7 @@ class PlayerAudioVideoSettings {
     bool? enableLiveTimeshift,
     String? autoUpdateInterval,
     bool? bigPictureMode,
+    String? truMotionMode,
   }) =>
       PlayerAudioVideoSettings(
         audioPassthrough: audioPassthrough ?? this.audioPassthrough,
@@ -347,6 +350,7 @@ class PlayerAudioVideoSettings {
         enableLiveTimeshift: enableLiveTimeshift ?? this.enableLiveTimeshift,
         autoUpdateInterval: autoUpdateInterval ?? this.autoUpdateInterval,
         bigPictureMode: bigPictureMode ?? this.bigPictureMode,
+        truMotionMode: truMotionMode ?? this.truMotionMode,
       );
 
   Map<String, dynamic> toJson() => {
@@ -360,6 +364,7 @@ class PlayerAudioVideoSettings {
         'enableLiveTimeshift': enableLiveTimeshift,
         'autoUpdateInterval': autoUpdateInterval,
         'bigPictureMode': bigPictureMode,
+        'truMotionMode': truMotionMode,
       };
 
   factory PlayerAudioVideoSettings.fromJson(Map<String, dynamic> json) =>
@@ -375,6 +380,7 @@ class PlayerAudioVideoSettings {
         enableLiveTimeshift: json['enableLiveTimeshift'] as bool? ?? true,
         autoUpdateInterval: json['autoUpdateInterval'] as String? ?? 'manual',
         bigPictureMode: json['bigPictureMode'] as bool? ?? false,
+        truMotionMode: json['truMotionMode'] as String? ?? 'off',
       );
 }
 

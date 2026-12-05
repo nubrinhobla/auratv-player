@@ -34,6 +34,10 @@ class HomeShell extends ConsumerStatefulWidget {
 
 class _HomeShellState extends ConsumerState<HomeShell> {
   int _tabIndex = 0;
+  final List<int> _tabHistory = [0];
+  DateTime? _lastBackPressAt;
+  Timer? _statusDismissTimer;
+  String? _lastScheduledStatus;
   int _heroIndex = 0;
   bool _sidebarOpen = true;
   final FocusNode _homeFocusNode = FocusNode();
@@ -54,7 +58,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         setState(() => _tabIndex = (_tabIndex - 1 + _navItems.length) % _navItems.length);
       } else if (cmd == GamepadCommand.search) {
         _openSearch();
-      } else if (cmd == GamepadCommand.menu) {
+      } else if (cmd == GamepadCommand.menu || cmd == GamepadCommand.options) {
         setState(() => _sidebarOpen = true);
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) SpatialFocusHelper.focusSidebar(_sidebarActiveFocusNode, null);
@@ -83,8 +87,68 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     _sidebarActiveFocusNode.dispose();
     _homeFirstContentFocusNode.dispose();
     _gpSub?.cancel();
+    _statusDismissTimer?.cancel();
     _contentPanelNode.dispose();
     super.dispose();
+  }
+
+  void _navigateToTab(int nextTab, {String? initialGroup}) {
+    setState(() {
+      if (_tabIndex != nextTab) {
+        _tabHistory.add(nextTab);
+      }
+      _tabIndex = nextTab;
+      _heroIndex = 0;
+      _selectedCategory = 'Todas';
+      _initialCategoryGroup = initialGroup;
+    });
+  }
+
+  void _handleSystemBack() {
+    // 1. Volta página por página pelo histórico de abas até chegar na Tela Inicial
+    if (_tabIndex != 0) {
+      setState(() {
+        if (_tabHistory.length > 1) {
+          _tabHistory.removeLast();
+          _tabIndex = _tabHistory.last;
+        } else {
+          _tabIndex = 0;
+        }
+        _initialCategoryGroup = null;
+        _sidebarOpen = true;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) SpatialFocusHelper.focusSidebar(_sidebarActiveFocusNode, null);
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+      return;
+    }
+
+    // 2. Na Tela Inicial: se barra lateral estiver recolhida, abre primeiro
+    if (!_sidebarOpen) {
+      setState(() => _sidebarOpen = true);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) SpatialFocusHelper.focusSidebar(_sidebarActiveFocusNode, null);
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+      return;
+    }
+
+    // 3. Na Tela Inicial: exige apertar Voltar 2 vezes seguidas para fechar o aplicativo!
+    final now = DateTime.now();
+    if (_lastBackPressAt != null && now.difference(_lastBackPressAt!).inMilliseconds < 2500) {
+      SystemNavigator.pop();
+      return;
+    }
+    _lastBackPressAt = now;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        duration: Duration(milliseconds: 2200),
+        behavior: SnackBarBehavior.floating,
+        content: Text('Pressione Voltar novamente para sair do AuraTV'),
+      ),
+    );
   }
 
   void _openPlayer(IptvItem item) {
@@ -431,21 +495,38 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   Widget build(BuildContext context) {
     final appState = ref.watch(appStateProvider);
 
-    return KeyboardListener(
+    // Print 1: fecha automaticamente o balão de status (ex: EPG atualizado) após 1 segundo!
+    final msg = appState.statusMessage;
+    if (!appState.isLoading && msg != null && msg.isNotEmpty && msg != _lastScheduledStatus) {
+      _lastScheduledStatus = msg;
+      _statusDismissTimer?.cancel();
+      final isErr = msg.startsWith('Erro');
+      _statusDismissTimer = Timer(Duration(seconds: isErr ? 4 : 1), () {
+        if (mounted) {
+          _lastScheduledStatus = null;
+          ref.read(appStateProvider.notifier).clearStatusMessage();
+        }
+      });
+    } else if (msg == null || msg.isEmpty) {
+      _lastScheduledStatus = null;
+    }
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleSystemBack();
+      },
+      child: KeyboardListener(
       focusNode: _homeFocusNode,
       onKeyEvent: (e) {
         if (e is! KeyDownEvent) return;
         final k = e.logicalKey;
         if (k == LogicalKeyboardKey.tab) {
           setState(() => _sidebarOpen = !_sidebarOpen);
-        } else if ((k == LogicalKeyboardKey.escape ||
-                k == LogicalKeyboardKey.goBack ||
-                k == LogicalKeyboardKey.gameButtonB) &&
-            _tabIndex >= 4) {
-          setState(() {
-            _sidebarOpen = true;
-            _tabIndex = 0;
-          });
+        } else if (k == LogicalKeyboardKey.escape ||
+            k == LogicalKeyboardKey.goBack ||
+            k == LogicalKeyboardKey.gameButtonB) {
+          _handleSystemBack();
         }
       },
       child: Scaffold(
@@ -568,14 +649,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 child: AppleTvSidebar(
                   items: _navItems,
                   selectedIndex: _tabIndex,
-                  onSelected: (i) {
-                    setState(() {
-                      _tabIndex = i;
-                      _heroIndex = 0;
-                      _selectedCategory = 'Todas';
-                      _initialCategoryGroup = null;
-                    });
-                  },
+                  onSelected: (i) => _navigateToTab(i),
                   activeUser: appState.activeUser,
                   playlists: appState.profiles,
                   onOpenProfiles: _openProfiles,
@@ -667,6 +741,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -1360,6 +1435,20 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 title: 'Gravação Automática ao Vivo (Timeshift — pausar e voltar canais)',
                 value: s.enableLiveTimeshift,
                 onChanged: (v) => notifier.updateAvSettings(s.copyWith(enableLiveTimeshift: v)),
+              ),
+              _AppleSettingRow(
+                title: 'TruMotion / Fluidez 120Hz (Interpolação GPU)',
+                valueText: switch (s.truMotionMode) {
+                  'cinema' => 'Cinema (Anti-Judder)',
+                  'smooth' => 'Fluido (TruMotion)',
+                  'vivid120' => 'Máximo (120Hz)',
+                  _ => 'Desativado',
+                },
+                onTap: () {
+                  const modes = ['off', 'cinema', 'smooth', 'vivid120'];
+                  final next = modes[(modes.indexOf(s.truMotionMode) + 1) % modes.length];
+                  notifier.updateAvSettings(s.copyWith(truMotionMode: next));
+                },
               ),
               _AppleSettingSwitchRow(
                 title: 'Decodificação por Hardware (GPU 4K/HDR)',

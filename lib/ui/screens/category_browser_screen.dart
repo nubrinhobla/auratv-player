@@ -64,6 +64,8 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
   static const _kFavorites = '__favorites__';
   static const _kRecent = '__recent__';
   static const _kAll = '__all__';
+  static const _kRecentlyAdded = '__recently_added__';
+  static const _kReleases = '__releases__';
 
   String _selectedGroupKey = _kAll;
   String _searchText = '';
@@ -477,6 +479,14 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
   }) {
     final allSeries = appState.visibleSeries;
     final favSeries = allSeries.where((s) => favSet.contains(s.id)).toList();
+    final recentlyAddedSeries = ([...allSeries]
+          ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp)))
+        .take(150)
+        .toList();
+    final releaseSeriesList = allSeries
+        .where((s) => _isReleasesGroup('${s.groupTitle} ${s.title} ${s.year ?? ''}'))
+        .toList()
+      ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
     final recentSeries = allSeries.where((s) {
       if (hist.containsKey(s.id)) return true;
       return s.seasons.any((se) => se.episodes.any((ep) => hist.containsKey(ep.id)));
@@ -505,6 +515,18 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
         count: recentSeries.length,
       ),
       _CategoryGroupEntry(
+        key: _kRecentlyAdded,
+        label: 'Adicionadas Recentemente',
+        icon: Icons.new_releases_rounded,
+        count: recentlyAddedSeries.length,
+      ),
+      _CategoryGroupEntry(
+        key: _kReleases,
+        label: 'Lançamentos',
+        icon: Icons.auto_awesome_rounded,
+        count: releaseSeriesList.length,
+      ),
+      _CategoryGroupEntry(
         key: _kAll,
         label: 'Todas as Séries',
         icon: Icons.tv_rounded,
@@ -528,6 +550,10 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
       activeList = favSeries;
     } else if (_selectedGroupKey == _kRecent) {
       activeList = recentSeries;
+    } else if (_selectedGroupKey == _kRecentlyAdded) {
+      activeList = recentlyAddedSeries;
+    } else if (_selectedGroupKey == _kReleases) {
+      activeList = releaseSeriesList;
     } else if (_selectedGroupKey == _kAll) {
       activeList = allSeries;
     } else {

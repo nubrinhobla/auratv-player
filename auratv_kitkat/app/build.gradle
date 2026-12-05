@@ -1,0 +1,28 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.auratv.kitkat'
+    compileSdk 33
+
+    defaultConfig {
+        applicationId "com.auratv.kitkat"
+        minSdk 19
+        targetSdk 28
+        versionCode 1
+        versionName "2.6.0-KitKat"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}

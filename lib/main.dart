@@ -55,7 +55,7 @@ class _AuraTvAppState extends ConsumerState<AuraTvApp> {
   @override
   void initState() {
     super.initState();
-    _gpSub = ref.read(consoleInputProvider.notifier).commands.listen(_dispatchGamepadCommand);
+// Direcionais, Confirmar (✕/A) e Voltar (○/B) já entram como eventos nativos do Windows via keybd_event!
     HardwareKeyboard.instance.addHandler(_onGlobalKeyEvent);
   }
 
