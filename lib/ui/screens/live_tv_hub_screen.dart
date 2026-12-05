@@ -32,7 +32,7 @@ class _LiveGroupEntry {
 /// - Barra 2 (Centro): Abre ao clicar/selecionar um grupo, exibindo os canais do grupo
 /// - Painel 3 (Direita): Miniatura ao vivo (topo) exibindo o canal selecionado + EPG em lista (Agora + Próximos programas)
 class LiveTvHubScreen extends ConsumerStatefulWidget {
-  final void Function(IptvItem channel, List&lt;IptvItem&gt; groupChannels) onOpenFullscreen;
+  final void Function(IptvItem channel, List<IptvItem> groupChannels) onOpenFullscreen;
   final VoidCallback onBackToMainMenu;
   final String? initialGroupKey;
 
@@ -44,10 +44,10 @@ class LiveTvHubScreen extends ConsumerStatefulWidget {
   });
 
   @override
-  ConsumerState&lt;LiveTvHubScreen&gt; createState() => _LiveTvHubScreenState();
+  ConsumerState<LiveTvHubScreen> createState() => _LiveTvHubScreenState();
 }
 
-class _LiveTvHubScreenState extends ConsumerState&lt;LiveTvHubScreen&gt; {
+class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
   static const _kFavorites = '__favorites__';
   static const _kRecent = '__recent__';
   static const _kHistory = '__history__';
@@ -84,7 +84,7 @@ class _LiveTvHubScreenState extends ConsumerState&lt;LiveTvHubScreen&gt; {
     });
   }
 
-  Future&lt;void&gt; _stopAndDisposePreview() async {
+  Future<void> _stopAndDisposePreview() async {
     _previewDebounce?.cancel();
     final eng = _previewEngine;
     _previewEngine = null;
@@ -97,7 +97,7 @@ class _LiveTvHubScreenState extends ConsumerState&lt;LiveTvHubScreen&gt; {
     }
   }
 
-  Future&lt;void&gt; _tunePreviewChannel(IptvItem channel) async {
+  Future<void> _tunePreviewChannel(IptvItem channel) async {
     if (_disposed) return;
     if (_previewChannel?.id == channel.id && _previewEngine != null) return;
 
@@ -141,7 +141,7 @@ class _LiveTvHubScreenState extends ConsumerState&lt;LiveTvHubScreen&gt; {
     });
   }
 
-  Future&lt;void&gt; _openFullscreenNow(IptvItem channel, List&lt;IptvItem&gt; groupChannels) async {
+  Future<void> _openFullscreenNow(IptvItem channel, List<IptvItem> groupChannels) async {
     ref.read(appStateProvider.notifier).recordWatchProgress(
           itemId: channel.id,
           positionMs: 1000,
@@ -154,7 +154,7 @@ class _LiveTvHubScreenState extends ConsumerState&lt;LiveTvHubScreen&gt; {
     }
   }
 
-  void _selectGroup(String key, List&lt;IptvItem&gt; groupChannels) {
+  void _selectGroup(String key, List<IptvItem> groupChannels) {
     final changed = _selectedGroupKey != key;
     if (changed) {
       setState(() {
@@ -851,8 +851,8 @@ class _LiveTvHubScreenState extends ConsumerState&lt;LiveTvHubScreen&gt; {
 
   Widget _buildRightPreviewAndEpg({
     required IptvItem channel,
-    required List&lt;IptvItem&gt; groupChannels,
-    required Map<String, List&lt;EpgProgram&gt;> epg,
+    required List<IptvItem> groupChannels,
+    required Map<String, List<EpgProgram>> epg,
     required DateTime now,
     required DateFormat timeFmt,
     required bool isFavorite,
