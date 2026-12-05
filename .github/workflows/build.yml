@@ -1,85 +1,280 @@
-name: Build AuraTV (Windows x64 & Android TV 14 PC/Box)
+name: Build AuraTV (Android TV 14, Windows x64 & KitKat 4.4)
+
+
 
 on:
+
   push:
+
     branches: [ main, master ]
+
   workflow_dispatch:
 
+
+
 jobs:
+
   build_android_tv_14:
+
     name: Build Android TV 14 APKs (Pure x86_64 PC + ARM64 + ARM)
+
     runs-on: ubuntu-latest
+
     env:
+
       GRADLE_OPTS: "-Dorg.gradle.vfs.watch=false -Xmx4g"
+
     steps:
+
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
+
         with:
+
           distribution: 'temurin'
+
           java-version: '17'
+
       - uses: subosito/flutter-action@v2
+
         with:
+
           channel: 'stable'
+
       - name: Bootstrap Flutter & Build Pure Split-ABI APKs
+
         run: |
+
           if [ -f "auratv/pubspec.yaml" ]; then cd auratv; fi
+
           mkdir -p /tmp/auratv_native
+
           cp android/app/src/main/AndroidManifest.xml /tmp/auratv_native/
+
           cp -r android/app/src/main/kotlin /tmp/auratv_native/
+
           rm -rf android
+
           flutter create --platforms=android --org com.auratv --project-name player .
+
           cp -f /tmp/auratv_native/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+
           rm -rf android/app/src/main/kotlin
+
           cp -r /tmp/auratv_native/kotlin android/app/src/main/kotlin
+
           echo "org.gradle.vfs.watch=false" >> android/gradle.properties
+
           python3 - << 'PYEOF'
+
           from pathlib import Path
+
           import re
 
+
+
           mf = Path("android/app/src/main/AndroidManifest.xml")
+
           mft = mf.read_text(encoding="utf-8")
+
           mft = re.sub(r'\s*android:extractNativeLibs="[^"]+"', '', mft)
+
           mf.write_text(mft, encoding="utf-8")
 
+
+
           kts = Path("android/app/build.gradle.kts")
+
           groovy = Path("android/app/build.gradle")
+
           target = kts if kts.exists() else groovy
+
           text = target.read_text(encoding="utf-8")
+
           text = re.sub(
+
               r'namespace\s*=\s*"[^"]+"',
+
               'namespace = "com.auratv.player"\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }',
+
               text,
+
               count=1,
+
           )
+
           text = re.sub(r'applicationId\s*=\s*"[^"]+"', 'applicationId = "com.auratv.player"', text)
+
           text = text.replace("minSdk = flutter.minSdkVersion", "minSdk = 24")
+
           text = text.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 24")
+
           text = text.replace("minSdk = 21", "minSdk = 24")
+
           if "isMinifyEnabled" not in text and "buildTypes {" in text:
+
               text = text.replace(
+
                   'signingConfig = signingConfigs.getByName("debug")',
+
                   'signingConfig = signingConfigs.getByName("debug")\n            isMinifyEnabled = false\n            isShrinkResources = false',
+
               )
+
           media3 = '''
+
           dependencies {
+
               implementation("androidx.core:core-ktx:1.13.1")
+
               implementation("androidx.media3:media3-exoplayer:1.5.1")
+
               implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
+
               implementation("androidx.media3:media3-exoplayer-dash:1.5.1")
+
               implementation("androidx.media3:media3-exoplayer-rtsp:1.5.1")
+
               implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
+
               implementation("androidx.media3:media3-ui:1.5.1")
+
               implementation("androidx.media3:media3-common:1.5.1")
+
           }
+
           '''
+
           target.write_text(text + "\n" + media3, encoding="utf-8")
+
           PYEOF
+
           flutter pub get
+
           flutter build apk --release --split-per-abi --target-platform android-x64,android-arm64,android-arm
+
           mkdir -p "$GITHUB_WORKSPACE/dist_android"
+
           cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-PC-x86_64.apk"
+
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-Box-ARM64.apk"
+
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-Box-ARM32.apk"
+
           echo "=== Verificando bibliotecas nativas dentro do APK PC x86_64 ==="
+
           unzip -l "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-PC-x86_64.apk" | grep "lib/.*\.so"
+
           if unzip -l "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-PC-x86_64.apk" | grep -q "arm64-v8a"; then
+
+            echo "ERRO: APK x86_64 ainda contem bibliotecas arm64-v8a!"
+
+            exit 1
+
+          fi
+
+      - uses: actions/upload-artifact@v4
+
+        with:
+
+          name: AuraTV-AndroidTV14-APKs
+
+          path: dist_android/
+
+
+
+  build_windows_x64:
+
+    name: Build Windows x64 Release
+
+    runs-on: windows-2022
+
+    steps:
+
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+
+        with:
+
+          channel: 'stable'
+
+      - name: Bootstrap Windows runner & Build Release
+
+        shell: pwsh
+
+        run: |
+
+          if (Test-Path "auratv/pubspec.yaml") { Set-Location auratv }
+
+          flutter config --enable-windows-desktop
+
+          flutter create --platforms=windows --org com.auratv --project-name auratv .
+
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          flutter pub get
+
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          flutter build windows --release
+
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "$env:GITHUB_WORKSPACE/AuraTV-Windows-x64.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+
+        with:
+
+          name: AuraTV-Windows-x64
+
+          path: AuraTV-Windows-x64.zip
+
+
+
+  build_android_kitkat_next_uhd:
+
+    name: Build Android 4.4 KitKat APK (Next UHD)
+
+    runs-on: ubuntu-latest
+
+    steps:
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+
+        with:
+
+          distribution: 'temurin'
+
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+        with:
+
+          gradle-version: '7.6.4'
+
+      - name: Build KitKat 4.4 (API 19) Release APK
+
+        run: |
+
+          if [ -d "auratv/auratv_kitkat" ]; then cd auratv/auratv_kitkat; else cd auratv_kitkat; fi
+
+          gradle assembleRelease --no-daemon
+
+          mkdir -p "$GITHUB_WORKSPACE/dist_kitkat"
+
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/dist_kitkat/AuraTV-KitKat4.4-NextUHD.apk"
+
+      - uses: actions/upload-artifact@v4
+
+        with:
+
+          name: AuraTV-KitKat4.4-NextUHD
+
+          path: dist_kitkat/
+
