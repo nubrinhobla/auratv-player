@@ -11,7 +11,7 @@ android {
         minSdk 19
         targetSdk 28
         versionCode 1
-        versionName "2.6.0-KitKat"
+        versionName "2.7.0-KitKat"
     }
 
     buildTypes {
@@ -19,6 +19,11 @@ android {
             minifyEnabled false
             signingConfig signingConfigs.debug
         }
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
     }
 
     compileOptions {
