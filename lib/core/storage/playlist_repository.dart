@@ -825,12 +825,12 @@ class AppStateNotifier extends StateNotifier<AppState> {
   /// Localiza todas as versões da mesma série em qualquer categoria da lista IPTV
   /// (ex: Dublado, Legendado [L], 4K, FHD) comparando o título normalizado.
   List<SeriesShow> findSeriesVariants(SeriesShow show) {
-    final targetKey = _normalizeMovieKey(show.title);
+    final targetKey = normalizeMovieKey(show.title);
     if (targetKey.isEmpty) return [show];
     final matches = state.visibleSeries
-        .where((s) => _normalizeMovieKey(s.title) == targetKey)
-        .toList();
-    if (!matches.any((s) => s.id == show.id)) {
+    .where((s) => normalizeMovieKey(s.title) == targetKey)
+    .toList();
+     if (!matches.any((s) => s.id == show.id)) {
       matches.insert(0, show);
     }
     return matches;
