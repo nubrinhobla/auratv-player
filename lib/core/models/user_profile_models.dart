@@ -3,22 +3,94 @@ class WatchProgress {
   final int positionMs;
   final int durationMs;
   final DateTime updatedAt;
+  final bool completed;
+  final String contentType; // 'movie', 'series', 'live'
+  final String? title;
+  final String? posterUrl;
+  final String? groupTitle;
+  final String? seriesId;
+  final String? seriesTitle;
+  final int? seasonNumber;
+  final int? episodeNumber;
+  final String? episodeTitle;
+  final String? streamUrl;
 
   const WatchProgress({
     required this.itemId,
     required this.positionMs,
     required this.durationMs,
     required this.updatedAt,
+    this.completed = false,
+    this.contentType = 'movie',
+    this.title,
+    this.posterUrl,
+    this.groupTitle,
+    this.seriesId,
+    this.seriesTitle,
+    this.seasonNumber,
+    this.episodeNumber,
+    this.episodeTitle,
+    this.streamUrl,
   });
 
   double get ratio => durationMs > 0 ? (positionMs / durationMs).clamp(0.0, 1.0) : 0.0;
-  bool get isResumable => positionMs >= 10000 && (durationMs <= 0 || ratio < 0.95);
+
+  bool get isCompleted => completed || (durationMs > 0 && ratio >= 0.94);
+
+  bool get isResumable => !isCompleted && positionMs >= 5000;
+
+  bool get isSeriesEpisode =>
+      contentType == 'series' || (seriesId != null && seriesId!.isNotEmpty);
+
+  String get formattedPosition => formatMs(positionMs);
+  String get formattedDuration => formatMs(durationMs);
+
+  String get episodeTag {
+    if (seasonNumber == null || episodeNumber == null) return '';
+    return 'T$seasonNumber E$episodeNumber';
+  }
+
+  String get remainingLabel {
+    if (isCompleted) return 'Assistido';
+    if (durationMs <= 0 || durationMs <= positionMs) {
+      return 'Parou em $formattedPosition';
+    }
+    final remMin = ((durationMs - positionMs) / 60000).ceil();
+    if (remMin <= 1) return 'Falta 1 min';
+    if (remMin >= 60) {
+      final h = remMin ~/ 60;
+      final m = remMin % 60;
+      return m > 0 ? 'Faltam ${h}h ${m}min' : 'Faltam ${h}h';
+    }
+    return 'Faltam $remMin min';
+  }
+
+  static String formatMs(int ms) {
+    if (ms <= 0) return '00:00';
+    final totalSec = ms ~/ 1000;
+    final h = totalSec ~/ 3600;
+    final m = (totalSec % 3600) ~/ 60;
+    final s = totalSec % 60;
+    String two(int n) => n.toString().padLeft(2, '0');
+    return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
+  }
 
   Map<String, dynamic> toJson() => {
         'itemId': itemId,
         'positionMs': positionMs,
         'durationMs': durationMs,
         'updatedAt': updatedAt.toIso8601String(),
+        'completed': completed,
+        'contentType': contentType,
+        'title': title,
+        'posterUrl': posterUrl,
+        'groupTitle': groupTitle,
+        'seriesId': seriesId,
+        'seriesTitle': seriesTitle,
+        'seasonNumber': seasonNumber,
+        'episodeNumber': episodeNumber,
+        'episodeTitle': episodeTitle,
+        'streamUrl': streamUrl,
       };
 
   factory WatchProgress.fromJson(Map<String, dynamic> json) => WatchProgress(
@@ -26,6 +98,17 @@ class WatchProgress {
         positionMs: (json['positionMs'] as num?)?.toInt() ?? 0,
         durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
         updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '') ?? DateTime.now(),
+        completed: json['completed'] == true,
+        contentType: json['contentType'] as String? ?? 'movie',
+        title: json['title'] as String?,
+        posterUrl: json['posterUrl'] as String?,
+        groupTitle: json['groupTitle'] as String?,
+        seriesId: json['seriesId'] as String?,
+        seriesTitle: json['seriesTitle'] as String?,
+        seasonNumber: (json['seasonNumber'] as num?)?.toInt(),
+        episodeNumber: (json['episodeNumber'] as num?)?.toInt(),
+        episodeTitle: json['episodeTitle'] as String?,
+        streamUrl: json['streamUrl'] as String?,
       );
 }
 

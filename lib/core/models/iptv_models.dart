@@ -47,6 +47,11 @@ class IptvItem {
   final List<String> castNames;
   final String? director;
   final double rating;
+  final String? seriesId;
+  final String? seriesTitle;
+  final int? seasonNumber;
+  final int? episodeNumber;
+  final String? episodeTitle;
 
   const IptvItem({
     required this.id,
@@ -70,6 +75,11 @@ class IptvItem {
     this.castNames = const [],
     this.director,
     this.rating = 0.0,
+    this.seriesId,
+    this.seriesTitle,
+    this.seasonNumber,
+    this.episodeNumber,
+    this.episodeTitle,
   });
 
   IptvItem copyWith({
@@ -104,6 +114,11 @@ class IptvItem {
         castNames: castNames ?? this.castNames,
         director: director ?? this.director,
         rating: rating ?? this.rating,
+        seriesId: seriesId,
+        seriesTitle: seriesTitle,
+        seasonNumber: seasonNumber,
+        episodeNumber: episodeNumber,
+        episodeTitle: episodeTitle,
       );
 
   Map<String, dynamic> toJson() => {
@@ -127,6 +142,11 @@ class IptvItem {
         'castNames': castNames,
         'director': director,
         'rating': rating,
+        'seriesId': seriesId,
+        'seriesTitle': seriesTitle,
+        'seasonNumber': seasonNumber,
+        'episodeNumber': episodeNumber,
+        'episodeTitle': episodeTitle,
       };
 
   factory IptvItem.fromJson(Map<String, dynamic> json) => IptvItem(
@@ -153,6 +173,11 @@ class IptvItem {
         castNames: (json['castNames'] as List?)?.cast<String>() ?? const [],
         director: json['director'] as String?,
         rating: (json['rating'] as num?)?.toDouble() ?? 0.0,
+        seriesId: json['seriesId'] as String?,
+        seriesTitle: json['seriesTitle'] as String?,
+        seasonNumber: (json['seasonNumber'] as num?)?.toInt(),
+        episodeNumber: (json['episodeNumber'] as num?)?.toInt(),
+        episodeTitle: json['episodeTitle'] as String?,
       );
 }
 
@@ -408,15 +433,29 @@ class SeriesEpisode {
     this.qualityBadges = const [],
   });
 
-  IptvItem toPlayableItem(String showTitle, String groupTitle) => IptvItem(
+  IptvItem toPlayableItem(
+    String showTitle,
+    String groupTitle, {
+    String? seriesId,
+    String? seriesPosterUrl,
+  }) =>
+      IptvItem(
         id: id,
         title: '$showTitle • T${seasonNumber.toString().padLeft(2, '0')}E${episodeNumber.toString().padLeft(2, '0')} — $title',
         streamUrl: streamUrl,
         groupTitle: groupTitle,
         contentType: MediaContentType.series,
-        logoUrl: thumbnailUrl,
+        logoUrl: (thumbnailUrl != null && thumbnailUrl!.isNotEmpty)
+            ? thumbnailUrl
+            : seriesPosterUrl,
+        backdropUrl: seriesPosterUrl ?? thumbnailUrl,
         synopsis: synopsis,
         qualityBadges: qualityBadges,
+        seriesId: seriesId,
+        seriesTitle: showTitle,
+        seasonNumber: seasonNumber,
+        episodeNumber: episodeNumber,
+        episodeTitle: title,
       );
 }
 

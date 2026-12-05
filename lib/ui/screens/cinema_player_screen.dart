@@ -22,6 +22,7 @@ class CinemaPlayerScreen extends ConsumerStatefulWidget {
   final int initialQueueIndex;
   final String? preferredAudioLang;
   final String? preferredSubtitleLang;
+  final bool startFromBeginning;
 
   const CinemaPlayerScreen({
     super.key,
@@ -30,6 +31,7 @@ class CinemaPlayerScreen extends ConsumerStatefulWidget {
     this.initialQueueIndex = 0,
     this.preferredAudioLang,
     this.preferredSubtitleLang,
+    this.startFromBeginning = false,
   });
 
   @override
@@ -62,7 +64,9 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
 
   Timer? _hudTimer;
   Timer? _progressSaveTimer;
-  bool _resumedInitial = false;
+  Timer? _resumeNoticeTimer;
+  int? _pendingResumeMs;
+  String? _resumeNotice;
   bool _closing = false;
 
   final FocusNode _playerKeyFocusNode = FocusNode(debugLabel: 'player_root');
@@ -122,7 +126,22 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   Future<void> _bootPlayer(PlayerAudioVideoSettings settings) async {
     await _engine.initialize(settings);
     _subs.add(_engine.stateStream.listen((s) {
-      if (mounted) setState(() => _state = s);
+      if (!mounted) return;
+      setState(() => _state = s);
+      // Retomada precisa assim que o stream informa a duração (evita falha de seek prematuro)
+      final pending = _pendingResumeMs;
+      if (pending != null &&
+          !_closing &&
+          _currentItem.contentType != MediaContentType.live &&
+          s.duration.inMilliseconds > 0) {
+        _pendingResumeMs = null;
+        final maxSeek = (s.duration.inMilliseconds - 3000).clamp(0, s.duration.inMilliseconds);
+        final targetMs = pending.clamp(0, maxSeek);
+        if (targetMs >= 5000) {
+          _engine.seek(Duration(milliseconds: targetMs));
+          _showResumeBanner('Retomando de ${_fmtMs(targetMs)}');
+        }
+      }
     }));
     _subs.add(_engine.telemetryStream.listen((t) {
       if (mounted) setState(() => _telemetry = t);
@@ -152,15 +171,16 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     _subs.add(_engine.subtitleTracksStream.listen((s) {
       if (mounted) setState(() => _subTracks = s);
     }));
+    _prepareResumeForCurrentItem(ignoreSaved: widget.startFromBeginning);
     await _engine.open(_currentItem);
-    _applyResumeIfAvailable();
     _progressSaveTimer =
-        Timer.periodic(const Duration(seconds: 6), (_) => _saveCurrentProgress());
+        Timer.periodic(const Duration(seconds: 5), (_) => _saveCurrentProgress());
     _showHudAndFocusPlay();
   }
 
   Future<void> _switchToIndex(int nextIndex) async {
     if (_queue.isEmpty) return;
+    _saveCurrentProgress();
     final wrapped = (nextIndex % _queue.length + _queue.length) % _queue.length;
     setState(() {
       _queueIndex = wrapped;
@@ -168,11 +188,13 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
       _showZappingDrawer = false;
       _selectedZappingGroup = null;
     });
+    _prepareResumeForCurrentItem(ignoreSaved: false);
     _showHudAndFocusPlay();
     await _engine.open(_currentItem);
   }
 
   Future<void> _playItemFromGroup(IptvItem item, List<IptvItem> groupItems) async {
+    _saveCurrentProgress();
     final idx = groupItems.indexWhere((e) => e.id == item.id);
     setState(() {
       _queue = groupItems;
@@ -181,28 +203,46 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
       _showZappingDrawer = false;
       _selectedZappingGroup = null;
     });
+    _prepareResumeForCurrentItem(ignoreSaved: false);
     _showHudAndFocusPlay();
     await _engine.open(_currentItem);
   }
 
-  Future<void> _applyResumeIfAvailable() async {
-    if (_resumedInitial) return;
-    _resumedInitial = true;
+  void _prepareResumeForCurrentItem({required bool ignoreSaved}) {
+    _pendingResumeMs = null;
+    if (ignoreSaved || _currentItem.contentType == MediaContentType.live) return;
     final saved = ref.read(appStateProvider).activeUser.watchHistory[_currentItem.id];
     if (saved != null && saved.isResumable) {
-      await Future.delayed(const Duration(milliseconds: 600));
-      if (mounted && !_closing) {
-        await _engine.seek(Duration(milliseconds: saved.positionMs));
-      }
+      _pendingResumeMs = saved.positionMs;
     }
   }
 
+  void _showResumeBanner(String msg) {
+    _resumeNoticeTimer?.cancel();
+    if (!mounted) return;
+    setState(() => _resumeNotice = msg);
+    _resumeNoticeTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _resumeNotice = null);
+    });
+  }
+
+  String _fmtMs(int ms) {
+    final sec = ms ~/ 1000;
+    final h = sec ~/ 3600;
+    final m = (sec % 3600) ~/ 60;
+    final s = sec % 60;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
+  }
+
   void _saveCurrentProgress() {
-    if (_state.position.inSeconds < 5) return;
+    final isLive = _currentItem.contentType == MediaContentType.live;
+    if (!isLive && _state.position.inSeconds < 3) return;
     ref.read(appStateProvider.notifier).recordWatchProgress(
           itemId: _currentItem.id,
           positionMs: _state.position.inMilliseconds,
           durationMs: _state.duration.inMilliseconds,
+          item: _currentItem,
         );
   }
 
@@ -212,6 +252,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     _saveCurrentProgress();
     _progressSaveTimer?.cancel();
     _hudTimer?.cancel();
+    _resumeNoticeTimer?.cancel();
     try {
       await _engine.pause();
       await _engine.dispose();
@@ -312,6 +353,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
 
   @override
   void dispose() {
+    _resumeNoticeTimer?.cancel();
     _playerKeyFocusNode.dispose();
     _playPauseFocusNode.dispose();
     _saveCurrentProgress();
@@ -1462,6 +1504,38 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
               ],
             ),
           ),
+
+          // Aviso discreto de retomada automática ("Retomando de MM:SS")
+          if (_resumeNotice != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xE0141722),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: AppleTvColors.accentBlue, width: 1.4),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.history_rounded, size: 17, color: AppleTvColors.hdrCyan),
+                      const SizedBox(width: 8),
+                      Text(
+                        _resumeNotice!,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
 
           // Card técnico flutuante opcional (tecla I ou botão Info)
           if (_showTechHud)

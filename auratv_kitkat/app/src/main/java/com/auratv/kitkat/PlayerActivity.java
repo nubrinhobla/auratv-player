@@ -1,6 +1,7 @@
 package com.auratv.kitkat;
 
 import android.app.Activity;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.media.MediaPlayer;
 import android.net.Uri;
@@ -17,6 +18,7 @@ import android.widget.VideoView;
 import java.util.ArrayList;
 
 public class PlayerActivity extends Activity {
+    private static final String HISTORY_PREFS = "auratv_kitkat_history";
     private VideoView videoView;
     private LinearLayout osdBar;
     private TextView titleView;
@@ -25,7 +27,9 @@ public class PlayerActivity extends Activity {
     private ArrayList<String> titles;
     private int currentIndex = 0;
     private boolean osdVisible = true;
+    private SharedPreferences historyPrefs;
     private final Handler handler = new Handler();
+
     private final Runnable hideOsd = new Runnable() {
         @Override public void run() {
             osdVisible = false;
@@ -33,9 +37,17 @@ public class PlayerActivity extends Activity {
         }
     };
 
+    private final Runnable saveProgressTask = new Runnable() {
+        @Override public void run() {
+            saveCurrentPosition();
+            handler.postDelayed(this, 5000);
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        historyPrefs = getSharedPreferences(HISTORY_PREFS, MODE_PRIVATE);
         urls = getIntent().getStringArrayListExtra("urls");
         titles = getIntent().getStringArrayListExtra("titles");
         currentIndex = getIntent().getIntExtra("index", 0);
@@ -62,13 +74,31 @@ public class PlayerActivity extends Activity {
         hintView = new TextView(this);
         hintView.setTextColor(Color.parseColor("#B3E5E9F2"));
         hintView.setTextSize(13);
-        hintView.setText("OK: Pausar/Play  •  ◀ / ▶: -10s / +10s  •  ▲ / ▼: Trocar Canal  •  Voltar: Ocultar/Sair");
+        hintView.setText("OK: Pausar/Play  •  ◀ / ▶: -10s / +10s  •  ▲ / ▼: Trocar Canal/Ep  •  Voltar: Ocultar/Sair");
         osdBar.addView(hintView);
 
         FrameLayout.LayoutParams olp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
         root.addView(osdBar, olp);
         setContentView(root);
+
+        videoView.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+            @Override public void onPrepared(MediaPlayer mp) {
+                int duration = videoView.getDuration();
+                if (duration > 15000) {
+                    String key = currentKey();
+                    int savedMs = historyPrefs.getInt("pos_" + key, 0);
+                    if (savedMs >= 5000 && savedMs < duration - 5000) {
+                        videoView.seekTo(savedMs);
+                        Toast.makeText(
+                                PlayerActivity.this,
+                                "Retomando de " + formatMs(savedMs),
+                                Toast.LENGTH_SHORT
+                        ).show();
+                    }
+                }
+            }
+        });
 
         videoView.setOnErrorListener(new MediaPlayer.OnErrorListener() {
             @Override public boolean onError(MediaPlayer mp, int what, int extra) {
@@ -78,10 +108,48 @@ public class PlayerActivity extends Activity {
         });
 
         playAt(currentIndex);
+        handler.postDelayed(saveProgressTask, 5000);
+    }
+
+    private String currentKey() {
+        if (urls == null || currentIndex < 0 || currentIndex >= urls.size()) return "";
+        return String.valueOf(urls.get(currentIndex).hashCode());
+    }
+
+    private void saveCurrentPosition() {
+        if (videoView == null || urls == null || urls.isEmpty()) return;
+        try {
+            int pos = videoView.getCurrentPosition();
+            int dur = videoView.getDuration();
+            if (dur > 15000 && pos >= 3000) {
+                String key = currentKey();
+                SharedPreferences.Editor ed = historyPrefs.edit();
+                if (pos >= (int) (dur * 0.94)) {
+                    ed.putInt("pos_" + key, 0);
+                    ed.putBoolean("done_" + key, true);
+                } else {
+                    ed.putInt("pos_" + key, pos);
+                    ed.putBoolean("done_" + key, false);
+                }
+                ed.putInt("dur_" + key, dur);
+                ed.putLong("ts_" + key, System.currentTimeMillis());
+                ed.apply();
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static String formatMs(int ms) {
+        int sec = ms / 1000;
+        int h = sec / 3600;
+        int m = (sec % 3600) / 60;
+        int s = sec % 60;
+        if (h > 0) return String.format("%d:%02d:%02d", h, m, s);
+        return String.format("%02d:%02d", m, s);
     }
 
     private void playAt(int idx) {
         if (urls.isEmpty()) return;
+        saveCurrentPosition();
         currentIndex = (idx % urls.size() + urls.size()) % urls.size();
         titleView.setText(titles != null && currentIndex < titles.size() ? titles.get(currentIndex) : "AuraTV");
         videoView.stopPlayback();
@@ -105,12 +173,18 @@ public class PlayerActivity extends Activity {
                 osdBar.setVisibility(View.GONE);
                 return true;
             }
+            saveCurrentPosition();
             finish();
             return true;
         }
         showOsd();
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
-            if (videoView.isPlaying()) videoView.pause(); else videoView.start();
+            if (videoView.isPlaying()) {
+                saveCurrentPosition();
+                videoView.pause();
+            } else {
+                videoView.start();
+            }
             return true;
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
@@ -133,8 +207,16 @@ public class PlayerActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        saveCurrentPosition();
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
+        saveCurrentPosition();
         handler.removeCallbacks(hideOsd);
+        handler.removeCallbacks(saveProgressTask);
         if (videoView != null) videoView.stopPlayback();
         super.onDestroy();
     }

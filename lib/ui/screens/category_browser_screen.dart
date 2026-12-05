@@ -450,7 +450,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                                   width: isMovie ? 152 : 224,
                                   height: isMovie ? 220 : 128,
                                   isPortraitPoster: isMovie,
-                                  watchProgressRatio: hist[it.id]?.ratio,
+                                  watchProgressRatio: hist[it.id] != null ? (hist[it.id]!.isCompleted ? 1.0 : hist[it.id]!.ratio) : null,
                                   isFavorite: favSet.contains(it.id),
                                   onMoveLeft: idx % cols == 0 ? _focusActiveGroup : null,
                                   onMoveUp: idx < cols ? () => _searchFocusNode.requestFocus() : null,
@@ -487,10 +487,14 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
         .where((s) => _isReleasesGroup('${s.groupTitle} ${s.title} ${s.year ?? ''}'))
         .toList()
       ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
-    final recentSeries = allSeries.where((s) {
-      if (hist.containsKey(s.id)) return true;
-      return s.seasons.any((se) => se.episodes.any((ep) => hist.containsKey(ep.id)));
-    }).toList();
+    final recentSeries = allSeries
+        .where((s) => appState.latestProgressForSeries(s) != null)
+        .toList()
+      ..sort((a, b) {
+        final pa = appState.latestProgressForSeries(a)!.updatedAt;
+        final pb = appState.latestProgressForSeries(b)!.updatedAt;
+        return pb.compareTo(pa);
+      });
 
     final orderedGroupNames = _orderPlaylistGroups(
       allSeries.map((s) => s.groupTitle).toList(),
@@ -623,13 +627,18 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                             itemCount: activeList.length,
                             itemBuilder: (_, idx) {
                               final show = activeList[idx];
+                              final latestProg = appState.latestProgressForSeries(show);
                               return AppleTvFocusCard(
                                 focusNode: idx == 0 ? _firstGridItemFocusNode : null,
                                 item: IptvItem(
                                   id: show.id,
                                   title: show.title,
                                   streamUrl: '',
-                                  groupTitle: show.groupTitle,
+                                  groupTitle: latestProg != null
+                                      ? (latestProg.isCompleted
+                                          ? '✓ Assistido • ${latestProg.episodeTag}'
+                                          : '${latestProg.episodeTag} • ${latestProg.formattedPosition}')
+                                      : show.groupTitle,
                                   contentType: MediaContentType.series,
                                   logoUrl: show.posterUrl,
                                   backdropUrl: show.backdropUrl,
@@ -638,6 +647,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                                 width: 152,
                                 height: 220,
                                 isPortraitPoster: true,
+                                watchProgressRatio: latestProg != null
+                                    ? (latestProg.isCompleted ? 1.0 : latestProg.ratio)
+                                    : null,
                                 isFavorite: favSet.contains(show.id),
                                 onMoveLeft: idx % cols == 0 ? _focusActiveGroup : null,
                                 onMoveUp: idx < cols ? () => _searchFocusNode.requestFocus() : null,

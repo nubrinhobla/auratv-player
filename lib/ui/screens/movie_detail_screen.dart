@@ -55,13 +55,14 @@ class _MovieDetailScreenState extends ConsumerState<MovieDetailScreen> {
     }
   }
 
-  void _startPlayback() {
+  void _startPlayback({bool startFromBeginning = false}) {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => CinemaPlayerScreen(
           item: _selectedVariant,
           preferredAudioLang: _preferredAudioLang,
           preferredSubtitleLang: _preferredSubLang,
+          startFromBeginning: startFromBeginning,
         ),
       ),
     );
@@ -313,18 +314,79 @@ class _MovieDetailScreenState extends ConsumerState<MovieDetailScreen> {
                                   ],
                                 ),
                               ),
-                              const SizedBox(height: 26),
+                              if (progress != null && (progress.isResumable || progress.isCompleted)) ...[
+                                const SizedBox(height: 16),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0x1EFFFFFF),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: progress.isCompleted
+                                          ? const Color(0x6630D158)
+                                          : const Color(0x550A84FF),
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            progress.isCompleted
+                                                ? Icons.check_circle_rounded
+                                                : Icons.history_rounded,
+                                            size: 16,
+                                            color: progress.isCompleted
+                                                ? const Color(0xFF30D158)
+                                                : AppleTvColors.hdrCyan,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Text(
+                                            progress.isCompleted
+                                                ? 'Assistido'
+                                                : 'Parou em ${progress.formattedPosition}${progress.durationMs > 0 ? ' de ${progress.formattedDuration}' : ''} • ${progress.remainingLabel}',
+                                            style: const TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w700,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      if (progress.isResumable && progress.ratio > 0) ...[
+                                        const SizedBox(height: 8),
+                                        ClipRRect(
+                                          borderRadius: BorderRadius.circular(99),
+                                          child: LinearProgressIndicator(
+                                            value: progress.ratio,
+                                            minHeight: 5,
+                                            backgroundColor: Colors.white12,
+                                            valueColor: const AlwaysStoppedAnimation(
+                                              AppleTvColors.accentBlue,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 22),
                               FocusTraversalGroup(
-                                child: Row(
+                                child: Wrap(
+                                  spacing: 12,
+                                  runSpacing: 10,
                                   children: [
                                     FilledButton.icon(
                                       autofocus: true,
-                                      onPressed: _startPlayback,
+                                      onPressed: () => _startPlayback(startFromBeginning: false),
                                       style: FilledButton.styleFrom(
                                         backgroundColor: const Color(0xFFF5F5F7),
                                         foregroundColor: const Color(0xFF111114),
                                         padding: const EdgeInsets.symmetric(
-                                          horizontal: 30,
+                                          horizontal: 28,
                                           vertical: 17,
                                         ),
                                         shape: RoundedRectangleBorder(
@@ -334,7 +396,7 @@ class _MovieDetailScreenState extends ConsumerState<MovieDetailScreen> {
                                       icon: const Icon(Icons.play_arrow_rounded, size: 24),
                                       label: Text(
                                         progress != null && progress.isResumable
-                                            ? 'Retomar Filme'
+                                            ? 'Retomar de ${progress.formattedPosition}'
                                             : 'Reproduzir Filme',
                                         style: const TextStyle(
                                           fontSize: 15.5,
@@ -342,7 +404,26 @@ class _MovieDetailScreenState extends ConsumerState<MovieDetailScreen> {
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(width: 14),
+                                    if (progress != null && progress.isResumable)
+                                      OutlinedButton.icon(
+                                        onPressed: () => _startPlayback(startFromBeginning: true),
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor: Colors.white,
+                                          side: const BorderSide(color: Colors.white30),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 20,
+                                            vertical: 17,
+                                          ),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(13),
+                                          ),
+                                        ),
+                                        icon: const Icon(Icons.replay_rounded, size: 20),
+                                        label: const Text(
+                                          'Do Início',
+                                          style: TextStyle(fontWeight: FontWeight.w600),
+                                        ),
+                                      ),
                                     OutlinedButton.icon(
                                       onPressed: () => ref
                                           .read(appStateProvider.notifier)

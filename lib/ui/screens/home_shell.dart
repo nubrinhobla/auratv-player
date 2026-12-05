@@ -884,24 +884,126 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         if (activeHero != null)
           _buildFullBleedHeroCarousel(activeHero, heroPool, leftPad, appState),
 
-        // Continue Assistindo (se houver)
-        if (appState.continueWatchingItems.isNotEmpty) ...[
+        // Continue Assistindo (Filmes e Séries do ponto exato onde parou)
+        if (appState.continueWatchingUnified.isNotEmpty) ...[
           _ShelfHeader('Continue Assistindo', leftPad),
           SizedBox(
-            height: 184,
+            height: 192,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 8),
-              itemCount: appState.continueWatchingItems.length,
+              itemCount: appState.continueWatchingUnified.length,
               separatorBuilder: (_, __) => const SizedBox(width: 16),
               itemBuilder: (_, idx) {
-                final it = appState.continueWatchingItems[idx];
+                final entry = appState.continueWatchingUnified[idx];
+                final prog = entry.progress;
+                if (entry.series != null) {
+                  final show = entry.series!;
+                  final subtitle = prog.episodeTag.isNotEmpty
+                      ? '${prog.episodeTag} • Parou em ${prog.formattedPosition}'
+                      : 'Parou em ${prog.formattedPosition}';
+                  return AppleTvFocusCard(
+                    onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
+                    item: IptvItem(
+                      id: show.id,
+                      title: show.title,
+                      streamUrl: '',
+                      groupTitle: subtitle,
+                      contentType: MediaContentType.series,
+                      logoUrl: show.backdropUrl ?? show.posterUrl ?? prog.posterUrl,
+                      backdropUrl: show.backdropUrl ?? show.posterUrl,
+                      qualityBadges: show.qualityBadges,
+                    ),
+                    watchProgressRatio: prog.ratio,
+                    isFavorite: appState.activeUser.favoriteIds.contains(show.id),
+                    onSelect: () => _openSeries(show),
+                  );
+                }
+                final mov = entry.movie!;
                 return AppleTvFocusCard(
                   onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
-                  item: it,
-                  watchProgressRatio: appState.activeUser.watchHistory[it.id]?.ratio,
-                  isFavorite: appState.activeUser.favoriteIds.contains(it.id),
-                  onSelect: () => _openItemSmart(it),
+                  item: IptvItem(
+                    id: mov.id,
+                    title: mov.title,
+                    streamUrl: mov.streamUrl,
+                    groupTitle: 'Parou em ${prog.formattedPosition} • ${prog.remainingLabel}',
+                    contentType: mov.contentType,
+                    logoUrl: mov.backdropUrl ?? mov.logoUrl,
+                    backdropUrl: mov.backdropUrl,
+                    qualityBadges: mov.qualityBadges,
+                  ),
+                  watchProgressRatio: prog.ratio,
+                  isFavorite: appState.activeUser.favoriteIds.contains(mov.id),
+                  onSelect: () => _openItemSmart(mov),
+                );
+              },
+            ),
+          ),
+        ],
+
+        // Histórico de Visualização (todos os Filmes e Séries assistidos)
+        if (appState.fullWatchHistoryUnified.isNotEmpty) ...[
+          _ShelfHeader(
+            'Histórico de Visualização',
+            leftPad,
+            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
+          ),
+          SizedBox(
+            height: 236,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
+              itemCount: appState.fullWatchHistoryUnified.take(30).length,
+              separatorBuilder: (_, __) => const SizedBox(width: 16),
+              itemBuilder: (_, idx) {
+                final entry = appState.fullWatchHistoryUnified[idx];
+                final prog = entry.progress;
+                if (entry.series != null) {
+                  final show = entry.series!;
+                  final status = prog.isCompleted
+                      ? '✓ Assistido ${prog.episodeTag}'.trim()
+                      : '${prog.episodeTag} • ${prog.formattedPosition}'.trim();
+                  return AppleTvFocusCard(
+                    onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
+                    item: IptvItem(
+                      id: show.id,
+                      title: show.title,
+                      streamUrl: '',
+                      groupTitle: status,
+                      contentType: MediaContentType.series,
+                      logoUrl: show.posterUrl,
+                      backdropUrl: show.backdropUrl,
+                      qualityBadges: show.qualityBadges,
+                    ),
+                    width: 148,
+                    height: 214,
+                    isPortraitPoster: true,
+                    watchProgressRatio: prog.isCompleted ? 1.0 : prog.ratio,
+                    isFavorite: appState.activeUser.favoriteIds.contains(show.id),
+                    onSelect: () => _openSeries(show),
+                  );
+                }
+                final mov = entry.movie!;
+                return AppleTvFocusCard(
+                  onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
+                  item: IptvItem(
+                    id: mov.id,
+                    title: mov.title,
+                    streamUrl: mov.streamUrl,
+                    groupTitle: prog.isCompleted
+                        ? '✓ Assistido'
+                        : 'Parou em ${prog.formattedPosition}',
+                    contentType: mov.contentType,
+                    logoUrl: mov.logoUrl,
+                    backdropUrl: mov.backdropUrl,
+                    qualityBadges: mov.qualityBadges,
+                  ),
+                  width: 148,
+                  height: 214,
+                  isPortraitPoster: true,
+                  watchProgressRatio: prog.isCompleted ? 1.0 : prog.ratio,
+                  isFavorite: appState.activeUser.favoriteIds.contains(mov.id),
+                  onSelect: () => _openItemSmart(mov),
                 );
               },
             ),

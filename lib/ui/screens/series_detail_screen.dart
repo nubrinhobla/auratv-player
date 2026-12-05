@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/iptv_models.dart';
+import '../../core/models/user_profile_models.dart';
 import '../../core/storage/playlist_repository.dart';
 import '../../core/theme/apple_tv_theme.dart';
 import '../widgets/cast_carousel.dart';
@@ -34,6 +35,22 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
     _show = widget.show;
     if (_show.seasons.isEmpty && _show.xtreamSeriesId != null) {
       _loadSeasons();
+    } else {
+      _syncSeasonToLastWatched();
+    }
+  }
+
+  void _syncSeasonToLastWatched() {
+    if (_show.seasons.isEmpty) return;
+    final latest = ref.read(appStateProvider).latestProgressForSeries(_show);
+    if (latest == null) return;
+    for (int i = 0; i < _show.seasons.length; i++) {
+      final se = _show.seasons[i];
+      if ((latest.seasonNumber != null && se.seasonNumber == latest.seasonNumber) ||
+          se.episodes.any((ep) => ep.id == latest.itemId)) {
+        _selectedSeasonIdx = i;
+        break;
+      }
     }
   }
 
@@ -61,6 +78,7 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
       if (mounted) {
         setState(() {
           _show = updated;
+          _syncSeasonToLastWatched();
           if (updated.seasons.isEmpty) {
             _loadError = 'O servidor não retornou episódios para esta série.';
           }
@@ -79,9 +97,20 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
     }
   }
 
-  void _playEpisode(SeriesSeason season, int episodeIdx) {
+  void _playEpisode(
+    SeriesSeason season,
+    int episodeIdx, {
+    bool startFromBeginning = false,
+  }) {
     final playlist = season.episodes
-        .map((ep) => ep.toPlayableItem(_show.title, _show.groupTitle))
+        .map(
+          (ep) => ep.toPlayableItem(
+            _show.title,
+            _show.groupTitle,
+            seriesId: _show.id,
+            seriesPosterUrl: _show.posterUrl ?? _show.backdropUrl,
+          ),
+        )
         .toList();
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -89,9 +118,70 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
           item: playlist[episodeIdx],
           queueItems: playlist,
           initialQueueIndex: episodeIdx,
+          startFromBeginning: startFromBeginning,
         ),
       ),
     );
+  }
+
+  /// Resolve qual episódio deve aparecer no botão principal (Retomar, Próximo ou T1 E1).
+  ({SeriesSeason season, int epIdx, String label, bool isResume})? _resolvePrimaryEpisode(
+    AppState appState,
+    List<SeriesSeason> seasons,
+    SeriesSeason? activeSeason,
+  ) {
+    if (seasons.isEmpty) return null;
+    final latest = appState.latestProgressForSeries(_show);
+    if (latest != null) {
+      for (int sIdx = 0; sIdx < seasons.length; sIdx++) {
+        final se = seasons[sIdx];
+        final eIdx = se.episodes.indexWhere(
+          (e) =>
+              e.id == latest.itemId ||
+              (latest.seasonNumber == se.seasonNumber &&
+                  latest.episodeNumber == e.episodeNumber),
+        );
+        if (eIdx >= 0) {
+          final ep = se.episodes[eIdx];
+          if (latest.isResumable) {
+            return (
+              season: se,
+              epIdx: eIdx,
+              label: 'Retomar T${se.seasonNumber} E${ep.episodeNumber} (${latest.formattedPosition})',
+              isResume: true,
+            );
+          }
+          if (eIdx + 1 < se.episodes.length) {
+            final nextEp = se.episodes[eIdx + 1];
+            return (
+              season: se,
+              epIdx: eIdx + 1,
+              label: 'Próximo: T${se.seasonNumber} E${nextEp.episodeNumber}',
+              isResume: false,
+            );
+          }
+          if (sIdx + 1 < seasons.length && seasons[sIdx + 1].episodes.isNotEmpty) {
+            final nextSe = seasons[sIdx + 1];
+            final nextEp = nextSe.episodes.first;
+            return (
+              season: nextSe,
+              epIdx: 0,
+              label: 'Próximo: T${nextSe.seasonNumber} E${nextEp.episodeNumber}',
+              isResume: false,
+            );
+          }
+        }
+      }
+    }
+    if (activeSeason != null && activeSeason.episodes.isNotEmpty) {
+      return (
+        season: activeSeason,
+        epIdx: 0,
+        label: 'Assistir T${activeSeason.seasonNumber} E${activeSeason.episodes.first.episodeNumber}',
+        isResume: false,
+      );
+    }
+    return null;
   }
 
   @override
@@ -236,32 +326,64 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                             ),
                           ),
                           const SizedBox(height: 16),
-                          // Ações principais: Assistir + Favoritar (igual aos Filmes!)
-                          Row(
-                            children: [
-                              if (activeSeason != null && activeSeason.episodes.isNotEmpty) ...[
-                                FilledButton.icon(
-                                  autofocus: true,
-                                  onPressed: () => _playEpisode(activeSeason, 0),
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: const Color(0xFFF5F5F7),
-                                    foregroundColor: const Color(0xFF111114),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 24,
-                                      vertical: 14,
+                          // Ações principais: Retomar / Próximo / Assistir + Do Início + Favoritar
+                          Builder(
+                            builder: (_) {
+                              final primary = _resolvePrimaryEpisode(appState, seasons, activeSeason);
+                              return Wrap(
+                                spacing: 12,
+                                runSpacing: 10,
+                                children: [
+                                  if (primary != null) ...[
+                                    FilledButton.icon(
+                                      autofocus: true,
+                                      onPressed: () => _playEpisode(
+                                        primary.season,
+                                        primary.epIdx,
+                                        startFromBeginning: false,
+                                      ),
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: const Color(0xFFF5F5F7),
+                                        foregroundColor: const Color(0xFF111114),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 24,
+                                          vertical: 14,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(12),
+                                        ),
+                                      ),
+                                      icon: const Icon(Icons.play_arrow_rounded, size: 22),
+                                      label: Text(
+                                        primary.label,
+                                        style: const TextStyle(fontWeight: FontWeight.w700),
+                                      ),
                                     ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                  ),
-                                  icon: const Icon(Icons.play_arrow_rounded, size: 22),
-                                  label: Text(
-                                    'Assistir T${activeSeason.seasonNumber} E${activeSeason.episodes.first.episodeNumber}',
-                                    style: const TextStyle(fontWeight: FontWeight.w700),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                              ],
+                                    if (primary.isResume)
+                                      OutlinedButton.icon(
+                                        onPressed: () => _playEpisode(
+                                          primary.season,
+                                          primary.epIdx,
+                                          startFromBeginning: true,
+                                        ),
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor: Colors.white,
+                                          side: const BorderSide(color: Colors.white30),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 18,
+                                            vertical: 14,
+                                          ),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(12),
+                                          ),
+                                        ),
+                                        icon: const Icon(Icons.replay_rounded, size: 19),
+                                        label: const Text(
+                                          'Do Início',
+                                          style: TextStyle(fontWeight: FontWeight.w600),
+                                        ),
+                                      ),
+                                  ],
                               OutlinedButton.icon(
                                 onPressed: () => ref
                                     .read(appStateProvider.notifier)
@@ -289,6 +411,8 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                                 ),
                               ),
                             ],
+                          );
+                            },
                           ),
                         ],
                       ),
@@ -470,6 +594,7 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                         padding: const EdgeInsets.only(bottom: 12),
                         child: _EpisodeListTile(
                           episode: ep,
+                          progress: appState.activeUser.watchHistory[ep.id],
                           fallbackThumbUrl: _show.backdropUrl ?? _show.posterUrl,
                           fallbackSynopsis: _show.synopsis,
                           onTap: () => _playEpisode(activeSeason, idx),
@@ -500,6 +625,7 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
 /// Thumb 16:9 à esquerda + Número, Título, Duração e Sinopse à direita!
 class _EpisodeListTile extends StatelessWidget {
   final SeriesEpisode episode;
+  final WatchProgress? progress;
   final String? fallbackThumbUrl;
   final String? fallbackSynopsis;
   final VoidCallback onTap;
@@ -507,6 +633,7 @@ class _EpisodeListTile extends StatelessWidget {
   const _EpisodeListTile({
     required this.episode,
     required this.onTap,
+    this.progress,
     this.fallbackThumbUrl,
     this.fallbackSynopsis,
   });
@@ -618,6 +745,22 @@ class _EpisodeListTile extends StatelessWidget {
                           ),
                         ),
                       ),
+                    if (progress != null && (progress!.isCompleted || progress!.ratio > 0))
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: LinearProgressIndicator(
+                          value: progress!.isCompleted ? 1.0 : progress!.ratio,
+                          minHeight: 4,
+                          backgroundColor: Colors.black54,
+                          valueColor: AlwaysStoppedAnimation(
+                            progress!.isCompleted
+                                ? const Color(0xFF30D158)
+                                : AppleTvColors.accentBlue,
+                          ),
+                        ),
+                      ),
                     if (focused)
                       Center(
                         child: Container(
@@ -660,6 +803,35 @@ class _EpisodeListTile extends StatelessWidget {
                           style: const TextStyle(
                             fontSize: 11.5,
                             color: AppleTvColors.textMuted,
+                          ),
+                        ),
+                      ],
+                      if (progress != null && (progress!.isCompleted || progress!.isResumable)) ...[
+                        const SizedBox(width: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+                          decoration: BoxDecoration(
+                            color: progress!.isCompleted
+                                ? const Color(0x3330D158)
+                                : const Color(0x330A84FF),
+                            borderRadius: BorderRadius.circular(99),
+                            border: Border.all(
+                              color: progress!.isCompleted
+                                  ? const Color(0x8830D158)
+                                  : const Color(0x880A84FF),
+                            ),
+                          ),
+                          child: Text(
+                            progress!.isCompleted
+                                ? '✓ Assistido'
+                                : 'Parou em ${progress!.formattedPosition}',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: progress!.isCompleted
+                                  ? const Color(0xFF30D158)
+                                  : AppleTvColors.hdrCyan,
+                            ),
                           ),
                         ),
                       ],

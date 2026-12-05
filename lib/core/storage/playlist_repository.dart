@@ -66,10 +66,104 @@ class AppState {
   List<IptvItem> get continueWatchingItems {
     final hist = activeUser.watchHistory;
     final matched = visibleItems
-        .where((i) => hist[i.id]?.isResumable == true)
+        .where((i) => i.contentType != MediaContentType.live && hist[i.id]?.isResumable == true)
         .toList()
       ..sort((a, b) => hist[b.id]!.updatedAt.compareTo(hist[a.id]!.updatedAt));
     return matched;
+  }
+
+  /// Retorna o progresso mais recente de uma série (qualquer episódio assistido).
+  WatchProgress? latestProgressForSeries(SeriesShow show) {
+    final hist = activeUser.watchHistory;
+    WatchProgress? best = hist[show.id];
+    for (final entry in hist.values) {
+      if (entry.seriesId == show.id) {
+        if (best == null || entry.updatedAt.isAfter(best.updatedAt)) {
+          best = entry;
+        }
+      }
+    }
+    if (best == null && show.seasons.isNotEmpty) {
+      for (final se in show.seasons) {
+        for (final ep in se.episodes) {
+          final p = hist[ep.id];
+          if (p != null && (best == null || p.updatedAt.isAfter(best.updatedAt))) {
+            best = p;
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  /// Lista unificada de "Continue Assistindo" (Filmes + Séries em andamento), mais recente primeiro.
+  List<({IptvItem? movie, SeriesShow? series, WatchProgress progress})> get continueWatchingUnified {
+    final hist = activeUser.watchHistory;
+    final moviesById = {
+      for (final i in visibleItems)
+        if (i.contentType == MediaContentType.movie) i.id: i,
+    };
+    final seriesById = {for (final s in visibleSeries) s.id: s};
+    final out = <({IptvItem? movie, SeriesShow? series, WatchProgress progress})>[];
+    final seenSeries = <String>{};
+
+    final sortedEntries = hist.values
+        .where((e) => e.contentType != 'live' && e.isResumable)
+        .toList()
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+
+    for (final entry in sortedEntries) {
+      if (entry.isSeriesEpisode) {
+        final sid = entry.seriesId;
+        if (sid != null && seenSeries.contains(sid)) continue;
+        final show = sid != null ? seriesById[sid] : null;
+        if (show != null) {
+          seenSeries.add(sid!);
+          out.add((movie: null, series: show, progress: entry));
+        }
+      } else {
+        final mov = moviesById[entry.itemId];
+        if (mov != null) {
+          out.add((movie: mov, series: null, progress: entry));
+        }
+      }
+    }
+    return out;
+  }
+
+  /// Histórico completo de visualização (Filmes + Séries, em andamento e já concluídos), mais recente primeiro.
+  List<({IptvItem? movie, SeriesShow? series, WatchProgress progress})> get fullWatchHistoryUnified {
+    final hist = activeUser.watchHistory;
+    final moviesById = {
+      for (final i in visibleItems)
+        if (i.contentType == MediaContentType.movie) i.id: i,
+    };
+    final seriesById = {for (final s in visibleSeries) s.id: s};
+    final out = <({IptvItem? movie, SeriesShow? series, WatchProgress progress})>[];
+    final seenSeries = <String>{};
+
+    final sortedEntries = hist.values
+        .where((e) => e.contentType != 'live')
+        .toList()
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+
+    for (final entry in sortedEntries) {
+      if (entry.isSeriesEpisode) {
+        final sid = entry.seriesId;
+        if (sid != null && seenSeries.contains(sid)) continue;
+        final show = sid != null ? seriesById[sid] : null;
+        if (show != null) {
+          seenSeries.add(sid!);
+          out.add((movie: null, series: show, progress: entry));
+        }
+      } else {
+        final mov = moviesById[entry.itemId];
+        if (mov != null) {
+          out.add((movie: mov, series: null, progress: entry));
+        }
+      }
+    }
+    return out;
   }
 
   static bool _isRestrictedForKids(String title, String group) {
@@ -462,22 +556,50 @@ class AppStateNotifier extends StateNotifier<AppState> {
     required String itemId,
     required int positionMs,
     required int durationMs,
+    IptvItem? item,
   }) async {
-    if (positionMs < 5000) return;
+    final isLive = item?.contentType == MediaContentType.live;
+    if (!isLive && positionMs < 3000) return;
     final current = state.activeUser;
     final nextHist = Map<String, WatchProgress>.from(current.watchHistory);
+    final prev = nextHist[itemId];
+    final ratio = durationMs > 0 ? (positionMs / durationMs).clamp(0.0, 1.0) : 0.0;
+    final isDone = !isLive && durationMs > 0 && ratio >= 0.94;
     final progress = WatchProgress(
       itemId: itemId,
       positionMs: positionMs,
       durationMs: durationMs,
       updatedAt: DateTime.now(),
+      completed: isDone,
+      contentType: item?.contentType.name ?? prev?.contentType ?? 'movie',
+      title: item?.title ?? prev?.title,
+      posterUrl: item?.logoUrl ?? item?.backdropUrl ?? prev?.posterUrl,
+      groupTitle: item?.groupTitle ?? prev?.groupTitle,
+      seriesId: item?.seriesId ?? prev?.seriesId,
+      seriesTitle: item?.seriesTitle ?? prev?.seriesTitle,
+      seasonNumber: item?.seasonNumber ?? prev?.seasonNumber,
+      episodeNumber: item?.episodeNumber ?? prev?.episodeNumber,
+      episodeTitle: item?.episodeTitle ?? prev?.episodeTitle,
+      streamUrl: item?.streamUrl ?? prev?.streamUrl,
     );
-    if (durationMs > 0 && progress.ratio >= 0.95) {
-      nextHist.remove(itemId);
-    } else {
-      nextHist[itemId] = progress;
+    // Mantém tanto itens em andamento quanto concluídos no histórico de visualização!
+    nextHist[itemId] = progress;
+    await _updateActiveUser(current.copyWith(watchHistory: nextHist));
+  }
+
+  Future<void> removeWatchHistoryEntry(String itemId, {String? seriesId}) async {
+    final current = state.activeUser;
+    final nextHist = Map<String, WatchProgress>.from(current.watchHistory);
+    nextHist.remove(itemId);
+    if (seriesId != null && seriesId.isNotEmpty) {
+      nextHist.removeWhere((_, v) => v.seriesId == seriesId);
     }
     await _updateActiveUser(current.copyWith(watchHistory: nextHist));
+  }
+
+  Future<void> clearWatchHistory() async {
+    final current = state.activeUser;
+    await _updateActiveUser(current.copyWith(watchHistory: const {}));
   }
 
   Future<void> _updateActiveUser(UserProfile updatedUser) async {
@@ -828,9 +950,9 @@ class AppStateNotifier extends StateNotifier<AppState> {
     final targetKey = normalizeMovieKey(show.title);
     if (targetKey.isEmpty) return [show];
     final matches = state.visibleSeries
-    .where((s) => normalizeMovieKey(s.title) == targetKey)
-    .toList();
-     if (!matches.any((s) => s.id == show.id)) {
+        .where((s) => normalizeMovieKey(s.title) == targetKey)
+        .toList();
+    if (!matches.any((s) => s.id == show.id)) {
       matches.insert(0, show);
     }
     return matches;
