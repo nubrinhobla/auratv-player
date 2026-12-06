@@ -431,7 +431,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
                       hasCatchup ? Icons.history_rounded : Icons.play_arrow_rounded,
                     ),
                     label: Text(
-                          hasCatchup ? 'Assistir Replay (7d)' : 'Assistir Canal',
+                          hasCatchup ? 'Assistir Replay (${ch?.catchupDays ?? 3}d)' : 'Assistir Canal',
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),

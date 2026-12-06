@@ -331,6 +331,17 @@ public class XtreamM3uLoader {
                         name = readNextAsString(r);
                     } else if ("category_id".equals(k)) {
                         catId = readNextAsString(r);
+                    } else if ("category_ids".equals(k)) {
+                        if (r.peek() == JsonToken.BEGIN_ARRAY) {
+                            r.beginArray();
+                            while (r.hasNext()) {
+                                String cid = readNextAsString(r);
+                                if (catId.isEmpty() && !cid.isEmpty()) catId = cid;
+                            }
+                            r.endArray();
+                        } else {
+                            r.skipValue();
+                        }
                     } else if ("container_extension".equals(k)) {
                         String v = readNextAsString(r);
                         if (!v.isEmpty()) ext = v;
@@ -420,8 +431,22 @@ public class XtreamM3uLoader {
                     curLogo = extractAttr(line, "tvg-logo", "");
                     int comma = line.lastIndexOf(',');
                     if (comma >= 0) curTitle = line.substring(comma + 1).trim();
+                } else if (line.startsWith("#EXTGRP:")) {
+                    String eg = line.substring(8).trim();
+                    if (!eg.isEmpty()) curGroup = eg;
                 } else if (!line.isEmpty() && !line.startsWith("#")) {
-                    String type = (line.contains("/movie/") || line.endsWith(".mp4") || line.endsWith(".mkv")) ? "movie" : "live";
+                    String lu = line.toLowerCase();
+                    String lg = curGroup.toLowerCase();
+                    String lt = curTitle.toLowerCase();
+                    boolean isVodExt = lu.endsWith(".mp4") || lu.endsWith(".mkv") || lu.endsWith(".avi") || lu.endsWith(".mov");
+                    boolean is24h = lg.contains("24h") || lt.contains("24h") || lg.contains("canais");
+                    String type;
+                    if (lu.contains("/live/")) type = "live";
+                    else if (lu.contains("/movie/") || lu.contains("/vod/")) type = "movie";
+                    else if (lu.contains("/series/")) type = "movie";
+                    else if (!isVodExt && is24h) type = "live";
+                    else if (isVodExt) type = "movie";
+                    else type = "live";
                     out.add(new IptvModel("m3u_" + idx, curTitle, line, curGroup, type, idx, "", "", curLogo));
                     idx++;
                     if (cb != null && idx % 3000 == 0) {

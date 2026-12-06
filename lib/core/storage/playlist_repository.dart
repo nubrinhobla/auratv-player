@@ -707,6 +707,33 @@ class AppStateNotifier extends StateNotifier<AppState> {
   Future<void> addM3uPlaylist(String name, String url, {String? epgUrl}) async {
     final cleanName = name.trim().isEmpty ? 'Lista IPTV' : name.trim();
     final cleanUrl = url.trim();
+
+    // Auto-detecção universal: se o link M3U for de painel Xtream (get.php?username=...&password=...),
+    // carrega direto via API Xtream para obter 100% das categorias, capas e séries organizadas!
+    try {
+      final uri = Uri.tryParse(cleanUrl);
+      if (uri != null &&
+          uri.hasScheme &&
+          uri.host.isNotEmpty &&
+          uri.path.toLowerCase().contains('get.php') &&
+          (uri.queryParameters['username']?.isNotEmpty == true) &&
+          (uri.queryParameters['password']?.isNotEmpty == true)) {
+        final serverOrigin = '${uri.scheme}://${uri.host}${uri.hasPort ? ':${uri.port}' : ''}';
+        final prevCount = state.items.length;
+        await addXtreamProfile(
+          name: cleanName,
+          serverUrl: serverOrigin,
+          username: uri.queryParameters['username']!,
+          password: uri.queryParameters['password']!,
+        );
+        if (!(state.statusMessage ?? '').startsWith('Erro') && state.items.length >= prevCount) {
+          return;
+        }
+      }
+    } catch (_) {
+      // Se o servidor não liberar player_api.php, segue normalmente via parser M3U universal!
+    }
+
     state = state.copyWith(
       isLoading: true,
       statusMessage: 'Baixando lista "$cleanName"...',
@@ -924,12 +951,16 @@ class AppStateNotifier extends StateNotifier<AppState> {
 
   List<SeriesShow> _groupM3uSeries(List<IptvItem> parsed) {
     final patterns = [
-      RegExp(r'^(.*?)[\s\-|]+?[ST](\d{1,2})\s*E(\d{1,3})', caseSensitive: false),
-      RegExp(r'^(.*?)[\s\-|]+?(\d{1,2})x(\d{1,3})', caseSensitive: false),
-      RegExp(r'^(.*?)[\s\-|]+?EP\.?\s*(\d{1,3})', caseSensitive: false),
+      RegExp(r'^(.*?)[\s\-|:]+?[ST](\d{1,2})\s*[-_.]?\s*E(\d{1,3})', caseSensitive: false),
+      RegExp(r'^(.*?)[\s\-|:]+?(\d{1,2})x(\d{1,3})', caseSensitive: false),
+      RegExp(r'^(.*?)[\s\-|:]+?TEMPORADA\s*(\d{1,2})\s*[\-–|:\s]+EP(?:IS[OÓ]DIO)?\.?\s*(\d{1,3})', caseSensitive: false),
+      RegExp(r'^(.*?)[\s\-|:]+?EP(?:IS[OÓ]DIO)?\.?\s*(\d{1,3})', caseSensitive: false),
     ];
 
     final byShow = <String, Map<int, List<SeriesEpisode>>>{};
+    final displayTitle = <String, String>{};
+    final bestLogo = <String, String>{};
+    final maxAdded = <String, int>{};
     final meta = <String, IptvItem>{};
 
     for (final item in parsed.where((i) => i.contentType == MediaContentType.series)) {
@@ -941,8 +972,8 @@ class AppStateNotifier extends StateNotifier<AppState> {
       for (int pIdx = 0; pIdx < patterns.length; pIdx++) {
         final m = patterns[pIdx].firstMatch(item.title);
         if (m != null) {
-          showName = m.group(1)!.replaceAll(RegExp(r'[\-\|:]+$'), '').trim();
-          if (pIdx < 2) {
+          showName = m.group(1)!.replaceAll(RegExp(r'[\-\|:\s]+$'), '').trim();
+          if (pIdx < 3) {
             seasonNum = int.tryParse(m.group(2)!) ?? 1;
             epNum = int.tryParse(m.group(3)!) ?? 1;
           } else {
@@ -958,9 +989,18 @@ class AppStateNotifier extends StateNotifier<AppState> {
         showName = item.title.trim();
       }
 
-      final key = '${item.groupTitle}::$showName';
-      meta.putIfAbsent(key, () => item);
-      final epList = byShow.putIfAbsent(key, () => {}).putIfAbsent(seasonNum, () => []);
+      final normKey = '${item.groupTitle.trim().toLowerCase()}::${showName.toLowerCase()}';
+      meta.putIfAbsent(normKey, () => item);
+      displayTitle.putIfAbsent(normKey, () => showName);
+      if (item.logoUrl != null && item.logoUrl!.isNotEmpty && !bestLogo.containsKey(normKey)) {
+        bestLogo[normKey] = item.logoUrl!;
+      }
+      final prevAdded = maxAdded[normKey] ?? 0;
+      if (item.addedTimestamp > prevAdded) {
+        maxAdded[normKey] = item.addedTimestamp;
+      }
+
+      final epList = byShow.putIfAbsent(normKey, () => {}).putIfAbsent(seasonNum, () => []);
       epList.add(
         SeriesEpisode(
           id: item.id,
@@ -968,7 +1008,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
           episodeNumber: matched ? epNum : (epList.length + 1),
           title: item.title,
           streamUrl: item.streamUrl,
-          thumbnailUrl: item.logoUrl,
+          thumbnailUrl: item.logoUrl ?? bestLogo[normKey],
           qualityBadges: item.qualityBadges,
         ),
       );
@@ -976,7 +1016,8 @@ class AppStateNotifier extends StateNotifier<AppState> {
 
     return byShow.entries.map((entry) {
       final base = meta[entry.key]!;
-      final cleanTitle = entry.key.split('::').last;
+      final cleanTitle = displayTitle[entry.key] ?? base.title;
+      final poster = bestLogo[entry.key] ?? base.logoUrl;
       final seasons = entry.value.entries
           .map((se) => SeriesSeason(
                 seasonNumber: se.key,
@@ -989,10 +1030,11 @@ class AppStateNotifier extends StateNotifier<AppState> {
         id: 'm3u_show_${entry.key.hashCode}',
         title: cleanTitle,
         groupTitle: base.groupTitle,
-        posterUrl: base.logoUrl,
-        backdropUrl: base.backdropUrl ?? base.logoUrl,
+        posterUrl: poster,
+        backdropUrl: poster,
         qualityBadges: base.qualityBadges,
         seasons: seasons,
+        addedTimestamp: maxAdded[entry.key] ?? base.addedTimestamp,
       );
     }).toList();
   }

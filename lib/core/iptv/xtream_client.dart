@@ -38,10 +38,55 @@ class XtreamClient {
     if (v == null) return null;
     if (v is String) {
       final t = v.trim();
-      return t.isEmpty ? null : t;
+      if (t.isEmpty || t.toLowerCase() == 'null' || t.toLowerCase() == 'false' || t.toLowerCase() == 'n/a') {
+        return null;
+      }
+      return t;
     }
     if (v is num) return v == 0 ? null : '$v';
     return null;
+  }
+
+  String? _resolveImageUrl(Map raw, List<String> keys) {
+    for (final k in keys) {
+      final val = raw[k];
+      String? s;
+      if (val is List && val.isNotEmpty) {
+        s = _safeStr(val.first);
+      } else {
+        s = _safeStr(val);
+      }
+      if (s == null) continue;
+      if (s.startsWith('//')) return 'https:$s';
+      if (s.startsWith('/')) return '$baseUrl$s';
+      if (s.startsWith('http://') || s.startsWith('https://')) return s;
+    }
+    return null;
+  }
+
+  static String _resolveCategory(Map raw, Map<String, String> catMap, String fallback) {
+    final directId = '${raw['category_id'] ?? ''}'.trim();
+    if (directId.isNotEmpty && catMap.containsKey(directId)) {
+      return catMap[directId]!;
+    }
+    final catIds = raw['category_ids'];
+    if (catIds is List) {
+      for (final cid in catIds) {
+        final k = '${cid ?? ''}'.trim();
+        if (k.isNotEmpty && catMap.containsKey(k)) {
+          return catMap[k]!;
+        }
+      }
+    }
+    final inlineName = _safeStr(raw['category_name']);
+    if (inlineName != null) return inlineName;
+    return fallback;
+  }
+
+  static List<Map> _extractMapList(dynamic decoded) {
+    if (decoded is List) return decoded.whereType<Map>().toList();
+    if (decoded is Map) return decoded.values.whereType<Map>().toList();
+    return const [];
   }
 
   static double _parseRating(dynamic r1, dynamic r2) {
@@ -103,7 +148,7 @@ class XtreamClient {
       if (cats is List) {
         for (final c in cats) {
           if (c is Map) {
-            catMap['${c['category_id']}'] = _safeStr(c['category_name']) ?? 'TV ao Vivo';
+            catMap['${c['category_id'] ?? ''}'.trim()] = _safeStr(c['category_name']) ?? 'TV ao Vivo';
           }
         }
       }
@@ -116,16 +161,22 @@ class XtreamClient {
     return list.whereType<Map>().map((raw) {
       final streamId = '${raw['stream_id'] ?? ''}';
       final name = _safeStr(raw['name']) ?? 'Canal $streamId';
-      final catName = catMap['${raw['category_id']}'] ?? 'TV ao Vivo';
+      final catName = _resolveCategory(raw, catMap, 'TV ao Vivo');
       return IptvItem(
         id: 'xt_live_$streamId',
         title: name,
         streamUrl: '$baseUrl/live/$username/$password/$streamId.$preferredExt',
         groupTitle: catName,
         contentType: MediaContentType.live,
-        logoUrl: _safeStr(raw['stream_icon']),
+        logoUrl: _resolveImageUrl(raw, ['stream_icon', 'icon', 'logo']),
         tvgId: _safeStr(raw['epg_channel_id']),
-        catchupDays: int.tryParse('${raw['tv_archive_duration'] ?? ''}'),
+        catchupDays: () {
+          final dur = int.tryParse('${raw['tv_archive_duration'] ?? ''}');
+          if (dur != null && dur > 0) return dur;
+          final arch = '${raw['tv_archive'] ?? ''}'.trim();
+          return (arch == '1' || arch.toLowerCase() == 'true') ? 3 : null;
+        }(),
+        catchupType: '${raw['tv_archive'] ?? ''}'.trim() == '1' ? 'xc' : null,
       );
     }).toList();
   }
@@ -138,26 +189,26 @@ class XtreamClient {
       if (cats is List) {
         for (final c in cats) {
           if (c is Map) {
-            catMap['${c['category_id']}'] = _safeStr(c['category_name']) ?? 'Filmes';
+            catMap['${c['category_id'] ?? ''}'.trim()] = _safeStr(c['category_name']) ?? 'Filmes';
           }
         }
       }
     } catch (_) {}
 
     final vodRaw = await IptvHttpLoader.loadTextSource(_apiUri('get_vod_streams').toString());
-    final list = jsonDecode(vodRaw);
-    if (list is! List) return [];
+    final list = _extractMapList(jsonDecode(vodRaw));
+    if (list.isEmpty) return [];
 
-    return list.whereType<Map>().map((raw) {
-      final streamId = '${raw['stream_id'] ?? ''}';
+    return list.map((raw) {
+      final streamId = '${raw['stream_id'] ?? ''}'.trim();
       final ext = _safeStr(raw['container_extension']) ?? 'mp4';
       final name = _safeStr(raw['name']) ?? 'Filme $streamId';
-      final icon = _safeStr(raw['stream_icon']);
+      final icon = _resolveImageUrl(raw, ['stream_icon', 'cover', 'cover_big', 'poster', 'movie_image']);
       return IptvItem(
         id: 'xt_vod_$streamId',
         title: name,
         streamUrl: '$baseUrl/movie/$username/$password/$streamId.$ext',
-        groupTitle: catMap['${raw['category_id']}'] ?? 'Filmes',
+        groupTitle: _resolveCategory(raw, catMap, 'Filmes'),
         contentType: MediaContentType.movie,
         logoUrl: icon,
         backdropUrl: icon,
@@ -175,28 +226,22 @@ class XtreamClient {
       if (cats is List) {
         for (final c in cats) {
           if (c is Map) {
-            catMap['${c['category_id']}'] = _safeStr(c['category_name']) ?? 'Séries';
+            catMap['${c['category_id'] ?? ''}'.trim()] = _safeStr(c['category_name']) ?? 'Séries';
           }
         }
       }
     } catch (_) {}
 
     final seriesRaw = await IptvHttpLoader.loadTextSource(_apiUri('get_series').toString());
-    final list = jsonDecode(seriesRaw);
-    if (list is! List) return [];
+    final list = _extractMapList(jsonDecode(seriesRaw));
+    if (list.isEmpty) return [];
 
-    return list.whereType<Map>().map((raw) {
-      final seriesId = '${raw['series_id'] ?? ''}';
+    return list.map((raw) {
+      final seriesId = '${raw['series_id'] ?? ''}'.trim();
       final name = _safeStr(raw['name']) ?? 'Série $seriesId';
-      final catName = catMap['${raw['category_id']}'] ?? 'Séries';
-      final cover = _safeStr(raw['cover']);
-      String? backdrop = cover;
-      final bp = raw['backdrop_path'];
-      if (bp is List && bp.isNotEmpty) {
-        backdrop = _safeStr(bp.first) ?? cover;
-      } else if (bp is String && bp.trim().isNotEmpty) {
-        backdrop = bp.trim();
-      }
+      final catName = _resolveCategory(raw, catMap, 'Séries');
+      final cover = _resolveImageUrl(raw, ['cover', 'stream_icon', 'poster', 'cover_big']);
+      final backdrop = _resolveImageUrl(raw, ['backdrop_path', 'cover_big', 'cover']) ?? cover;
       final rel = _safeStr(raw['releaseDate'] ?? raw['release_date']);
       return SeriesShow(
         id: 'xt_series_$seriesId',

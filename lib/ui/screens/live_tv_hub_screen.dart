@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../core/dvr/dvr_recording_service.dart';
+import '../../core/iptv/catchup_url_builder.dart';
+import 'cinema_player_screen.dart';
 import '../../core/input/spatial_focus_helper.dart';
 import '../../core/iptv/epg_service.dart';
 import '../../core/models/iptv_models.dart';
@@ -51,6 +53,7 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
   static const _kFavorites = '__favorites__';
   static const _kRecent = '__recent__';
   static const _kHistory = '__history__';
+  static const _kReplay = '__replay__';
   static const _kAll = '__all__';
 
   String? _selectedGroupKey; // null = só Barra 1; ao clicar em um grupo, abre Barra 2 + Preview!
@@ -151,6 +154,34 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
     await _stopAndDisposePreview();
     if (mounted) {
       widget.onOpenFullscreen(channel, groupChannels);
+    }
+  }
+
+  Future<void> _openReplayProgram(IptvItem channel, EpgProgram prog) async {
+    final appState = ref.read(appStateProvider);
+    final profile = appState.profiles.isNotEmpty ? appState.profiles.last : null;
+    final replayItem = CatchupUrlBuilder.buildReplayItem(
+      channel: channel,
+      program: prog,
+      profile: profile,
+    );
+    if (replayItem == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Este canal não disponibiliza link de programação retroativa no provedor IPTV.'),
+          ),
+        );
+      }
+      return;
+    }
+    await _stopAndDisposePreview();
+    if (mounted) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => CinemaPlayerScreen(item: replayItem),
+        ),
+      );
     }
   }
 
@@ -267,6 +298,7 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
     final favLive = allLive.where((i) => favSet.contains(i.id)).toList();
     final recentLive = allLive.where((i) => hist.containsKey(i.id)).toList()
       ..sort((a, b) => hist[b.id]!.updatedAt.compareTo(hist[a.id]!.updatedAt));
+    final replayLive = allLive.where(CatchupUrlBuilder.hasCatchupSupport).toList();
 
     final seenGroups = <String>{};
     final orderedGroups = <String>[];
@@ -295,6 +327,13 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
         icon: Icons.history_rounded,
         count: recentLive.length,
       ),
+      if (replayLive.isNotEmpty)
+        _LiveGroupEntry(
+          key: _kReplay,
+          label: 'Canais com Replay',
+          icon: Icons.replay_rounded,
+          count: replayLive.length,
+        ),
       _LiveGroupEntry(
         key: _kAll,
         label: 'Todos os Canais',
@@ -314,6 +353,7 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
       if (key == _kFavorites) return favLive;
       if (key == _kRecent) return recentLive.take(15).toList();
       if (key == _kHistory) return recentLive;
+      if (key == _kReplay) return replayLive;
       if (key == _kAll) return allLive;
       return allLive.where((c) => c.groupTitle == key).toList();
     }
@@ -1219,6 +1259,148 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
                     Text(
                       '${channel.groupTitle} • Programação EPG não disponível no XMLTV para este canal.',
                       style: const TextStyle(fontSize: 13, color: Colors.white60),
+                    ),
+                  ],
+
+                  if (CatchupUrlBuilder.hasCatchupSupport(channel)) ...[
+                    Builder(
+                      builder: (_) {
+                        final pastReplayable = progs
+                            .where((p) => p.end.isBefore(now) && CatchupUrlBuilder.canReplay(channel, p, now))
+                            .toList()
+                          ..sort((a, b) => b.start.compareTo(a.start));
+                        final dateFmt = DateFormat('dd/MM HH:mm');
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (nowProg != null) ...[
+                              const SizedBox(height: 12),
+                              TvFocusable(
+                                borderRadius: 10,
+                                focusScale: 1.03,
+                                onMoveLeft: () => SpatialFocusHelper.focusBestVisibleInNode(
+                                  _channelsScopeNode,
+                                  context,
+                                  minRightX: 250.0,
+                                ),
+                                onActivate: () => _openReplayProgram(channel, nowProg),
+                                builder: (_, focused) => Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                                  decoration: BoxDecoration(
+                                    color: focused ? const Color(0xFFF5F5F7) : const Color(0x330A84FF),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: focused ? Colors.white : AppleTvColors.accentBlue,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.replay_rounded,
+                                        size: 17,
+                                        color: focused ? const Color(0xFF111114) : AppleTvColors.hdrCyan,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'Assistir programa atual do início (Start-Over)',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: focused ? const Color(0xFF111114) : Colors.white,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                            if (pastReplayable.isNotEmpty) ...[
+                              const SizedBox(height: 18),
+                              Text(
+                                'PROGRAMAÇÃO RETROATIVA — REPLAY (${channel.catchupDays ?? 3}d • OK para assistir)',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.8,
+                                  color: AppleTvColors.hdrCyan,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              for (final rp in pastReplayable.take(25))
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 7),
+                                  child: TvFocusable(
+                                    borderRadius: 12,
+                                    focusScale: 1.015,
+                                    onMoveLeft: () => SpatialFocusHelper.focusBestVisibleInNode(
+                                      _channelsScopeNode,
+                                      context,
+                                      minRightX: 250.0,
+                                    ),
+                                    onActivate: () => _openReplayProgram(channel, rp),
+                                    builder: (_, focused) => Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                      decoration: BoxDecoration(
+                                        color: focused
+                                            ? const Color(0xFFF5F5F7)
+                                            : const Color(0x1E0A84FF),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: focused ? Colors.white : const Color(0x330A84FF),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        crossAxisAlignment: CrossAxisAlignment.center,
+                                        children: [
+                                          Icon(
+                                            Icons.history_rounded,
+                                            size: 16,
+                                            color: focused ? AppleTvColors.accentBlue : AppleTvColors.hdrCyan,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          SizedBox(
+                                            width: 98,
+                                            child: Text(
+                                              dateFmt.format(rp.start),
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: focused ? AppleTvColors.accentBlue : AppleTvColors.hdrCyan,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              rp.title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: focused ? const Color(0xFF111114) : Colors.white,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Text(
+                                            '▶ Replay',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: focused ? const Color(0xFF111114) : AppleTvColors.hdrCyan,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ],
+                        );
+                      },
                     ),
                   ],
 

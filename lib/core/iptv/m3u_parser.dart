@@ -1,13 +1,61 @@
 import '../models/iptv_models.dart';
 
-/// Parser completo de listas M3U/M3U8 compatível com #EXTINF, #EXTVLCOPT,
-/// #KODIPROP (DRM), catchup/catchup-source e classificação precisa de Canais, Filmes e Séries.
+/// Parser universal de listas M3U/M3U8 compatível com todos os formatos IPTV:
+/// - #EXTINF, #EXTGRP, #EXTVLCOPT, #KODIPROP (DRM), catchup/catchup-source
+/// - Classificação rigorosa por prioridade:
+///   1) Caminho explícito da URL (/live/, /movie/, /vod/, /series/)
+///   2) Canais 24h / TV ao Vivo (nunca caem em Séries!)
+///   3) Episódios de Séries (S01E02 / T01E02 / 1x02 / Temporada X)
+///   4) Filmes VOD (.mp4/.mkv/.avi ou grupos de filmes)
 class M3uParser {
   static final RegExp _attrRegex = RegExp(r'([a-zA-Z0-9_-]+)="([^"]*)"');
-  static final RegExp _episodeInTitleRegex = RegExp(
-    r'(\b[ST]\d{1,2}\s*E\d{1,3}\b|\b\d{1,2}x\d{1,3}\b|\bEP\.?\s*\d{1,3}\b|\bTEMPORADA\s*\d{1,2}\b)',
+
+  static final RegExp _strictEpisodeRegex = RegExp(
+    r'(\b[ST]\d{1,2}\s*[-_.]?\s*E\d{1,3}\b|\b\d{1,2}x\d{1,3}\b|\bTEMPORADA\s*\d{1,2}\s*[-–|]?\s*EP|\bEPIS[OÓ]DIO\s*\d{1,3}\b)',
     caseSensitive: false,
   );
+
+  static final RegExp _looseEpRegex = RegExp(
+    r'(\bEP\.?\s*\d{1,3}\b|\bE\d{2,3}\b)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _vodExtRegex = RegExp(
+    r'\.(mp4|mkv|avi|mov|m4v|wmv|flv|webm)(\?.*)?$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _liveExtRegex = RegExp(
+    r'\.(ts|m3u8|m3u)(\?.*)?$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _live24hRegex = RegExp(
+    r'(\b24\s*h[sr]?s?\b|\b24/7\b|\b24\s*horas\b|\bcanais\b|\bcanal\b|\btv\s+ao\s+vivo\b|\babertos\b|\besportes\b|\bnot[ií]cias\b|\bppv\b|\bjogos\s+do\s+dia\b|\bpluto\b|\bsamsung\s*tv\b|\br[aá]dio\b)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _movieGroupRegex = RegExp(
+    r'(\bfilmes?\b|\bmovies?\b|\bvod\b|\bcinema\b|\blan[çc]amentos?\b|\ba[çc][ãa]o\b|\bcom[eé]dia\b|\bdrama\b|\bterror\b|\bsuspense\b|\bfic[çc][ãa]o\b|\banima[çc][ãa]o\b|\binfantil\b|\bdocument[aá]rios?\b|\baventura\b|\bromance\b|\bguerra\b|\bfaroeste\b|\bnacionais\b|\badultos?\b|\b\+18\b|\boscar\b|\bmarvel\b|\bdc\b|\bher[oó]is\b)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _seriesGroupRegex = RegExp(
+    r'(\bs[eé]ries?\b|\bnovelas?\b|\bdoramas?\b|\banimes?\b|\bnetflix\b|\bprime\s*video\b|\bamazon\b|\bdisney\b|\bapple\s*tv\b|\bhbo\b|\bmax\b|\bparamount\b|\bgloboplay\b|\bcrunchyroll\b|\bstar\+?\b)',
+    caseSensitive: false,
+  );
+
+  static String? _cleanLogo(String? raw) {
+    if (raw == null) return null;
+    final t = raw.trim();
+    if (t.isEmpty || t.toLowerCase() == 'null' || t.toLowerCase() == 'n/a') {
+      return null;
+    }
+    if (!t.startsWith('http://') && !t.startsWith('https://')) {
+      return null;
+    }
+    return t;
+  }
 
   static List<IptvItem> parse(String content) {
     final lines = content.split(RegExp(r'\r?\n'));
@@ -15,6 +63,7 @@ class M3uParser {
 
     Map<String, String> attrs = {};
     String? title;
+    String? extGrp;
     String? userAgent;
     String? referrer;
     String? drmScheme;
@@ -27,11 +76,20 @@ class M3uParser {
 
       if (line.startsWith('#EXTINF:')) {
         attrs = {};
+        extGrp = null;
         for (final match in _attrRegex.allMatches(line)) {
           attrs[match.group(1)!.toLowerCase()] = match.group(2)!;
         }
         final commaIdx = line.lastIndexOf(',');
-        title = commaIdx != -1 ? line.substring(commaIdx + 1).trim() : 'Canal ${index + 1}';
+        final rawTitle = commaIdx != -1 ? line.substring(commaIdx + 1).trim() : '';
+        title = rawTitle.isNotEmpty
+            ? rawTitle
+            : (attrs['tvg-name']?.trim().isNotEmpty == true
+                ? attrs['tvg-name']!.trim()
+                : 'Canal ${index + 1}');
+      } else if (line.startsWith('#EXTGRP:')) {
+        final g = line.substring('#EXTGRP:'.length).trim();
+        if (g.isNotEmpty) extGrp = g;
       } else if (line.startsWith('#EXTVLCOPT:')) {
         final opt = line.substring('#EXTVLCOPT:'.length);
         if (opt.startsWith('http-user-agent=')) {
@@ -48,11 +106,19 @@ class M3uParser {
         }
       } else if (!line.startsWith('#')) {
         final itemTitle = title ?? 'Stream ${index + 1}';
-        final group = attrs['group-title']?.isNotEmpty == true
-            ? attrs['group-title']!
-            : 'TV ao Vivo';
-        final type = _inferContentType(line, itemTitle, group);
+        final rawGroup = (attrs['group-title']?.trim().isNotEmpty == true)
+            ? attrs['group-title']!.trim()
+            : (extGrp ?? 'Geral');
+        final type = _inferContentType(line, itemTitle, rawGroup);
+        final group = rawGroup == 'Geral'
+            ? switch (type) {
+                MediaContentType.live => 'TV ao Vivo',
+                MediaContentType.movie => 'Filmes',
+                MediaContentType.series => 'Séries',
+              }
+            : rawGroup;
         final badges = _inferBadges(itemTitle, group);
+        final logo = _cleanLogo(attrs['tvg-logo'] ?? attrs['logo']);
 
         items.add(
           IptvItem(
@@ -63,7 +129,8 @@ class M3uParser {
             streamUrl: line,
             groupTitle: group,
             contentType: type,
-            logoUrl: attrs['tvg-logo'],
+            logoUrl: logo,
+            backdropUrl: logo,
             tvgId: attrs['tvg-id'],
             userAgent: userAgent,
             referrer: referrer,
@@ -71,15 +138,17 @@ class M3uParser {
                 ? DrmConfig(scheme: drmScheme, licenseUrl: drmLicense)
                 : null,
             qualityBadges: badges,
-            catchupDays: int.tryParse(attrs['catchup-days'] ?? ''),
+            catchupDays: int.tryParse(attrs['catchup-days'] ?? attrs['timeshift'] ?? attrs['tvg-rec'] ?? ''),
             catchupType: attrs['catchup'],
             catchupSource: attrs['catchup-source'],
+            addedTimestamp: index + 1,
           ),
         );
 
         index++;
         attrs = {};
         title = null;
+        extGrp = null;
         userAgent = null;
         referrer = null;
         drmScheme = null;
@@ -92,29 +161,55 @@ class M3uParser {
   static MediaContentType _inferContentType(String url, String title, String group) {
     final lowerUrl = url.toLowerCase();
     final lowerGroup = group.toLowerCase();
+    final lowerTitle = title.toLowerCase();
 
-    if (lowerUrl.contains('/series/') ||
-        _episodeInTitleRegex.hasMatch(title) ||
-        lowerGroup.contains('série') ||
-        lowerGroup.contains('serie') ||
-        lowerGroup.contains('novela') ||
-        lowerGroup.contains('anime') ||
-        lowerGroup.contains('dorama')) {
+    // 1. Caminho explícito da URL (100% confiável em servidores Xtream / Stalker / VOD)
+    if (lowerUrl.contains('/live/')) return MediaContentType.live;
+    if (lowerUrl.contains('/series/')) return MediaContentType.series;
+    if (lowerUrl.contains('/movie/') || lowerUrl.contains('/vod/')) {
+      return MediaContentType.movie;
+    }
+
+    final hasVodExt = _vodExtRegex.hasMatch(lowerUrl);
+    final hasLiveExt = _liveExtRegex.hasMatch(lowerUrl);
+
+    // 2. Canais 24h / TV ao Vivo nunca devem ser classificados como Séries
+    if (!hasVodExt &&
+        (_live24hRegex.hasMatch(lowerGroup) || _live24hRegex.hasMatch(lowerTitle))) {
+      return MediaContentType.live;
+    }
+
+    // 3. Padrão explícito de episódio (S01E02, T01E02, 1x02, Temporada X Ep Y)
+    if (_strictEpisodeRegex.hasMatch(title)) {
+      return MediaContentType.series;
+    }
+    if (hasVodExt && _looseEpRegex.hasMatch(title)) {
       return MediaContentType.series;
     }
 
-    if (lowerUrl.contains('/movie/') ||
-        lowerUrl.endsWith('.mkv') ||
-        lowerUrl.endsWith('.mp4') ||
-        lowerUrl.endsWith('.avi') ||
-        lowerGroup.contains('filme') ||
-        lowerGroup.contains('vod') ||
-        lowerGroup.contains('movie') ||
-        lowerGroup.contains('lançamento') ||
-        lowerGroup.contains('lancamento') ||
-        lowerGroup.contains('cinema')) {
+    // 4. Se tem extensão de arquivo de vídeo (mp4/mkv/avi/mov) sem padrão de episódio -> Filme!
+    //    (Exceto se o grupo for explicitamente só de séries/novelas/doramas sem "filme")
+    if (hasVodExt) {
+      if (_seriesGroupRegex.hasMatch(lowerGroup) &&
+          !lowerGroup.contains('filme') &&
+          !lowerGroup.contains('movie')) {
+        return MediaContentType.series;
+      }
       return MediaContentType.movie;
     }
+
+    // 5. Sem extensão VOD: verifica se é claramente grupo de Filmes ou Séries (e não stream .ts/.m3u8 ao vivo)
+    if (!hasLiveExt) {
+      if (_movieGroupRegex.hasMatch(lowerGroup)) {
+        return MediaContentType.movie;
+      }
+      if (_seriesGroupRegex.hasMatch(lowerGroup) &&
+          !lowerGroup.contains('filme') &&
+          !lowerGroup.contains('movie')) {
+        return MediaContentType.series;
+      }
+    }
+
     return MediaContentType.live;
   }
 
