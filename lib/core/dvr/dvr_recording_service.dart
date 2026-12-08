@@ -23,7 +23,9 @@ class DvrController extends StateNotifier<List<DvrRecording>> {
   static const _androidServiceChannel = MethodChannel('auratv/dvr_service');
 
   final Map<String, _ActiveRecorderJob> _activeJobs = {};
+  final Set<String> _launchingIds = <String>{};
   Timer? _schedulerTimer;
+  DateTime _lastProgressPersistAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   DvrController() : super(const []) {
     _loadSaved();
@@ -149,39 +151,67 @@ class DvrController extends StateNotifier<List<DvrRecording>> {
   }
 
   Future<void> _launchRecorder(DvrRecording rec) async {
-    if (_activeJobs.containsKey(rec.id)) return;
+    if (_activeJobs.containsKey(rec.id) || !_launchingIds.add(rec.id)) return;
 
-    final dir = await _recordingsDirectory();
-    final safeName = rec.programTitle
-        .replaceAll(RegExp(r'[^a-zA-Z0-9_\- ]'), '')
-        .replaceAll(' ', '_');
-    final filePath = '${dir.path}${Platform.pathSeparator}${rec.id}_$safeName.ts';
+    try {
+      final dir = await _recordingsDirectory();
+      // Uma parada ou exclusão pode ocorrer enquanto o volume está sendo verificado.
+      final current = state.where((r) => r.id == rec.id).firstOrNull;
+      if (current == null ||
+          (current.status != DvrStatus.scheduled && current.status != DvrStatus.recording)) {
+        return;
+      }
 
-    _updateRecord(
-      rec.id,
-      (r) => r.copyWith(filePath: filePath, status: DvrStatus.recording),
-    );
-    await _syncAndroidForegroundService();
+      final safeName = rec.programTitle
+          .replaceAll(RegExp(r'[^a-zA-Z0-9_ -]'), '')
+          .replaceAll(' ', '_');
+      final filePath = '${dir.path}${Platform.pathSeparator}${rec.id}_$safeName.ts';
 
-    final job = _ActiveRecorderJob(
-      recording: rec.copyWith(filePath: filePath),
-      onProgress: (bytes) {
-        _updateRecord(rec.id, (r) => r.copyWith(bytesWritten: bytes));
-      },
-      onFinished: (error) {
-        _activeJobs.remove(rec.id);
-        _updateRecord(
-          rec.id,
-          (r) => r.copyWith(
-            status: error == null ? DvrStatus.completed : DvrStatus.failed,
-            errorMessage: error,
-          ),
-        );
-        _syncAndroidForegroundService();
-      },
-    );
-    _activeJobs[rec.id] = job;
-    unawaited(job.start());
+      _updateRecord(
+        rec.id,
+        (r) => r.copyWith(filePath: filePath, status: DvrStatus.recording),
+      );
+
+      final job = _ActiveRecorderJob(
+        recording: rec.copyWith(filePath: filePath),
+        onProgress: (bytes) {
+          final now = DateTime.now();
+          final persistProgress = now.difference(_lastProgressPersistAt) >=
+              const Duration(seconds: 30);
+          if (persistProgress) _lastProgressPersistAt = now;
+          _updateRecord(
+            rec.id,
+            (r) => r.copyWith(bytesWritten: bytes),
+            persist: persistProgress,
+          );
+        },
+        onFinished: (error) {
+          _activeJobs.remove(rec.id);
+          _updateRecord(
+            rec.id,
+            (r) => r.copyWith(
+              status: error == null ? DvrStatus.completed : DvrStatus.failed,
+              errorMessage: error,
+            ),
+          );
+          _syncAndroidForegroundService();
+        },
+      );
+      _activeJobs[rec.id] = job;
+      await _syncAndroidForegroundService();
+      unawaited(job.start());
+    } catch (error) {
+      _updateRecord(
+        rec.id,
+        (r) => r.copyWith(
+          status: DvrStatus.failed,
+          errorMessage: 'Não foi possível iniciar a gravação: $error',
+        ),
+      );
+      await _syncAndroidForegroundService();
+    } finally {
+      _launchingIds.remove(rec.id);
+    }
   }
 
   Future<Directory> _recordingsDirectory() async {
@@ -212,9 +242,13 @@ class DvrController extends StateNotifier<List<DvrRecording>> {
     } catch (_) {}
   }
 
-  void _updateRecord(String id, DvrRecording Function(DvrRecording) transform) {
+  void _updateRecord(
+    String id,
+    DvrRecording Function(DvrRecording) transform, {
+    bool persist = true,
+  }) {
     state = state.map((r) => r.id == id ? transform(r) : r).toList();
-    _persist();
+    if (persist) unawaited(_persist());
   }
 
   @override
@@ -250,23 +284,25 @@ class _ActiveRecorderJob {
 
   Future<void> start() async {
     _http = http.Client();
-    final file = File(recording.filePath!);
-    final sink = file.openWrite(mode: FileMode.writeOnlyAppend);
+    IOSink? sink;
 
     try {
+      final file = File(recording.filePath!);
+      final openedSink = file.openWrite(mode: FileMode.writeOnlyAppend);
+      sink = openedSink;
       final isHls = recording.streamUrl.toLowerCase().contains('.m3u8');
       if (isHls) {
-        await _recordHlsLoop(sink);
+        await _recordHlsLoop(openedSink);
       } else {
-        await _recordDirectStreamLoop(sink);
+        await _recordDirectStreamLoop(openedSink);
       }
-      await sink.flush();
-      await sink.close();
+      await openedSink.flush();
+      await openedSink.close();
       onFinished(null);
     } catch (e) {
       try {
-        await sink.flush();
-        await sink.close();
+        await sink?.flush();
+        await sink?.close();
       } catch (_) {}
       if (!_cancelled) {
         onFinished('$e');

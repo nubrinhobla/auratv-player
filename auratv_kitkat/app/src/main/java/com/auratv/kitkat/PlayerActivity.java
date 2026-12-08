@@ -325,6 +325,11 @@ public class PlayerActivity extends Activity {
         root.addView(zappingDrawer, zlp);
 
         setContentView(root);
+        btnPlayPause.post(new Runnable() {
+            @Override public void run() {
+                if (btnPlayPause != null && btnPlayPause.isShown()) btnPlayPause.requestFocus();
+            }
+        });
 
         videoView.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
             @Override public void onPrepared(MediaPlayer mp) {
@@ -666,7 +671,31 @@ public class PlayerActivity extends Activity {
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_A) {
+            if (event.getRepeatCount() > 0) return true;
+            if (!osdVisible && !zappingVisible) {
+                showOsd(true);
+                return true;
+            }
+            if (zappingVisible && zappingListView != null && zappingListView.hasFocus()) {
+                int position = zappingListView.getSelectedItemPosition();
+                if (position >= 0) {
+                    zappingListView.performItemClick(
+                            zappingListView.getSelectedView(), position,
+                            zappingListView.getSelectedItemId());
+                }
+                return true;
+            }
+            View focused = getCurrentFocus();
+            if (focused != null && focused.isShown() && focused.isClickable()) {
+                focused.performClick();
+                scheduleHideOsd();
+                return true;
+            }
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_BUTTON_B) {
+            if (keyCode == KeyEvent.KEYCODE_BUTTON_B && event.getRepeatCount() > 0) return true;
             if (zappingVisible) {
                 zappingVisible = false;
                 zappingDrawer.setVisibility(View.GONE);

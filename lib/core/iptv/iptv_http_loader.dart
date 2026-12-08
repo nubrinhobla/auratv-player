@@ -3,7 +3,7 @@ import 'dart:io';
 
 /// Carregador HTTP/Arquivo otimizado para servidores IPTV reais:
 /// - Usa User-Agent compatível com painéis IPTV (evita bloqueio HTTP 403 do Dart default)
-/// - Aceita certificados HTTPS auto-assinados comuns em provedores IPTV
+/// - Mantém a validação padrão de certificados HTTPS para proteger credenciais e playlists
 /// - Suporta listas grandes (até 120s de timeout), redirecionamentos, .gz e arquivos locais (.m3u/.m3u8)
 /// - Decodifica UTF-8 com fallback seguro para Latin-1/Windows-1252 (acentos em português)
 class IptvHttpLoader {
@@ -30,8 +30,7 @@ class IptvHttpLoader {
 
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 25)
-      ..idleTimeout = const Duration(seconds: 60)
-      ..badCertificateCallback = (cert, host, port) => true;
+      ..idleTimeout = const Duration(seconds: 60);
 
     try {
       final request = await client.getUrl(uri).timeout(const Duration(seconds: 25));

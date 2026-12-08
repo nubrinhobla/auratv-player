@@ -117,10 +117,35 @@ class DvrStorageManager {
     if (Platform.isAndroid) {
       try {
         final freeBytes = await _channel.invokeMethod<int>('getFreeBytes', {'path': dirPath});
-        if (freeBytes != null) {
-          return freeBytes >= minFreeMb * 1024 * 1024;
-        }
-      } catch (_) {}
+        return freeBytes != null && freeBytes >= minFreeMb * 1024 * 1024;
+      } catch (_) {
+        // Não inicie uma gravação se o espaço não pôde ser verificado.
+        return false;
+      }
+    }
+    if (Platform.isWindows) {
+      final drive = RegExp(r'^([A-Za-z]:)')
+          .firstMatch(Directory(dirPath).absolute.path)
+          ?.group(1);
+      if (drive == null) return false;
+      try {
+        final driveRoot = '$drive\\';
+        final result = await Process.run(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            '[System.IO.DriveInfo]::new("$driveRoot").AvailableFreeSpace',
+          ],
+        ).timeout(const Duration(seconds: 5));
+        final freeBytes = int.tryParse('${result.stdout}'.trim());
+        return result.exitCode == 0 &&
+            freeBytes != null &&
+            freeBytes >= minFreeMb * 1024 * 1024;
+      } catch (_) {
+        return false;
+      }
     }
     return true;
   }
