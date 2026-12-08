@@ -55,7 +55,11 @@ class _AuraTvAppState extends ConsumerState<AuraTvApp> {
   @override
   void initState() {
     super.initState();
-// Direcionais, Confirmar (✕/A) e Voltar (○/B) já entram como eventos nativos do Windows via keybd_event!
+    _gpSub = ref
+        .read(consoleInputProvider.notifier)
+        .commands
+        .listen(_dispatchGamepadCommand);
+    // Direcionais, confirmar e voltar também chegam como teclas nativas no Windows.
     HardwareKeyboard.instance.addHandler(_onGlobalKeyEvent);
   }
 
@@ -152,6 +156,31 @@ class _AuraTvAppState extends ConsumerState<AuraTvApp> {
     super.dispose();
   }
 
+  Widget _scalePlatformUi(BuildContext context, Widget? child) {
+    // Ajuste leve para telas de sala: reduz a densidade visual no Android TV e
+    // amplia textos, controles e navegação no Windows. O layout recebe a área
+    // lógica correspondente para continuar responsivo; o toque/foco segue a transformação.
+    final scale = Platform.isAndroid ? 0.94 : (Platform.isWindows ? 1.08 : 1.0);
+    final content = child ?? const SizedBox.shrink();
+    if (scale == 1.0) return content;
+
+    final media = MediaQuery.of(context);
+    final designSize = Size(media.size.width / scale, media.size.height / scale);
+    return ClipRect(
+      child: FittedBox(
+        fit: BoxFit.fill,
+        alignment: Alignment.topLeft,
+        child: SizedBox.fromSize(
+          size: designSize,
+          child: MediaQuery(
+            data: media.copyWith(size: designSize),
+            child: content,
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final hideCursor = ref.watch(consoleInputProvider.select((s) => s.hideMouseCursor));
@@ -191,6 +220,7 @@ class _AuraTvAppState extends ConsumerState<AuraTvApp> {
           title: 'AuraTV',
           debugShowCheckedModeBanner: false,
           theme: AppleTvTheme.dark(),
+          builder: _scalePlatformUi,
           home: const HomeShell(),
         ),
       ),
