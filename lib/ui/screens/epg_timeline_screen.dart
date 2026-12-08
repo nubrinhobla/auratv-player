@@ -50,6 +50,8 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
   EpgProgram? _focusedProgram;
   int _focusedRowIdx = 0;
   final FocusNode _epgFocusNode = FocusNode();
+  final FocusScopeNode _epgControlsFocusScopeNode =
+      FocusScopeNode(debugLabel: 'epg_filters_and_actions');
 
   final DateFormat _timeFmt = DateFormat('HH:mm');
 
@@ -181,6 +183,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
     _channelVerticalCtrl.dispose();
     _gridVerticalCtrl.dispose();
     _epgFocusNode.dispose();
+    _epgControlsFocusScopeNode.dispose();
     super.dispose();
   }
 
@@ -210,6 +213,9 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
       autofocus: true,
       onKeyEvent: (event) {
         if (event is! KeyDownEvent) return;
+        // Enquanto o foco estiver nos filtros/botões, o OK deve selecionar o controle
+        // focado (ex.: ChoiceChip), nunca iniciar a reprodução do canal selecionado.
+        if (_epgControlsFocusScopeNode.hasFocus) return;
         final k = event.logicalKey;
         if (k == LogicalKeyboardKey.arrowDown) {
           _moveEpgSelection(rowDelta: 1, programDelta: 0, channels: visibleChannels, epgMap: appState.epgByChannel);
@@ -238,8 +244,16 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
       padding: const EdgeInsets.only(top: 24),
       child: Column(
         children: [
-          _buildProgramPreviewHeader(),
-          _buildCategoryAndActionBar(groups),
+          FocusScope(
+            node: _epgControlsFocusScopeNode,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildProgramPreviewHeader(),
+                _buildCategoryAndActionBar(groups),
+              ],
+            ),
+          ),
           const SizedBox(height: 8),
           Expanded(
             child: visibleChannels.isEmpty

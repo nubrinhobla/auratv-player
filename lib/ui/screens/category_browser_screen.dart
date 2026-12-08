@@ -41,6 +41,8 @@ class _CategoryGroupEntry {
 /// - ▼ na barra de busca -> foca o 1º item da grade
 /// - Voltar/Esc na grade -> retorna para a barra de grupos; na barra -> volta ao Menu Principal
 class CategoryBrowserScreen extends ConsumerStatefulWidget {
+  static const releasesGroupKey = '__releases__';
+
   final MediaContentType contentType;
   final ValueChanged<IptvItem> onSelectItem;
   final ValueChanged<SeriesShow> onSelectSeries;
@@ -66,7 +68,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
   static const _kRecent = '__recent__';
   static const _kAll = '__all__';
   static const _kRecentlyAdded = '__recently_added__';
-  static const _kReleases = '__releases__';
+  static const _kReleases = CategoryBrowserScreen.releasesGroupKey;
 
   String _selectedGroupKey = _kAll;
   String _searchText = '';
@@ -241,7 +243,11 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
     _focusFirstGridItem(waitForRebuild: changed);
   }
 
+  bool _isOscar2025Group(String name) =>
+      name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '').contains('oscar2025');
+
   bool _isReleasesGroup(String name) {
+    if (_isOscar2025Group(name)) return false;
     final l = name.toLowerCase();
     return l.contains('lançamento') ||
         l.contains('lancamento') ||
@@ -319,9 +325,15 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
       ..sort((a, b) => hist[b.id]!.updatedAt.compareTo(hist[a.id]!.updatedAt));
     final recentItems = allItems.where((i) => hist.containsKey(i.id)).toList()
       ..sort((a, b) => hist[b.id]!.updatedAt.compareTo(hist[a.id]!.updatedAt));
+    final releaseMovies = allItems
+        .where((i) => _isReleasesGroup('${i.groupTitle} ${i.title}'))
+        .toList();
 
     final orderedGroupNames = _orderPlaylistGroups(
-      allItems.map((i) => i.groupTitle).toList(),
+      allItems
+          .map((i) => i.groupTitle)
+          .where((group) => !_isOscar2025Group(group))
+          .toList(),
     );
 
     final countsByGroup = <String, int>{};
@@ -349,6 +361,13 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
         icon: Icons.history_rounded,
         count: recentItems.length,
       ),
+      if (widget.contentType == MediaContentType.movie)
+        _CategoryGroupEntry(
+          key: _kReleases,
+          label: 'Lançamentos',
+          icon: Icons.auto_awesome_rounded,
+          count: releaseMovies.length,
+        ),
       _CategoryGroupEntry(
         key: _kAll,
         label: widget.contentType == MediaContentType.live ? 'Todos os Canais' : 'Todos os Filmes',
@@ -381,6 +400,8 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
       activeList = continueItems;
     } else if (_selectedGroupKey == _kRecent) {
       activeList = recentItems;
+    } else if (_selectedGroupKey == _kReleases && widget.contentType == MediaContentType.movie) {
+      activeList = releaseMovies;
     } else if (_selectedGroupKey == _kAll) {
       activeList = allItems;
     } else {
@@ -519,7 +540,10 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
       });
 
     final orderedGroupNames = _orderPlaylistGroups(
-      allSeries.map((s) => s.groupTitle).toList(),
+      allSeries
+          .map((s) => s.groupTitle)
+          .where((group) => !_isOscar2025Group(group))
+          .toList(),
     );
 
     final countsByGroup = <String, int>{};

@@ -29,9 +29,12 @@ class ConsolePromptBar extends ConsumerWidget {
         alignment: Alignment.bottomRight,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(0, 0, 22, 14),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(18),
-            child: BackdropFilter(
+          child: Transform.scale(
+            scale: 0.86,
+            alignment: Alignment.bottomRight,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: BackdropFilter(
               filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -119,6 +122,7 @@ class ConsolePromptBar extends ConsumerWidget {
                   ],
                 ),
               ),
+            ),
             ),
           ),
         ),
