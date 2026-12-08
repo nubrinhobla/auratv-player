@@ -323,7 +323,8 @@ class MediaTrackOption {
 
 class PlayerAudioVideoSettings {
   final bool audioPassthrough; // AC-3, E-AC-3, Atmos, TrueHD, DTS, DTS-HD MA
-  final bool matchContentFrameRate; // Android TV 14 23.976/24/50/60Hz switching
+  final bool matchContentFrameRate; // Android TV: solicita cambio de Hz para igualar el video
+  final bool enableFrameInterpolation; // Windows/libmpv: interpolação temporal experimental
   final bool preferHardwareDecoding; // D3D11/Vulkan/MediaCodec 4K HEVC/AV1
   final bool enableDolbyVision;
   final bool enableHdrPassthrough;
@@ -336,6 +337,7 @@ class PlayerAudioVideoSettings {
   const PlayerAudioVideoSettings({
     this.audioPassthrough = false,
     this.matchContentFrameRate = true,
+    this.enableFrameInterpolation = false,
     this.preferHardwareDecoding = true,
     this.enableDolbyVision = true,
     this.enableHdrPassthrough = true,
@@ -349,6 +351,7 @@ class PlayerAudioVideoSettings {
   PlayerAudioVideoSettings copyWith({
     bool? audioPassthrough,
     bool? matchContentFrameRate,
+    bool? enableFrameInterpolation,
     bool? preferHardwareDecoding,
     bool? enableDolbyVision,
     bool? enableHdrPassthrough,
@@ -362,6 +365,8 @@ class PlayerAudioVideoSettings {
         audioPassthrough: audioPassthrough ?? this.audioPassthrough,
         matchContentFrameRate:
             matchContentFrameRate ?? this.matchContentFrameRate,
+        enableFrameInterpolation:
+            enableFrameInterpolation ?? this.enableFrameInterpolation,
         preferHardwareDecoding:
             preferHardwareDecoding ?? this.preferHardwareDecoding,
         enableDolbyVision: enableDolbyVision ?? this.enableDolbyVision,
@@ -377,6 +382,7 @@ class PlayerAudioVideoSettings {
   Map<String, dynamic> toJson() => {
         'audioPassthrough': audioPassthrough,
         'matchContentFrameRate': matchContentFrameRate,
+        'enableFrameInterpolation': enableFrameInterpolation,
         'preferHardwareDecoding': preferHardwareDecoding,
         'enableDolbyVision': enableDolbyVision,
         'enableHdrPassthrough': enableHdrPassthrough,
@@ -391,6 +397,8 @@ class PlayerAudioVideoSettings {
       PlayerAudioVideoSettings(
         audioPassthrough: json['audioPassthrough'] as bool? ?? false,
         matchContentFrameRate: json['matchContentFrameRate'] as bool? ?? true,
+        enableFrameInterpolation:
+            json['enableFrameInterpolation'] as bool? ?? false,
         preferHardwareDecoding: json['preferHardwareDecoding'] as bool? ?? true,
         enableDolbyVision: json['enableDolbyVision'] as bool? ?? true,
         enableHdrPassthrough: json['enableHdrPassthrough'] as bool? ?? true,

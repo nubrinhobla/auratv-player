@@ -1679,6 +1679,14 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 value: s.matchContentFrameRate,
                 onChanged: (v) => notifier.updateAvSettings(s.copyWith(matchContentFrameRate: v)),
               ),
+              if (Platform.isWindows)
+                _AppleSettingSwitchRow(
+                  title: 'Interpolação de quadros — experimental (Windows/libmpv; reabra o vídeo após alterar)',
+                  value: s.enableFrameInterpolation,
+                  onChanged: (v) => notifier.updateAvSettings(
+                    s.copyWith(enableFrameInterpolation: v),
+                  ),
+                ),
               _AppleSettingSwitchRow(
                 title: 'Dolby Vision & HDR10+',
                 value: s.enableDolbyVision,

@@ -98,6 +98,21 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     await _safeSetMpvProperty('tone-mapping', 'bt.2446a');
     await _safeSetMpvProperty('hdr-compute-peak', 'no');
 
+    // Experimento de suavização temporal. O mpv interpola quadros e sincroniza
+    // a apresentação ao relógio da tela; pode aumentar uso de GPU, latência ou
+    // criar artefatos. Mantido desativado por padrão para comparação A/B.
+    await _safeSetMpvProperty(
+      'interpolation',
+      settings.enableFrameInterpolation ? 'yes' : 'no',
+    );
+    await _safeSetMpvProperty(
+      'video-sync',
+      settings.enableFrameInterpolation ? 'display-resample' : 'audio',
+    );
+    if (settings.enableFrameInterpolation) {
+      await _safeSetMpvProperty('tscale', 'oversample');
+    }
+
     // Áudio: por padrão usa WASAPI compartilhado (funciona em qualquer PC/fone/caixa/HDMI).
     // Só ativa passthrough SPDIF/HDMI quando o usuário ligar explicitamente nos Ajustes.
     if (settings.audioPassthrough) {
