@@ -50,6 +50,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
   EpgProgram? _focusedProgram;
   int _focusedRowIdx = 0;
   final FocusNode _epgFocusNode = FocusNode();
+  final FocusNode _epgTimelineFocusNode = FocusNode(debugLabel: 'epg_timeline');
   final FocusScopeNode _epgControlsFocusScopeNode =
       FocusScopeNode(debugLabel: 'epg_filters_and_actions');
 
@@ -183,6 +184,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
     _channelVerticalCtrl.dispose();
     _gridVerticalCtrl.dispose();
     _epgFocusNode.dispose();
+    _epgTimelineFocusNode.dispose();
     _epgControlsFocusScopeNode.dispose();
     super.dispose();
   }
@@ -250,19 +252,32 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _buildProgramPreviewHeader(),
-                _buildCategoryAndActionBar(groups),
+                Focus(
+                  onKeyEvent: (_, event) {
+                    if (event is KeyDownEvent &&
+                        event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                      _epgTimelineFocusNode.requestFocus();
+                      return KeyEventResult.handled;
+                    }
+                    return KeyEventResult.ignored;
+                  },
+                  child: _buildCategoryAndActionBar(groups),
+                ),
               ],
             ),
           ),
           const SizedBox(height: 8),
           Expanded(
-            child: visibleChannels.isEmpty
-                ? const Center(
-                    child: Text(
-                      'Nenhum canal ao vivo encontrado. Adicione uma lista M3U ou Xtream.',
-                    ),
-                  )
-                : _buildTimelineBody(visibleChannels, appState.epgByChannel),
+            child: Focus(
+              focusNode: _epgTimelineFocusNode,
+              child: visibleChannels.isEmpty
+                  ? const Center(
+                      child: Text(
+                        'Nenhum canal ao vivo encontrado. Adicione uma lista M3U ou Xtream.',
+                      ),
+                    )
+                  : _buildTimelineBody(visibleChannels, appState.epgByChannel),
+            ),
           ),
         ],
       ),
@@ -478,11 +493,19 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
                       child: ChoiceChip(
                         label: Text(g),
                         selected: g == _selectedGroup,
-                        onSelected: (_) => setState(() {
-                          _selectedGroup = g;
-                          _focusedChannel = null;
-                          _focusedProgram = null;
-                        }),
+                        onSelected: (_) {
+                          setState(() {
+                            _selectedGroup = g;
+                            _focusedRowIdx = 0;
+                            _focusedChannel = null;
+                            _focusedProgram = null;
+                          });
+                          // A seleção do grupo apenas filtra a grade e leva o foco
+                          // ao primeiro canal/programa, sem ativar reprodução.
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted) _epgTimelineFocusNode.requestFocus();
+                          });
+                        },
                         selectedColor: AppleTvColors.textPrimary,
                         backgroundColor: AppleTvColors.elevatedCard,
                         labelStyle: TextStyle(
