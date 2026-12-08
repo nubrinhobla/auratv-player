@@ -49,8 +49,9 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
   IptvItem? _focusedChannel;
   EpgProgram? _focusedProgram;
   int _focusedRowIdx = 0;
-  final FocusNode _epgFocusNode = FocusNode();
+  final FocusNode _epgFocusNode = FocusNode(debugLabel: 'epg_navigation');
   final FocusNode _epgTimelineFocusNode = FocusNode(debugLabel: 'epg_timeline');
+  final FocusNode _epgFirstGroupFocusNode = FocusNode(debugLabel: 'epg_first_group');
   final FocusScopeNode _epgControlsFocusScopeNode =
       FocusScopeNode(debugLabel: 'epg_filters_and_actions');
 
@@ -68,7 +69,11 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
       }
     });
 
-    WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToNow(animate: false));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _epgFirstGroupFocusNode.requestFocus();
+      _jumpToNow(animate: false);
+    });
   }
 
   void _recomputeWindow() {
@@ -185,6 +190,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
     _gridVerticalCtrl.dispose();
     _epgFocusNode.dispose();
     _epgTimelineFocusNode.dispose();
+    _epgFirstGroupFocusNode.dispose();
     _epgControlsFocusScopeNode.dispose();
     super.dispose();
   }
@@ -210,37 +216,54 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
           (progs.isNotEmpty ? progs.first : null);
     }
 
-    return KeyboardListener(
+    return Focus(
       focusNode: _epgFocusNode,
-      autofocus: true,
-      onKeyEvent: (event) {
-        if (event is! KeyDownEvent) return;
-        // Enquanto o foco estiver nos filtros/botões, o OK deve selecionar o controle
-        // focado (ex.: ChoiceChip), nunca iniciar a reprodução do canal selecionado.
-        if (_epgControlsFocusScopeNode.hasFocus) return;
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        // Só o foco que está dentro da grade é tratado aqui. Os controles
+        // superiores mantêm a navegação direcional nativa dos chips e botões.
+        if (!_epgTimelineFocusNode.hasFocus || _epgControlsFocusScopeNode.hasFocus) {
+          return KeyEventResult.ignored;
+        }
         final k = event.logicalKey;
         if (k == LogicalKeyboardKey.arrowDown) {
+          _epgTimelineFocusNode.requestFocus();
           _moveEpgSelection(rowDelta: 1, programDelta: 0, channels: visibleChannels, epgMap: appState.epgByChannel);
+          return KeyEventResult.handled;
         } else if (k == LogicalKeyboardKey.arrowUp) {
-          _moveEpgSelection(rowDelta: -1, programDelta: 0, channels: visibleChannels, epgMap: appState.epgByChannel);
+          if (_focusedRowIdx <= 0) {
+            _epgFirstGroupFocusNode.requestFocus();
+          } else {
+            _epgTimelineFocusNode.requestFocus();
+            _moveEpgSelection(rowDelta: -1, programDelta: 0, channels: visibleChannels, epgMap: appState.epgByChannel);
+          }
+          return KeyEventResult.handled;
         } else if (k == LogicalKeyboardKey.arrowRight) {
+          _epgTimelineFocusNode.requestFocus();
           _moveEpgSelection(rowDelta: 0, programDelta: 1, channels: visibleChannels, epgMap: appState.epgByChannel);
+          return KeyEventResult.handled;
         } else if (k == LogicalKeyboardKey.arrowLeft) {
+          _epgTimelineFocusNode.requestFocus();
           _moveEpgSelection(rowDelta: 0, programDelta: -1, channels: visibleChannels, epgMap: appState.epgByChannel);
+          return KeyEventResult.handled;
         } else if (k == LogicalKeyboardKey.enter ||
             k == LogicalKeyboardKey.select ||
             k == LogicalKeyboardKey.numpadEnter ||
             k == LogicalKeyboardKey.gameButtonA) {
           if (_focusedChannel != null) widget.onPlayChannel(_focusedChannel!);
+          return KeyEventResult.handled;
         } else if (k == LogicalKeyboardKey.keyN) {
           setState(() {
             _dayOffset = 0;
             _recomputeWindow();
           });
           _jumpToNow(animate: true);
+          return KeyEventResult.handled;
         } else if (k == LogicalKeyboardKey.keyR && _focusedChannel != null && _focusedProgram != null) {
           ref.read(dvrControllerProvider.notifier).scheduleFromEpg(_focusedChannel!, _focusedProgram!);
+          return KeyEventResult.handled;
         }
+        return KeyEventResult.ignored;
       },
       child: Padding(
       padding: const EdgeInsets.only(top: 24),
@@ -491,6 +514,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: ChoiceChip(
+                        focusNode: g == groups.first ? _epgFirstGroupFocusNode : null,
                         label: Text(g),
                         selected: g == _selectedGroup,
                         onSelected: (_) {
