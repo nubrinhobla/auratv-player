@@ -767,6 +767,29 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         hay.contains('2025');
   }
 
+  String? _findReleaseGroupKey(Iterable<String> groupNames) {
+    final candidates = groupNames
+        .toSet()
+        .where((group) => _isReleaseLabel(group, ''))
+        .toList();
+    // If several existing playlist groups match the release heuristic, prefer
+    // an explicit releases label over a year-only group (e.g. Oscar 2025).
+    int priority(String group) {
+      final label = group.toLowerCase();
+      if (label.contains('lançamento') ||
+          label.contains('lancamento') ||
+          label.contains('novidade') ||
+          label.contains('estreia') ||
+          label.contains('releases')) {
+        return 0;
+      }
+      return 1;
+    }
+
+    candidates.sort((a, b) => priority(a).compareTo(priority(b)));
+    return candidates.firstOrNull;
+  }
+
   Widget _buildAppleTvHomeView(AppState appState) {
     final leftPad = _sidebarOpen ? 236.0 : 38.0;
 
@@ -795,6 +818,13 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final sortedAllSeries = [...allSeries]
       ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
     final featuredSeries = releaseSeries.isNotEmpty ? releaseSeries : sortedAllSeries;
+
+    // Os atalhos da Home apontam para grupos reais da playlist, não para uma
+    // categoria sintética de Lançamentos.
+    final movieReleasesGroupKey =
+        _findReleaseGroupKey(allMovies.map((movie) => movie.groupTitle));
+    final seriesReleasesGroupKey =
+        _findReleaseGroupKey(allSeries.map((series) => series.groupTitle));
 
     // 2. TOP 10 REAL: procura grupo de ranking/mais vistos na lista IPTV (ex: Top 10, Mais Assistidos, Em Alta);
     //    se não houver grupo dedicado, ranqueia pela maior nota (rating) + mais recentes!
@@ -1112,7 +1142,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             'Lançamentos — Filmes',
             leftPad,
             onTap: () => setState(() {
-              _initialCategoryGroup = CategoryBrowserScreen.releasesGroupKey;
+              _initialCategoryGroup = movieReleasesGroupKey;
               _tabIndex = 2;
             }),
             onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
@@ -1146,7 +1176,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             'Lançamentos — Séries',
             leftPad,
             onTap: () => setState(() {
-              _initialCategoryGroup = CategoryBrowserScreen.releasesGroupKey;
+              _initialCategoryGroup = seriesReleasesGroupKey;
               _tabIndex = 3;
             }),
             onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
