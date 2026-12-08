@@ -102,11 +102,13 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     // Só ativa passthrough SPDIF/HDMI quando o usuário ligar explicitamente nos Ajustes.
     if (settings.audioPassthrough) {
       await _safeSetMpvProperty('audio-spdif', 'ac3,eac3,dts,dts-hd,truehd');
+      // Deixe o mpv negociar o melhor layout suportado (stereo, 5.1, 7.1 etc.).
       await _safeSetMpvProperty('audio-channels', 'auto');
     } else {
       await _safeSetMpvProperty('audio-spdif', '');
       await _safeSetMpvProperty('audio-exclusive', 'no');
-      await _safeSetMpvProperty('audio-channels', 'auto-safe');
+      // Shared mode ainda permite PCM multicanal quando o dispositivo oferece suporte.
+      await _safeSetMpvProperty('audio-channels', 'auto');
     }
 
     // Cache em RAM pura (sem escrita em disco para evitar micro-travadas) + Timeshift ao vivo

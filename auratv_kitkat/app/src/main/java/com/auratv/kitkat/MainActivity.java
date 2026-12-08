@@ -304,6 +304,9 @@ public class MainActivity extends Activity {
         root.addView(homeScroll, hlpRoot);
 
         setContentView(root);
+        navHome.post(new Runnable() {
+            @Override public void run() { navHome.requestFocus(); }
+        });
         clockTick.run();
 
         groupListView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
@@ -901,9 +904,29 @@ public class MainActivity extends Activity {
         startActivity(it);
     }
 
+    private boolean activateFocusedItem(AdapterView<?> adapter) {
+        if (adapter == null || !adapter.hasFocus()) return false;
+        int position = adapter.getSelectedItemPosition();
+        if (position < 0 || position >= adapter.getCount()) return false;
+        return adapter.performItemClick(adapter.getSelectedView(), position, adapter.getSelectedItemId());
+    }
+
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_A) {
+            if (event.getRepeatCount() > 0) return true;
+            if (activateFocusedItem(groupListView) ||
+                    activateFocusedItem(liveListView) ||
+                    activateFocusedItem(posterGridView)) return true;
+            View focused = getCurrentFocus();
+            if (focused != null && focused.isShown() && focused.isClickable()) {
+                focused.performClick();
+                return true;
+            }
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_BUTTON_B) {
+            if (keyCode == KeyEvent.KEYCODE_BUTTON_B && event.getRepeatCount() > 0) return true;
             if (showingEpisodes) {
                 showingEpisodes = false;
                 activeSeriesShow = null;

@@ -179,7 +179,19 @@ class Media3BridgePlugin(private val context: Context) :
             }
             "seek" -> {
                 val posMs = (call.argument<Number>("positionMs") ?: 0).toLong()
-                player?.seekTo(posMs)
+                player?.seekTo(posMs.coerceAtLeast(0L))
+                result.success(null)
+            }
+            "seekRelative" -> {
+                val deltaMs = (call.argument<Number>("deltaMs") ?: 0).toLong()
+                player?.let { exo ->
+                    exo.seekTo((exo.currentPosition + deltaMs).coerceAtLeast(0L))
+                }
+                result.success(null)
+            }
+            "jumpToLive" -> {
+                player?.seekToDefaultPosition()
+                player?.play()
                 result.success(null)
             }
             "setVolume" -> {

@@ -37,17 +37,35 @@ class XmltvEpgParser {
     return byChannel;
   }
 
-  /// Formato XMLTV padrão: YYYYMMDDHHMMSS +0000
+  /// XMLTV: YYYYMMDDHHMMSS com offset opcional (+0000, -0300 ou +00:00).
+  /// O horário informado é local ao offset; convertemos primeiro para o instante UTC.
   static DateTime? _parseXmltvDate(String raw) {
-    final clean = raw.trim();
-    if (clean.length < 14) return null;
-    final y = int.tryParse(clean.substring(0, 4));
-    final mo = int.tryParse(clean.substring(4, 6));
-    final d = int.tryParse(clean.substring(6, 8));
-    final h = int.tryParse(clean.substring(8, 10));
-    final mi = int.tryParse(clean.substring(10, 12));
-    final s = int.tryParse(clean.substring(12, 14));
-    if ([y, mo, d, h, mi, s].contains(null)) return null;
-    return DateTime.utc(y!, mo!, d!, h!, mi!, s!).toLocal();
+    final match = RegExp(
+      r'^\s*(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\s*([+-])(\d{2}):?(\d{2}))?\s*$',
+    ).firstMatch(raw);
+    if (match == null) return null;
+
+    final values = [for (var i = 1; i <= 6; i++) int.tryParse(match.group(i)!)];
+    if (values.any((value) => value == null)) return null;
+    final year = values[0]!;
+    final month = values[1]!;
+    final day = values[2]!;
+    final hour = values[3]!;
+    final minute = values[4]!;
+    final second = values[5]!;
+    if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) return null;
+
+    final localAsUtc = DateTime.utc(year, month, day, hour, minute, second);
+    // DateTime.utc normaliza dias inválidos; rejeite em vez de deslocar o EPG silenciosamente.
+    if (localAsUtc.year != year || localAsUtc.month != month || localAsUtc.day != day) return null;
+
+    final sign = match.group(7);
+    if (sign == null) return localAsUtc.toLocal();
+    final offsetHours = int.tryParse(match.group(8)!) ?? 99;
+    final offsetMinutes = int.tryParse(match.group(9)!) ?? 99;
+    if (offsetHours > 23 || offsetMinutes > 59) return null;
+    final offset = Duration(hours: offsetHours, minutes: offsetMinutes);
+    final utc = sign == '+' ? localAsUtc.subtract(offset) : localAsUtc.add(offset);
+    return utc.toLocal();
   }
 }

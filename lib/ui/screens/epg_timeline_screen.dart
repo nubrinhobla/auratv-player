@@ -219,7 +219,10 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
           _moveEpgSelection(rowDelta: 0, programDelta: 1, channels: visibleChannels, epgMap: appState.epgByChannel);
         } else if (k == LogicalKeyboardKey.arrowLeft) {
           _moveEpgSelection(rowDelta: 0, programDelta: -1, channels: visibleChannels, epgMap: appState.epgByChannel);
-        } else if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.select || k == LogicalKeyboardKey.numpadEnter) {
+        } else if (k == LogicalKeyboardKey.enter ||
+            k == LogicalKeyboardKey.select ||
+            k == LogicalKeyboardKey.numpadEnter ||
+            k == LogicalKeyboardKey.gameButtonA) {
           if (_focusedChannel != null) widget.onPlayChannel(_focusedChannel!);
         } else if (k == LogicalKeyboardKey.keyN) {
           setState(() {
