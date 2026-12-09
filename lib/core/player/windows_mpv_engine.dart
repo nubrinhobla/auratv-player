@@ -23,6 +23,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   bool _initialized = false;
   bool _disposed = false;
   Timer? _telemetryTimer;
+  Timer? _timeshiftTimer;
   double _liveFps = 0;
   int _liveBitrateKbps = 0;
   bool _isPlaying = false;
@@ -76,6 +77,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     await applySettings(settings);
     _bindListeners();
     _telemetryTimer = Timer.periodic(const Duration(seconds: 3), (_) => _pollLiveMpvStats());
+    _timeshiftTimer = Timer.periodic(const Duration(seconds: 1), (_) => _pollTimeshift());
   }
 
   Future<void> _safeSetMpvProperty(String key, String value) async {
@@ -93,8 +95,12 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   Future<void> applySettings(PlayerAudioVideoSettings settings) async {
     _settings = settings;
 
-    // Decodificação por hardware segura (d3d11va/nvdec com fallback automático para software)
+    // Decodificação por hardware segura (d3d11va com fallback automático para software).
     await _safeSetMpvProperty('hwdec', settings.preferHardwareDecoding ? 'auto-safe' : 'no');
+    // Mantém áudio como relógio mestre; sob sobrecarga, descarta apenas quadros já atrasados
+    // em vez de deixar o vídeo acumular latência. Isso não interpola nem sintetiza quadros.
+    await _safeSetMpvProperty('video-sync', 'audio');
+    await _safeSetMpvProperty('framedrop', 'decoder');
     await _safeSetMpvProperty('tone-mapping', 'bt.2446a');
     await _safeSetMpvProperty('hdr-compute-peak', 'no');
 
@@ -102,11 +108,13 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     // Só ativa passthrough SPDIF/HDMI quando o usuário ligar explicitamente nos Ajustes.
     if (settings.audioPassthrough) {
       await _safeSetMpvProperty('audio-spdif', 'ac3,eac3,dts,dts-hd,truehd');
+      // Deixe o mpv negociar o melhor layout suportado (stereo, 5.1, 7.1 etc.).
       await _safeSetMpvProperty('audio-channels', 'auto');
     } else {
       await _safeSetMpvProperty('audio-spdif', '');
       await _safeSetMpvProperty('audio-exclusive', 'no');
-      await _safeSetMpvProperty('audio-channels', 'auto-safe');
+      // Shared mode ainda permite PCM multicanal quando o dispositivo oferece suporte.
+      await _safeSetMpvProperty('audio-channels', 'auto');
     }
 
     // Cache em RAM pura (sem escrita em disco para evitar micro-travadas) + Timeshift ao vivo
@@ -205,16 +213,19 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     ));
   }
 
-  Future<void> _pollLiveMpvStats() async {
-    if (_isLiveItem && _settings.enableLiveTimeshift && _liveOpenTime != null) {
-      _timeshiftBufferSec = DateTime.now().difference(_liveOpenTime!).inSeconds.clamp(0, 3600);
-      if (!_isPlaying) {
-        _timeshiftBehindSec = (_timeshiftBehindSec + 1).clamp(0, _timeshiftBufferSec);
-      } else {
-        _timeshiftBehindSec = _timeshiftBehindSec.clamp(0, _timeshiftBufferSec);
-      }
-      _emitState();
+  void _pollTimeshift() {
+    if (_disposed || !_initialized || !_isLiveItem ||
+        !_settings.enableLiveTimeshift || _liveOpenTime == null) return;
+    _timeshiftBufferSec = DateTime.now().difference(_liveOpenTime!).inSeconds.clamp(0, 3600);
+    if (!_isPlaying) {
+      _timeshiftBehindSec = (_timeshiftBehindSec + 1).clamp(0, _timeshiftBufferSec);
+    } else {
+      _timeshiftBehindSec = _timeshiftBehindSec.clamp(0, _timeshiftBufferSec);
     }
+    _emitState();
+  }
+
+  Future<void> _pollLiveMpvStats() async {
     if (_disposed || !_initialized) return;
     final platform = _player.platform;
     if (platform is! NativePlayer) return;
@@ -409,6 +420,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     if (_disposed) return;
     _disposed = true;
     _telemetryTimer?.cancel();
+    _timeshiftTimer?.cancel();
     if (_initialized) {
       try {
         await _player.setVolume(0.0);

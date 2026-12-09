@@ -753,7 +753,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     );
   }
 
+  bool _isOscar2025Group(String group) =>
+      group.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '').contains('oscar2025');
+
   bool _isReleaseLabel(String group, String title) {
+    if (_isOscar2025Group(group)) return false;
     final hay = '$group $title'.toLowerCase();
     return hay.contains('lançamento') ||
         hay.contains('lancamento') ||
@@ -763,13 +767,40 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         hay.contains('2025');
   }
 
+  String? _findReleaseGroupKey(Iterable<String> groupNames) {
+    final candidates = groupNames
+        .toSet()
+        .where((group) => _isReleaseLabel(group, ''))
+        .toList();
+    // If several existing playlist groups match the release heuristic, prefer
+    // an explicit releases label over a year-only group (e.g. Oscar 2025).
+    int priority(String group) {
+      final label = group.toLowerCase();
+      if (label.contains('lançamento') ||
+          label.contains('lancamento') ||
+          label.contains('novidade') ||
+          label.contains('estreia') ||
+          label.contains('releases')) {
+        return 0;
+      }
+      return 1;
+    }
+
+    candidates.sort((a, b) => priority(a).compareTo(priority(b)));
+    return candidates.firstOrNull;
+  }
+
   Widget _buildAppleTvHomeView(AppState appState) {
     final leftPad = _sidebarOpen ? 236.0 : 38.0;
 
     final allMovies = appState.visibleItems
-        .where((i) => i.contentType == MediaContentType.movie)
+        .where((i) =>
+            i.contentType == MediaContentType.movie &&
+            !_isOscar2025Group(i.groupTitle))
         .toList();
-    final allSeries = appState.visibleSeries;
+    final allSeries = appState.visibleSeries
+        .where((s) => !_isOscar2025Group(s.groupTitle))
+        .toList();
 
     // 1. Filtra Lançamentos de Filmes e Séries e ordena pelos MAIS NOVOS adicionados na lista IPTV!
     final releaseMovies = allMovies
@@ -788,15 +819,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
     final featuredSeries = releaseSeries.isNotEmpty ? releaseSeries : sortedAllSeries;
 
-    // Descobre o nome exato do grupo de Lançamentos na lista IPTV para abrir ao clicar no cabeçalho!
-    final movieReleasesGroupKey = allMovies
-        .where((m) => _isReleaseLabel(m.groupTitle, ''))
-        .map((m) => m.groupTitle)
-        .firstOrNull;
-    final seriesReleasesGroupKey = allSeries
-        .where((s) => _isReleaseLabel(s.groupTitle, ''))
-        .map((s) => s.groupTitle)
-        .firstOrNull;
+    // Os atalhos da Home apontam para grupos reais da playlist, não para uma
+    // categoria sintética de Lançamentos.
+    final movieReleasesGroupKey =
+        _findReleaseGroupKey(allMovies.map((movie) => movie.groupTitle));
+    final seriesReleasesGroupKey =
+        _findReleaseGroupKey(allSeries.map((series) => series.groupTitle));
 
     // 2. TOP 10 REAL: procura grupo de ranking/mais vistos na lista IPTV (ex: Top 10, Mais Assistidos, Em Alta);
     //    se não houver grupo dedicado, ranqueia pela maior nota (rating) + mais recentes!

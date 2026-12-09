@@ -15,8 +15,6 @@ import java.net.Socket;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.net.UnknownHostException;
-import java.security.SecureRandom;
-import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -29,8 +27,6 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
 
 public class XtreamM3uLoader {
     private static final Map<String, String> dohCache = new ConcurrentHashMap<>();
@@ -38,22 +34,21 @@ public class XtreamM3uLoader {
 
     static {
         try {
-            TrustManager[] trustAll = new TrustManager[]{
-                new X509TrustManager() {
-                    @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
-                    @Override public void checkClientTrusted(X509Certificate[] c, String a) {}
-                    @Override public void checkServerTrusted(X509Certificate[] c, String a) {}
-                }
-            };
+            // Mantém as CAs confiáveis do Android; habilita TLS moderno sem aceitar qualquer certificado.
             SSLContext sc = SSLContext.getInstance("TLSv1.2");
-            sc.init(null, trustAll, new SecureRandom());
+            sc.init(null, null, null);
             kitkatTls12Factory = new Tls12SocketFactory(sc.getSocketFactory());
         } catch (Exception ignored) {}
     }
 
-    private static final HostnameVerifier TRUST_ALL_HOSTS = new HostnameVerifier() {
-        @Override public boolean verify(String hostname, SSLSession session) { return true; }
-    };
+    private static HostnameVerifier verifierForHost(final String expectedHost) {
+        final HostnameVerifier platformVerifier = HttpsURLConnection.getDefaultHostnameVerifier();
+        return new HostnameVerifier() {
+            @Override public boolean verify(String hostname, SSLSession session) {
+                return platformVerifier.verify(expectedHost, session);
+            }
+        };
+    }
 
     private static class Tls12SocketFactory extends SSLSocketFactory {
         private static final String[] PROTOCOLS = {"TLSv1.2", "TLSv1.1", "TLSv1"};
@@ -108,8 +103,12 @@ public class XtreamM3uLoader {
             try {
                 HttpURLConnection c = (HttpURLConnection) new URL(ep).openConnection();
                 if (c instanceof HttpsURLConnection && kitkatTls12Factory != null) {
-                    ((HttpsURLConnection) c).setSSLSocketFactory(kitkatTls12Factory);
-                    ((HttpsURLConnection) c).setHostnameVerifier(TRUST_ALL_HOSTS);
+                    HttpsURLConnection secure = (HttpsURLConnection) c;
+                    String dohHost = ep.startsWith("https://1.1.1.1/")
+                            ? "cloudflare-dns.com" : "dns.google";
+                    secure.setSSLSocketFactory(kitkatTls12Factory);
+                    secure.setHostnameVerifier(verifierForHost(dohHost));
+                    secure.setRequestProperty("Host", dohHost);
                 }
                 c.setConnectTimeout(6000);
                 c.setReadTimeout(6000);
@@ -209,8 +208,12 @@ public class XtreamM3uLoader {
     private static HttpURLConnection openSingle(String urlStr, String hostHeader, int connectMs, int readMs) throws IOException {
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         if (conn instanceof HttpsURLConnection && kitkatTls12Factory != null) {
-            ((HttpsURLConnection) conn).setSSLSocketFactory(kitkatTls12Factory);
-            ((HttpsURLConnection) conn).setHostnameVerifier(TRUST_ALL_HOSTS);
+            HttpsURLConnection secure = (HttpsURLConnection) conn;
+            secure.setSSLSocketFactory(kitkatTls12Factory);
+            // Em conexões via IP (fallback DNS), valide o certificado contra o host original.
+            if (hostHeader != null && !hostHeader.isEmpty()) {
+                secure.setHostnameVerifier(verifierForHost(hostHeader));
+            }
         }
         conn.setInstanceFollowRedirects(false);
         conn.setConnectTimeout(connectMs);

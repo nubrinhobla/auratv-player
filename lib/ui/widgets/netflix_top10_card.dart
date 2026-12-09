@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/input/console_input_controller.dart';
 import '../../core/theme/apple_tv_theme.dart';
 
 /// Card Top 10 estilo Netflix com capa vertical grande (2:3), número gigante
 /// e controle determinístico de foco D-Pad (`onMoveLeft`/`onMoveRight`/`focusNode`).
-class NetflixTop10Card extends StatefulWidget {
+class NetflixTop10Card extends ConsumerStatefulWidget {
   final int rank;
   final String title;
   final String subtitle;
@@ -27,14 +29,12 @@ class NetflixTop10Card extends StatefulWidget {
   });
 
   @override
-  State<NetflixTop10Card> createState() => _NetflixTop10CardState();
+  ConsumerState<NetflixTop10Card> createState() => _NetflixTop10CardState();
 }
 
-class _NetflixTop10CardState extends State<NetflixTop10Card> {
+class _NetflixTop10CardState extends ConsumerState<NetflixTop10Card> {
   bool _focused = false;
   bool _hovered = false;
-
-  bool get _active => _focused || _hovered;
 
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
@@ -59,6 +59,18 @@ class _NetflixTop10CardState extends State<NetflixTop10Card> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<bool>(
+      consoleInputProvider.select((state) => state.bigPictureMode),
+      (_, isEnabled) {
+        if (isEnabled && mounted && _hovered) {
+          setState(() => _hovered = false);
+        }
+      },
+    );
+    final bigPictureMode =
+        ref.watch(consoleInputProvider.select((state) => state.bigPictureMode));
+    final pointerHovered = _hovered && !bigPictureMode;
+    final active = _focused || pointerHovered;
     final isDoubleDigit = widget.rank >= 10;
     final totalWidth = isDoubleDigit ? 228.0 : 210.0;
     const posterWidth = 152.0;
@@ -84,12 +96,18 @@ class _NetflixTop10CardState extends State<NetflixTop10Card> {
       },
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
-        onEnter: (_) => mounted ? setState(() => _hovered = true) : null,
-        onExit: (_) => mounted ? setState(() => _hovered = false) : null,
+        onEnter: (_) {
+          if (mounted && !ref.read(consoleInputProvider).bigPictureMode) {
+            setState(() => _hovered = true);
+          }
+        },
+        onExit: (_) {
+          if (mounted && _hovered) setState(() => _hovered = false);
+        },
         child: GestureDetector(
           onTap: widget.onSelect,
           child: AnimatedScale(
-            scale: _active ? 1.055 : 1.0,
+            scale: active ? 1.055 : 1.0,
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOutCubic,
             child: SizedBox(
@@ -119,7 +137,7 @@ class _NetflixTop10CardState extends State<NetflixTop10Card> {
                                   foreground: Paint()
                                     ..style = PaintingStyle.stroke
                                     ..strokeWidth = 5.5
-                                    ..color = _active
+                                    ..color = active
                                         ? Colors.white
                                         : const Color(0xCC9EA4B3),
                                 ),
@@ -150,8 +168,8 @@ class _NetflixTop10CardState extends State<NetflixTop10Card> {
                               border: Border.all(
                                 color: _focused
                                     ? Colors.white
-                                    : (_hovered ? Colors.white70 : const Color(0x28FFFFFF)),
-                                width: _focused ? 3.0 : (_hovered ? 1.8 : 1.0),
+                                    : (pointerHovered ? Colors.white70 : const Color(0x28FFFFFF)),
+                                width: _focused ? 3.0 : (pointerHovered ? 1.8 : 1.0),
                               ),
                               boxShadow: [
                                 if (_focused)
@@ -161,10 +179,10 @@ class _NetflixTop10CardState extends State<NetflixTop10Card> {
                                     spreadRadius: 1,
                                   ),
                                 BoxShadow(
-                                  color: _active
+                                  color: active
                                       ? Colors.black.withOpacity(0.85)
                                       : Colors.black.withOpacity(0.55),
-                                  blurRadius: _active ? 28 : 16,
+                                  blurRadius: active ? 28 : 16,
                                   offset: const Offset(-6, 12),
                                 ),
                               ],

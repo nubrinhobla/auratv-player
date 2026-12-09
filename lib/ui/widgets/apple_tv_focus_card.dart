@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/input/console_input_controller.dart';
 import '../../core/models/iptv_models.dart';
 import '../../core/theme/apple_tv_theme.dart';
 
 /// Card fiel ao Apple TV+ com controle determinístico de foco D-Pad:
 /// - Suporta `focusNode`, `autofocus` e callbacks direcionais (`onMoveLeft`, `onMoveRight`, `onMoveUp`, `onMoveDown`)
 /// - Realce branco nítido + escala suave + auto-scroll no foco
-class AppleTvFocusCard extends StatefulWidget {
+class AppleTvFocusCard extends ConsumerStatefulWidget {
   final IptvItem item;
   final VoidCallback onSelect;
   final double width;
@@ -41,14 +43,12 @@ class AppleTvFocusCard extends StatefulWidget {
   });
 
   @override
-  State<AppleTvFocusCard> createState() => _AppleTvFocusCardState();
+  ConsumerState<AppleTvFocusCard> createState() => _AppleTvFocusCardState();
 }
 
-class _AppleTvFocusCardState extends State<AppleTvFocusCard> {
+class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
   bool _focused = false;
   bool _hovered = false;
-
-  bool get _active => _focused || _hovered;
 
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
@@ -85,6 +85,18 @@ class _AppleTvFocusCardState extends State<AppleTvFocusCard> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<bool>(
+      consoleInputProvider.select((state) => state.bigPictureMode),
+      (_, isEnabled) {
+        if (isEnabled && mounted && _hovered) {
+          setState(() => _hovered = false);
+        }
+      },
+    );
+    final bigPictureMode =
+        ref.watch(consoleInputProvider.select((state) => state.bigPictureMode));
+    final pointerHovered = _hovered && !bigPictureMode;
+    final active = _focused || pointerHovered;
     final imgUrl = widget.isPortraitPoster
         ? (widget.item.logoUrl ?? widget.item.backdropUrl)
         : (widget.item.backdropUrl ?? widget.item.logoUrl);
@@ -110,8 +122,14 @@ class _AppleTvFocusCardState extends State<AppleTvFocusCard> {
       },
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
-        onEnter: (_) => mounted ? setState(() => _hovered = true) : null,
-        onExit: (_) => mounted ? setState(() => _hovered = false) : null,
+        onEnter: (_) {
+          if (mounted && !ref.read(consoleInputProvider).bigPictureMode) {
+            setState(() => _hovered = true);
+          }
+        },
+        onExit: (_) {
+          if (mounted && _hovered) setState(() => _hovered = false);
+        },
         child: GestureDetector(
           onTap: widget.onSelect,
           child: SizedBox(
@@ -121,7 +139,7 @@ class _AppleTvFocusCardState extends State<AppleTvFocusCard> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 AnimatedScale(
-                  scale: _active ? 1.055 : 1.0,
+                  scale: active ? 1.055 : 1.0,
                   duration: const Duration(milliseconds: 180),
                   curve: Curves.easeOutCubic,
                   child: AnimatedContainer(
@@ -134,8 +152,8 @@ class _AppleTvFocusCardState extends State<AppleTvFocusCard> {
                       border: Border.all(
                         color: _focused
                             ? Colors.white
-                            : (_hovered ? Colors.white70 : const Color(0x1FFFFFFF)),
-                        width: _focused ? 3.0 : (_hovered ? 1.8 : 0.8),
+                            : (pointerHovered ? Colors.white70 : const Color(0x1FFFFFFF)),
+                        width: _focused ? 3.0 : (pointerHovered ? 1.8 : 0.8),
                       ),
                       boxShadow: _focused
                           ? [

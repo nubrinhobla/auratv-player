@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
 
     private List<IptvModel> allItems = new ArrayList<>();
     private final List<GroupEntry> currentGroups = new ArrayList<>();
+    private final GroupAdapter groupAdapter = new GroupAdapter();
     private List<IptvModel> currentItems = new ArrayList<>();
     private String activeTab = "home"; // home, live, movie, series
     private int heroIndex = 0;
@@ -304,6 +305,9 @@ public class MainActivity extends Activity {
         root.addView(homeScroll, hlpRoot);
 
         setContentView(root);
+        navHome.post(new Runnable() {
+            @Override public void run() { navHome.requestFocus(); }
+        });
         clockTick.run();
 
         groupListView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
@@ -777,7 +781,11 @@ public class MainActivity extends Activity {
             currentGroups.add(new GroupEntry(g, g, c == null ? 0 : c));
         }
 
-        groupListView.setAdapter(new GroupAdapter());
+        if (groupListView.getAdapter() != groupAdapter) {
+            groupListView.setAdapter(groupAdapter);
+        } else {
+            groupAdapter.notifyDataSetChanged();
+        }
         refreshContent();
     }
 
@@ -901,9 +909,29 @@ public class MainActivity extends Activity {
         startActivity(it);
     }
 
+    private boolean activateFocusedItem(AdapterView<?> adapter) {
+        if (adapter == null || !adapter.hasFocus()) return false;
+        int position = adapter.getSelectedItemPosition();
+        if (position < 0 || position >= adapter.getCount()) return false;
+        return adapter.performItemClick(adapter.getSelectedView(), position, adapter.getSelectedItemId());
+    }
+
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_A) {
+            if (event.getRepeatCount() > 0) return true;
+            if (activateFocusedItem(groupListView) ||
+                    activateFocusedItem(liveListView) ||
+                    activateFocusedItem(posterGridView)) return true;
+            View focused = getCurrentFocus();
+            if (focused != null && focused.isShown() && focused.isClickable()) {
+                focused.performClick();
+                return true;
+            }
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_BUTTON_B) {
+            if (keyCode == KeyEvent.KEYCODE_BUTTON_B && event.getRepeatCount() > 0) return true;
             if (showingEpisodes) {
                 showingEpisodes = false;
                 activeSeriesShow = null;
@@ -1350,29 +1378,38 @@ public class MainActivity extends Activity {
         @Override public long getItemId(int pos) { return pos; }
         @Override public View getView(int pos, View cv, ViewGroup parent) {
             GroupEntry ge = currentGroups.get(pos);
-            LinearLayout row = new LinearLayout(MainActivity.this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(10), dp(9), dp(10), dp(9));
-            row.setBackgroundResource(R.drawable.tv_item_selector);
+            TextView tv;
+            TextView cnt;
+            LinearLayout row;
+            if (cv == null) {
+                row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(10), dp(9), dp(10), dp(9));
+                row.setBackgroundResource(R.drawable.tv_item_selector);
+                tv = new TextView(MainActivity.this);
+                tv.setTextSize(13);
+                tv.setSingleLine(true);
+                tv.setEllipsize(TextUtils.TruncateAt.END);
+                row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                cnt = new TextView(MainActivity.this);
+                cnt.setTextColor(Color.parseColor("#88E5E9F2"));
+                cnt.setTextSize(11);
+                cnt.setPadding(dp(6), 0, 0, 0);
+                row.addView(cnt);
+                row.setTag(new TextView[]{tv, cnt});
+            } else {
+                row = (LinearLayout) cv;
+                TextView[] fields = (TextView[]) row.getTag();
+                tv = fields[0];
+                cnt = fields[1];
+            }
             boolean active = ge.key.equals(activeGroupKey);
             row.setSelected(active);
-
-            TextView tv = new TextView(MainActivity.this);
             tv.setText(ge.label);
             tv.setTextColor(active ? Color.parseColor("#FF5AC8FA") : Color.WHITE);
-            tv.setTextSize(13);
             tv.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
-            tv.setSingleLine(true);
-            tv.setEllipsize(TextUtils.TruncateAt.END);
-            row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            TextView cnt = new TextView(MainActivity.this);
             cnt.setText(String.valueOf(ge.count));
-            cnt.setTextColor(Color.parseColor("#88E5E9F2"));
-            cnt.setTextSize(11);
-            cnt.setPadding(dp(6), 0, 0, 0);
-            row.addView(cnt);
             return row;
         }
     }
@@ -1385,46 +1422,58 @@ public class MainActivity extends Activity {
         @Override public long getItemId(int pos) { return pos; }
         @Override public View getView(int pos, View cv, ViewGroup parent) {
             IptvModel m = data.get(pos);
-            LinearLayout card = new LinearLayout(MainActivity.this);
-            card.setOrientation(LinearLayout.HORIZONTAL);
-            card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setBackgroundResource(R.drawable.tv_card_selector);
-            card.setPadding(dp(12), dp(10), dp(14), dp(10));
+            LinearLayout card;
+            ImageView logo;
+            TextView title;
+            TextView subtitle;
+            TextView heart;
+            if (cv == null) {
+                card = new LinearLayout(MainActivity.this);
+                card.setOrientation(LinearLayout.HORIZONTAL);
+                card.setGravity(Gravity.CENTER_VERTICAL);
+                card.setBackgroundResource(R.drawable.tv_card_selector);
+                card.setPadding(dp(12), dp(10), dp(14), dp(10));
 
-            ImageView logo = new ImageView(MainActivity.this);
-            logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            logo.setBackgroundColor(Color.parseColor("#18FFFFFF"));
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(54), dp(36));
-            ilp.rightMargin = dp(12);
-            card.addView(logo, ilp);
-            ImageLoader.load(m.logoUrl, logo, 108, 72);
+                logo = new ImageView(MainActivity.this);
+                logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                logo.setBackgroundColor(Color.parseColor("#18FFFFFF"));
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(54), dp(36));
+                ilp.rightMargin = dp(12);
+                card.addView(logo, ilp);
 
-            LinearLayout col = new LinearLayout(MainActivity.this);
-            col.setOrientation(LinearLayout.VERTICAL);
-            TextView t = new TextView(MainActivity.this);
-            t.setText(m.title);
-            t.setTextColor(Color.WHITE);
-            t.setTextSize(14);
-            t.setTypeface(null, Typeface.BOLD);
-            t.setSingleLine(true);
-            t.setEllipsize(TextUtils.TruncateAt.END);
-            col.addView(t);
-
-            TextView sub = new TextView(MainActivity.this);
-            sub.setText("● AO VIVO  •  " + m.group);
-            sub.setTextColor(Color.parseColor("#99E5E9F2"));
-            sub.setTextSize(11);
-            sub.setSingleLine(true);
-            col.addView(sub);
-            card.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            if (favoriteIds.contains(m.id)) {
-                TextView heart = new TextView(MainActivity.this);
+                LinearLayout col = new LinearLayout(MainActivity.this);
+                col.setOrientation(LinearLayout.VERTICAL);
+                title = new TextView(MainActivity.this);
+                title.setTextColor(Color.WHITE);
+                title.setTextSize(14);
+                title.setTypeface(null, Typeface.BOLD);
+                title.setSingleLine(true);
+                title.setEllipsize(TextUtils.TruncateAt.END);
+                col.addView(title);
+                subtitle = new TextView(MainActivity.this);
+                subtitle.setTextColor(Color.parseColor("#99E5E9F2"));
+                subtitle.setTextSize(11);
+                subtitle.setSingleLine(true);
+                col.addView(subtitle);
+                card.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                heart = new TextView(MainActivity.this);
                 heart.setText("♥");
                 heart.setTextColor(Color.parseColor("#FFFF3B30"));
                 heart.setTextSize(16);
                 card.addView(heart);
+                card.setTag(new View[]{logo, title, subtitle, heart});
+            } else {
+                card = (LinearLayout) cv;
+                View[] fields = (View[]) card.getTag();
+                logo = (ImageView) fields[0];
+                title = (TextView) fields[1];
+                subtitle = (TextView) fields[2];
+                heart = (TextView) fields[3];
             }
+            title.setText(m.title);
+            subtitle.setText("● AO VIVO  •  " + m.group);
+            heart.setVisibility(favoriteIds.contains(m.id) ? View.VISIBLE : View.GONE);
+            ImageLoader.load(m.logoUrl, logo, 108, 72);
             return card;
         }
     }
@@ -1437,56 +1486,73 @@ public class MainActivity extends Activity {
         @Override public long getItemId(int pos) { return pos; }
         @Override public View getView(int pos, View cv, ViewGroup parent) {
             IptvModel ep = data.get(pos);
-            int savedPos = histPrefs.getInt("pos_" + ep.id, 0);
-            int savedDur = histPrefs.getInt("dur_" + ep.id, 0);
-            boolean done = histPrefs.getBoolean("done_" + ep.id, false);
-
-            LinearLayout card = new LinearLayout(MainActivity.this);
-            card.setOrientation(LinearLayout.HORIZONTAL);
-            card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setBackgroundResource(R.drawable.tv_card_selector);
-            card.setPadding(dp(10), dp(10), dp(14), dp(10));
-
-            ImageView thumb = new ImageView(MainActivity.this);
-            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            thumb.setBackgroundColor(Color.parseColor("#FF1B2030"));
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(116), dp(66));
-            tlp.rightMargin = dp(12);
-            card.addView(thumb, tlp);
-            ImageLoader.load(ep.logoUrl, thumb, 220, 124);
-
-            LinearLayout col = new LinearLayout(MainActivity.this);
-            col.setOrientation(LinearLayout.VERTICAL);
-
-            TextView t = new TextView(MainActivity.this);
-            t.setText(ep.title);
-            t.setTextColor(Color.WHITE);
-            t.setTextSize(14);
-            t.setTypeface(null, Typeface.BOLD);
-            t.setSingleLine(true);
-            t.setEllipsize(TextUtils.TruncateAt.END);
-            col.addView(t);
-
-            if (done || savedPos >= 5000) {
-                TextView badge = new TextView(MainActivity.this);
-                badge.setText(done ? "✓ Assistido" : "Parou em " + PlayerActivity.formatMs(savedPos)
-                        + (savedDur > 0 ? " / " + PlayerActivity.formatMs(savedDur) : ""));
-                badge.setTextColor(done ? Color.parseColor("#FF30D158") : Color.parseColor("#FF5AC8FA"));
+            LinearLayout card;
+            ImageView thumb;
+            TextView title;
+            TextView badge;
+            TextView plot;
+            if (cv == null) {
+                card = new LinearLayout(MainActivity.this);
+                card.setOrientation(LinearLayout.HORIZONTAL);
+                card.setGravity(Gravity.CENTER_VERTICAL);
+                card.setBackgroundResource(R.drawable.tv_card_selector);
+                card.setPadding(dp(10), dp(10), dp(14), dp(10));
+                thumb = new ImageView(MainActivity.this);
+                thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                thumb.setBackgroundColor(Color.parseColor("#FF1B2030"));
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(116), dp(66));
+                tlp.rightMargin = dp(12);
+                card.addView(thumb, tlp);
+                LinearLayout col = new LinearLayout(MainActivity.this);
+                col.setOrientation(LinearLayout.VERTICAL);
+                title = new TextView(MainActivity.this);
+                title.setTextColor(Color.WHITE);
+                title.setTextSize(14);
+                title.setTypeface(null, Typeface.BOLD);
+                title.setSingleLine(true);
+                title.setEllipsize(TextUtils.TruncateAt.END);
+                col.addView(title);
+                badge = new TextView(MainActivity.this);
                 badge.setTextSize(11);
                 badge.setTypeface(null, Typeface.BOLD);
                 col.addView(badge);
-            }
-
-            if (!ep.synopsis.isEmpty()) {
-                TextView plot = new TextView(MainActivity.this);
-                plot.setText(ep.synopsis);
+                plot = new TextView(MainActivity.this);
                 plot.setTextColor(Color.parseColor("#AAE5E9F2"));
                 plot.setTextSize(11);
                 plot.setMaxLines(2);
                 plot.setEllipsize(TextUtils.TruncateAt.END);
                 col.addView(plot);
+                card.addView(col, new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                card.setTag(new View[]{thumb, title, badge, plot});
+            } else {
+                card = (LinearLayout) cv;
+                View[] fields = (View[]) card.getTag();
+                thumb = (ImageView) fields[0];
+                title = (TextView) fields[1];
+                badge = (TextView) fields[2];
+                plot = (TextView) fields[3];
             }
-            card.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            int savedPos = histPrefs.getInt("pos_" + ep.id, 0);
+            int savedDur = histPrefs.getInt("dur_" + ep.id, 0);
+            boolean done = histPrefs.getBoolean("done_" + ep.id, false);
+            title.setText(ep.title);
+            if (done || savedPos >= 5000) {
+                badge.setVisibility(View.VISIBLE);
+                badge.setText(done ? "✓ Assistido" : "Parou em " + PlayerActivity.formatMs(savedPos)
+                        + (savedDur > 0 ? " / " + PlayerActivity.formatMs(savedDur) : ""));
+                badge.setTextColor(done ? Color.parseColor("#FF30D158") : Color.parseColor("#FF5AC8FA"));
+            } else {
+                badge.setVisibility(View.GONE);
+            }
+            if (ep.synopsis != null && !ep.synopsis.isEmpty()) {
+                plot.setVisibility(View.VISIBLE);
+                plot.setText(ep.synopsis);
+            } else {
+                plot.setVisibility(View.GONE);
+            }
+            ImageLoader.load(ep.logoUrl, thumb, 220, 124);
             return card;
         }
     }
@@ -1499,71 +1565,87 @@ public class MainActivity extends Activity {
         @Override public long getItemId(int pos) { return pos; }
         @Override public View getView(int pos, View cv, ViewGroup parent) {
             IptvModel m = data.get(pos);
-            LinearLayout card = new LinearLayout(MainActivity.this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setBackgroundResource(R.drawable.tv_card_selector);
-            card.setPadding(dp(6), dp(6), dp(6), dp(8));
+            LinearLayout card;
+            ImageView poster;
+            TextView fav;
+            ProgressBar progress;
+            TextView title;
+            TextView subtitle;
+            if (cv == null) {
+                card = new LinearLayout(MainActivity.this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setBackgroundResource(R.drawable.tv_card_selector);
+                card.setPadding(dp(6), dp(6), dp(6), dp(8));
 
-            FrameLayout imgHost = new FrameLayout(MainActivity.this);
-            ImageView poster = new ImageView(MainActivity.this);
-            poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            poster.setBackgroundColor(Color.parseColor("#FF181C28"));
-            imgHost.addView(poster, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(156)));
-            ImageLoader.load(m.logoUrl, poster, 180, 260);
-
-            if (favoriteIds.contains(m.id)) {
-                TextView fav = new TextView(MainActivity.this);
+                FrameLayout imgHost = new FrameLayout(MainActivity.this);
+                poster = new ImageView(MainActivity.this);
+                poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                poster.setBackgroundColor(Color.parseColor("#FF181C28"));
+                imgHost.addView(poster, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(156)));
+                fav = new TextView(MainActivity.this);
                 fav.setText("♥");
                 fav.setTextColor(Color.parseColor("#FFFF3B30"));
                 fav.setTextSize(14);
                 fav.setPadding(dp(6), dp(2), dp(6), dp(2));
                 fav.setBackgroundColor(Color.parseColor("#AA000000"));
                 FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT);
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.TOP | Gravity.RIGHT);
                 imgHost.addView(fav, flp);
-            }
-
-            // Barra de progresso no rodapé da capa (Filmes e Séries)
-            int pMs = "series".equals(m.type)
-                    ? histPrefs.getInt("pos_ser_" + m.seriesId, 0)
-                    : histPrefs.getInt("pos_" + m.id, 0);
-            int dMs = "series".equals(m.type)
-                    ? histPrefs.getInt("dur_ser_" + m.seriesId, 0)
-                    : histPrefs.getInt("dur_" + m.id, 0);
-            boolean done = "series".equals(m.type)
-                    ? histPrefs.getBoolean("done_ser_" + m.seriesId, false)
-                    : histPrefs.getBoolean("done_" + m.id, false);
-            if (done || (pMs >= 5000 && dMs > 0)) {
-                ProgressBar pb = new ProgressBar(MainActivity.this, null, android.R.attr.progressBarStyleHorizontal);
-                pb.setMax(100);
-                pb.setProgress(done ? 100 : Math.min(100, (int) ((pMs * 100L) / dMs)));
+                progress = new ProgressBar(MainActivity.this, null,
+                        android.R.attr.progressBarStyleHorizontal);
+                progress.setMax(100);
                 FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, dp(4), Gravity.BOTTOM);
-                imgHost.addView(pb, plp);
-            }
-            card.addView(imgHost, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(156)));
+                imgHost.addView(progress, plp);
+                card.addView(imgHost, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(156)));
 
-            TextView title = new TextView(MainActivity.this);
+                title = new TextView(MainActivity.this);
+                title.setTextColor(Color.WHITE);
+                title.setTextSize(12);
+                title.setTypeface(null, Typeface.BOLD);
+                title.setMaxLines(2);
+                title.setEllipsize(TextUtils.TruncateAt.END);
+                title.setPadding(dp(2), dp(6), dp(2), 0);
+                card.addView(title);
+                subtitle = new TextView(MainActivity.this);
+                subtitle.setTextSize(10);
+                subtitle.setSingleLine(true);
+                subtitle.setPadding(dp(2), dp(2), dp(2), 0);
+                card.addView(subtitle);
+                card.setTag(new View[]{poster, fav, progress, title, subtitle});
+            } else {
+                card = (LinearLayout) cv;
+                View[] fields = (View[]) card.getTag();
+                poster = (ImageView) fields[0];
+                fav = (TextView) fields[1];
+                progress = (ProgressBar) fields[2];
+                title = (TextView) fields[3];
+                subtitle = (TextView) fields[4];
+            }
+
+            boolean series = "series".equals(m.type);
+            int pMs = series ? histPrefs.getInt("pos_ser_" + m.seriesId, 0)
+                    : histPrefs.getInt("pos_" + m.id, 0);
+            int dMs = series ? histPrefs.getInt("dur_ser_" + m.seriesId, 0)
+                    : histPrefs.getInt("dur_" + m.id, 0);
+            boolean done = series ? histPrefs.getBoolean("done_ser_" + m.seriesId, false)
+                    : histPrefs.getBoolean("done_" + m.id, false);
+            fav.setVisibility(favoriteIds.contains(m.id) ? View.VISIBLE : View.GONE);
+            boolean hasProgress = done || (pMs >= 5000 && dMs > 0);
+            progress.setVisibility(hasProgress ? View.VISIBLE : View.GONE);
+            progress.setProgress(done ? 100 : (dMs > 0 ? Math.min(100, (int) ((pMs * 100L) / dMs)) : 0));
             title.setText(m.title);
-            title.setTextColor(Color.WHITE);
-            title.setTextSize(12);
-            title.setTypeface(null, Typeface.BOLD);
-            title.setMaxLines(2);
-            title.setEllipsize(TextUtils.TruncateAt.END);
-            title.setPadding(dp(2), dp(6), dp(2), 0);
-            card.addView(title);
-
             if (done || pMs >= 5000) {
-                TextView sub = new TextView(MainActivity.this);
-                sub.setText(done ? "✓ Assistido" : "Parou em " + PlayerActivity.formatMs(pMs));
-                sub.setTextColor(done ? Color.parseColor("#FF30D158") : Color.parseColor("#FF5AC8FA"));
-                sub.setTextSize(10);
-                sub.setSingleLine(true);
-                sub.setPadding(dp(2), dp(2), dp(2), 0);
-                card.addView(sub);
+                subtitle.setVisibility(View.VISIBLE);
+                subtitle.setText(done ? "✓ Assistido" : "Parou em " + PlayerActivity.formatMs(pMs));
+                subtitle.setTextColor(done ? Color.parseColor("#FF30D158") : Color.parseColor("#FF5AC8FA"));
+            } else {
+                subtitle.setVisibility(View.GONE);
             }
+            ImageLoader.load(m.logoUrl, poster, 180, 260);
             return card;
         }
     }
