@@ -152,7 +152,20 @@ jobs:
 
           flutter pub get
 
+
+      - name: Run focused parser tests
+
+        run: |
+
+          if [ -f "auratv/pubspec.yaml" ]; then cd auratv; fi
+
           flutter test test/core/epg_parser_test.dart
+
+      - name: Build and verify split-ABI APKs
+
+        run: |
+
+          if [ -f "auratv/pubspec.yaml" ]; then cd auratv; fi
 
           flutter build apk --release --split-per-abi --target-platform android-x64,android-arm64,android-arm
 
@@ -166,7 +179,7 @@ jobs:
 
           echo "=== Verificando bibliotecas nativas dentro do APK PC x86_64 ==="
 
-          unzip -l "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-PC-x86_64.apk" | grep "lib/.*\.so"
+          unzip -l "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-PC-x86_64.apk" | grep "lib/.*\\.so"
 
           if unzip -l "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-PC-x86_64.apk" | grep -q "arm64-v8a"; then
 
