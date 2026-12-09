@@ -157,10 +157,10 @@ class _AuraTvAppState extends ConsumerState<AuraTvApp> {
   }
 
   Widget _scalePlatformUi(BuildContext context, Widget? child) {
-    // Ajuste leve para telas de sala: reduz a densidade visual no Android TV e
-    // amplia textos, controles e navegação no Windows. O layout recebe a área
-    // lógica correspondente para continuar responsivo; o toque/foco segue a transformação.
-    final scale = Platform.isAndroid ? 0.94 : (Platform.isWindows ? 1.08 : 1.0);
+    // Ajuste experimental de escala para telas de sala: reduz o Android TV em 40%
+    // e amplia a interface do Windows em 20%. O layout recebe a área lógica
+    // correspondente para continuar responsivo; toque e foco seguem a transformação.
+    final scale = Platform.isAndroid ? 0.60 : (Platform.isWindows ? 1.20 : 1.0);
     final content = child ?? const SizedBox.shrink();
     if (scale == 1.0) return content;
 
