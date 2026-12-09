@@ -104,11 +104,15 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
           if (hasNext) _switchToIndex(_queueIndex - 1);
         case GamepadCommand.nextTab: // R1 / RB -> Próximo Canal ou Episódio
           if (hasNext) _switchToIndex(_queueIndex + 1);
-        case GamepadCommand.rewind: // L2 / LT -> Voltar 10s (VOD e Live Timeshift)
-          _engine.seekRelative(const Duration(seconds: -10));
+        case GamepadCommand.rewind: // L2 / LT -> 5 min no VOD; 10 s no timeshift ao vivo
+          _engine.seekRelative(_currentItem.contentType == MediaContentType.live
+              ? const Duration(seconds: -10)
+              : const Duration(minutes: -5));
           _bumpHud();
-        case GamepadCommand.fastForward: // R2 / RT -> Avançar 10s (VOD e Live Timeshift)
-          _engine.seekRelative(const Duration(seconds: 10));
+        case GamepadCommand.fastForward: // R2 / RT -> 5 min no VOD; 10 s no timeshift ao vivo
+          _engine.seekRelative(_currentItem.contentType == MediaContentType.live
+              ? const Duration(seconds: 10)
+              : const Duration(minutes: 5));
           _bumpHud();
         case GamepadCommand.options: // △ / Y -> Zapping / Grupos
           _toggleZapping();
@@ -574,7 +578,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   /// Hierarquia inteligente de teclas do controle remoto (Claro tv+ / TiviMate / Apple TV+):
   /// - Quando o OSD está VISÍVEL: nunca rouba Setas nem OK dos botões/scrubber em foco!
   /// - Quando o OSD está OCULTO: OK abre OSD focado no Play/Pause; ▲/▼ trocam canal ao vivo;
-  ///   ◀ abre Zapping ao vivo (ou volta 10s no VOD); ▶ avança 10s no VOD.
+  ///   ◀ abre Zapping ao vivo (ou volta 5 min no VOD); ▶ avança 5 min no VOD.
   /// - Voltar/Esc: fecha Barra 2 do Zapping -> fecha Barra 1 -> oculta OSD -> sai do player.
   KeyEventResult _handlePlayerKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
@@ -693,13 +697,13 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
       return KeyEventResult.handled;
     }
     if (k == LogicalKeyboardKey.mediaRewind && !isLive) {
-      final t = _state.position - const Duration(seconds: 10);
+      final t = _state.position - const Duration(minutes: 5);
       _engine.seek(t.isNegative ? Duration.zero : t);
       _bumpHud();
       return KeyEventResult.handled;
     }
     if (k == LogicalKeyboardKey.mediaFastForward && !isLive) {
-      _engine.seek(_state.position + const Duration(seconds: 10));
+      _engine.seek(_state.position + const Duration(minutes: 5));
       _bumpHud();
       return KeyEventResult.handled;
     }
@@ -739,7 +743,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
         if (isLive) {
           _toggleZapping();
         } else {
-          final target = _state.position - const Duration(seconds: 10);
+          final target = _state.position - const Duration(minutes: 5);
           _engine.seek(target.isNegative ? Duration.zero : target);
           _showHudAndFocusPlay();
         }
@@ -747,7 +751,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
       }
       if (k == LogicalKeyboardKey.arrowRight) {
         if (!isLive) {
-          _engine.seek(_state.position + const Duration(seconds: 10));
+          _engine.seek(_state.position + const Duration(minutes: 5));
         }
         _showHudAndFocusPlay();
         return KeyEventResult.handled;
@@ -1849,10 +1853,12 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                               const SizedBox(width: 6),
                             ],
                             _OsdActionButton(
-                              icon: Icons.replay_10_rounded,
-                              label: '-10s',
+                              icon: isLive ? Icons.replay_10_rounded : Icons.fast_rewind_rounded,
+                              label: isLive ? '-10s' : '-5m',
                               onActivate: () {
-                                _engine.seekRelative(const Duration(seconds: -10));
+                                _engine.seekRelative(isLive
+                                    ? const Duration(seconds: -10)
+                                    : const Duration(minutes: -5));
                                 _scheduleHudAutoHide();
                               },
                               onFocus: _scheduleHudAutoHide,
@@ -1874,10 +1880,12 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                             ),
                             const SizedBox(width: 8),
                             _OsdActionButton(
-                              icon: Icons.forward_10_rounded,
-                              label: '+10s',
+                              icon: isLive ? Icons.forward_10_rounded : Icons.fast_forward_rounded,
+                              label: isLive ? '+10s' : '+5m',
                               onActivate: () {
-                                _engine.seekRelative(const Duration(seconds: 10));
+                                _engine.seekRelative(isLive
+                                    ? const Duration(seconds: 10)
+                                    : const Duration(minutes: 5));
                                 _scheduleHudAutoHide();
                               },
                               onFocus: _scheduleHudAutoHide,
@@ -2053,7 +2061,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                     Text(
                       isLive
                           ? 'Setas: navegar controles • OK: confirmar • C: Grupos • G: Áudio • L: Legendas • Voltar: ocultar/sair'
-                          : '▲ para barra de tempo (◀ -10s / ▶ +10s) • Setas: controles • G: Áudio • L: Legendas • Voltar: ocultar/sair',
+                          : '▲ para barra de tempo (◀ -5 min / ▶ +5 min) • Setas: controles • G: Áudio • L: Legendas • Voltar: ocultar/sair',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 11, color: Colors.white54),

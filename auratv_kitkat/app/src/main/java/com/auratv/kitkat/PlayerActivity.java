@@ -23,6 +23,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.VideoView;
@@ -55,7 +56,8 @@ public class PlayerActivity extends Activity {
     private TextView clockView;
     private TextView posTimeView;
     private TextView durTimeView;
-    private ProgressBar progressBar;
+    private SeekBar progressBar;
+    private boolean isUserSeeking = false;
 
     private Button btnPlayPause;
     private Button btnAspect;
@@ -204,8 +206,43 @@ public class PlayerActivity extends Activity {
         posTimeView.setTypeface(null, Typeface.BOLD);
         timeRow.addView(posTimeView);
 
-        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar = new SeekBar(this);
         progressBar.setMax(1000);
+        progressBar.setFocusable(true);
+        progressBar.setOnKeyListener(new View.OnKeyListener() {
+            @Override public boolean onKey(View view, int keyCode, KeyEvent event) {
+                if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    seekBy(-5 * 60 * 1000);
+                    return true;
+                }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    seekBy(5 * 60 * 1000);
+                    return true;
+                }
+                return false;
+            }
+        });
+        progressBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (fromUser && videoView != null) {
+                    int duration = videoView.getDuration();
+                    if (duration > 0) {
+                        posTimeView.setText(formatMs((int) ((duration * (long) progress) / 1000L)));
+                    }
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) { isUserSeeking = true; }
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                isUserSeeking = false;
+                int duration = videoView != null ? videoView.getDuration() : 0;
+                if (duration > 0) {
+                    videoView.seekTo((int) ((duration * (long) bar.getProgress()) / 1000L));
+                    updateProgressUi();
+                    scheduleHideOsd();
+                }
+            }
+        });
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, dp(8), 1f);
         plp.leftMargin = dp(12);
         plp.rightMargin = dp(12);
@@ -232,15 +269,15 @@ public class PlayerActivity extends Activity {
                 @Override public void onClick(View v) { playAt(currentIndex - 1); }
             }));
         }
-        btnRow.addView(makeOsdButton("⏪ -10s", new View.OnClickListener() {
-            @Override public void onClick(View v) { seekBy(-10000); }
+        btnRow.addView(makeOsdButton("⏪ -5m", new View.OnClickListener() {
+            @Override public void onClick(View v) { seekBy(-5 * 60 * 1000); }
         }));
         btnPlayPause = makeOsdButton("⏸ Pausar", new View.OnClickListener() {
             @Override public void onClick(View v) { togglePlayPause(); }
         });
         btnRow.addView(btnPlayPause);
-        btnRow.addView(makeOsdButton("⏩ +10s", new View.OnClickListener() {
-            @Override public void onClick(View v) { seekBy(10000); }
+        btnRow.addView(makeOsdButton("⏩ +5m", new View.OnClickListener() {
+            @Override public void onClick(View v) { seekBy(5 * 60 * 1000); }
         }));
         if (urls.size() > 1) {
             btnRow.addView(makeOsdButton("⏭", new View.OnClickListener() {
@@ -568,7 +605,7 @@ public class PlayerActivity extends Activity {
     }
 
     private void updateProgressUi() {
-        if (videoView == null) return;
+        if (videoView == null || isUserSeeking) return;
         try {
             int pos = videoView.getCurrentPosition();
             int dur = videoView.getDuration();

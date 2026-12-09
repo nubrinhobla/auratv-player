@@ -166,7 +166,8 @@ class _TvFocusableState extends ConsumerState<TvFocusable> {
 }
 
 /// Barra de progresso/seek VOD otimizada para controle remoto (estilo Claro tv+ / Apple TV+):
-/// - Quando focada: exibe moldura branca, bolinha ampliada e dica "◀ -10s • OK Pausar • +10s ▶"
+/// - Setas esquerda/direita movem a posição em passos de 5 minutos.
+/// - Clique e arraste com mouse continuam permitindo posicionamento preciso.
 /// - Setas Esquerda/Direita avançam ou voltam o vídeo sem perder o foco da barra
 /// - Setas Cima/Baixo saem normalmente para os outros botões do OSD
 /// - Também aceita clique e arraste com mouse no Windows
@@ -227,7 +228,7 @@ class _TvScrubberBarState extends State<TvScrubberBar> {
           return KeyEventResult.ignored;
         }
         final k = event.logicalKey;
-        final step = event is KeyRepeatEvent ? 20 : 10;
+        const step = 5 * 60;
         if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.mediaRewind) {
           _stepSeek(-step);
           return KeyEventResult.handled;
@@ -266,7 +267,7 @@ class _TvScrubberBarState extends State<TvScrubberBar> {
               const Padding(
                 padding: EdgeInsets.only(bottom: 6),
                 child: Text(
-                  '◀ -10s   •   OK Pausar/Continuar   •   +10s ▶   (▲▼ trocar controle)',
+                  '◀ -5 min   •   OK Pausar/Continuar   •   +5 min ▶   (▲▼ trocar controle)',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
