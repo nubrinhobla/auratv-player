@@ -261,6 +261,9 @@ class StreamTelemetry {
   final AudioSpatialFormat spatialFormat;
   final bool passthroughActive;
   final int videoBitrateKbps;
+  /// Active libmpv hardware decoder (`no` means software decoding).
+  final String videoDecoder;
+  final int decoderFrameDrops;
 
   const StreamTelemetry({
     this.videoCodec = 'HEVC',
@@ -273,6 +276,8 @@ class StreamTelemetry {
     this.spatialFormat = AudioSpatialFormat.stereo,
     this.passthroughActive = false,
     this.videoBitrateKbps = 0,
+    this.videoDecoder = '—',
+    this.decoderFrameDrops = 0,
   });
 
   String get resolutionLabel {

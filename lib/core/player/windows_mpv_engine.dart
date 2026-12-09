@@ -26,6 +26,8 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   Timer? _timeshiftTimer;
   double _liveFps = 0;
   int _liveBitrateKbps = 0;
+  String _activeVideoDecoder = '—';
+  int _decoderFrameDrops = 0;
   bool _isPlaying = false;
   bool _isBuffering = true;
   Duration _position = Duration.zero;
@@ -249,6 +251,19 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       final fps = double.tryParse(fpsRaw) ?? 0;
       if (fps > 0) _liveFps = fps;
     } catch (_) {}
+    // hwdec-current is authoritative: `no` means software decode; a value such as
+    // `d3d11va` means libmpv has an active hardware decoder for this stream.
+    try {
+      final decoder = await platform.getProperty('hwdec-current');
+      if (decoder.isNotEmpty) {
+        _activeVideoDecoder = decoder == 'no' ? 'Software (CPU)' : 'GPU ($decoder)';
+      }
+    } catch (_) {}
+    try {
+      final dropsRaw = await platform.getProperty('decoder-frame-drop-count');
+      final drops = int.tryParse(dropsRaw);
+      if (drops != null) _decoderFrameDrops = drops;
+    } catch (_) {}
     try {
       final brRaw = await platform.getProperty('video-bitrate');
       final brBps = double.tryParse(brRaw) ?? 0;
@@ -302,6 +317,8 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       audioChannels: channels,
       spatialFormat: spatial,
       passthroughActive: _settings.audioPassthrough,
+      videoDecoder: _activeVideoDecoder,
+      decoderFrameDrops: _decoderFrameDrops,
     ));
   }
 
@@ -310,6 +327,8 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     if (_disposed) return;
     _error = null;
     _isBuffering = true;
+    _activeVideoDecoder = 'Verificando…';
+    _decoderFrameDrops = 0;
     _isLiveItem = item.contentType == MediaContentType.live;
     _liveOpenTime = _isLiveItem ? DateTime.now() : null;
     _timeshiftBufferSec = 0;

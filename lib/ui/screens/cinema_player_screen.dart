@@ -1565,6 +1565,10 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                           const SizedBox(height: 10),
                           _TechRow('Resolução', '$resDimensions (${_telemetry.resolutionLabel})'),
                           _TechRow('Codec de Vídeo', _telemetry.videoCodec),
+                          if (Platform.isWindows) ...[
+                            _TechRow('Decodificação', _telemetry.videoDecoder),
+                            _TechRow('Descartes no decoder', '${_telemetry.decoderFrameDrops}'),
+                          ],
                           _TechRow('Alcance Dinâmico', _telemetry.dynamicRangeLabel),
                           _TechRow(
                             'Áudio',
