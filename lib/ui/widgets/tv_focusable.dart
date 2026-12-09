@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/input/console_input_controller.dart';
 import '../../core/theme/apple_tv_theme.dart';
 
 /// Wrapper de foco otimizado para controle remoto (Windows + Android TV 14):
@@ -8,7 +10,7 @@ import '../../core/theme/apple_tv_theme.dart';
 /// - Auto-scroll (`Scrollable.ensureVisible`) para o item focado nunca ficar fora da tela
 /// - Ativação imediata com OK / Select / Enter / NumpadEnter / GameButtonA
 /// - Suporte opcional a callbacks direcionais (`onMoveLeft`, `onMoveRight`, `onMoveUp`, `onMoveDown`)
-class TvFocusable extends StatefulWidget {
+class TvFocusable extends ConsumerStatefulWidget {
   final Widget Function(BuildContext context, bool isFocused) builder;
   final VoidCallback onActivate;
   final double focusScale;
@@ -43,14 +45,12 @@ class TvFocusable extends StatefulWidget {
   });
 
   @override
-  State<TvFocusable> createState() => _TvFocusableState();
+  ConsumerState<TvFocusable> createState() => _TvFocusableState();
 }
 
-class _TvFocusableState extends State<TvFocusable> {
+class _TvFocusableState extends ConsumerState<TvFocusable> {
   bool _focused = false;
   bool _hovered = false;
-
-  bool get _active => _focused || _hovered;
 
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
@@ -87,6 +87,18 @@ class _TvFocusableState extends State<TvFocusable> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<bool>(
+      consoleInputProvider.select((state) => state.bigPictureMode),
+      (_, isEnabled) {
+        if (isEnabled && mounted && _hovered) {
+          setState(() => _hovered = false);
+        }
+      },
+    );
+    final bigPictureMode =
+        ref.watch(consoleInputProvider.select((state) => state.bigPictureMode));
+    final pointerHovered = _hovered && !bigPictureMode;
+    final active = _focused || pointerHovered;
     return Focus(
       focusNode: widget.focusNode,
       autofocus: widget.autofocus,
@@ -109,12 +121,18 @@ class _TvFocusableState extends State<TvFocusable> {
       },
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
-        onEnter: (_) => mounted ? setState(() => _hovered = true) : null,
-        onExit: (_) => mounted ? setState(() => _hovered = false) : null,
+        onEnter: (_) {
+          if (mounted && !ref.read(consoleInputProvider).bigPictureMode) {
+            setState(() => _hovered = true);
+          }
+        },
+        onExit: (_) {
+          if (mounted && _hovered) setState(() => _hovered = false);
+        },
         child: GestureDetector(
           onTap: widget.onActivate,
           child: AnimatedScale(
-            scale: _active ? widget.focusScale : 1.0,
+            scale: active ? widget.focusScale : 1.0,
             duration: const Duration(milliseconds: 165),
             curve: Curves.easeOutCubic,
             child: AnimatedContainer(
@@ -135,7 +153,7 @@ class _TvFocusableState extends State<TvFocusable> {
                       ]
                     : null,
               ),
-              child: widget.builder(context, _active),
+              child: widget.builder(context, active),
             ),
           ),
         ),

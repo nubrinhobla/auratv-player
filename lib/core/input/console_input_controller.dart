@@ -532,23 +532,23 @@ class ConsoleInputController extends StateNotifier<ConsoleInputState> {
   }
 
   void setConsoleMode(ActiveInputDevice device, String label) {
-    if (state.device != device || !state.hideMouseCursor) {
+    final shouldHideCursor = !state.bigPictureMode;
+    if (state.device != device || state.hideMouseCursor != shouldHideCursor) {
       state = state.copyWith(
         device: device,
         deviceLabel: label,
-        hideMouseCursor: true,
+        hideMouseCursor: shouldHideCursor,
       );
     }
   }
 
   void notifyRemoteKeyPressed() {
-    if (!state.hideMouseCursor) {
+    if (!state.bigPictureMode && !state.hideMouseCursor) {
       state = state.copyWith(hideMouseCursor: true);
     }
   }
 
   void notifyMouseMoved() {
-    if (state.bigPictureMode) return;
     if (state.hideMouseCursor) {
       state = state.copyWith(hideMouseCursor: false);
     }
@@ -557,7 +557,7 @@ class ConsoleInputController extends StateNotifier<ConsoleInputState> {
   Future<void> setBigPictureMode(bool enabled) async {
     state = state.copyWith(
       bigPictureMode: enabled,
-      hideMouseCursor: enabled ? true : state.hideMouseCursor,
+      hideMouseCursor: enabled ? false : state.hideMouseCursor,
     );
     if (Platform.isWindows) {
       try {
