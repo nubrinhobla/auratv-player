@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -121,7 +122,9 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
         }
       },
       child: MouseRegion(
-        cursor: SystemMouseCursors.click,
+        cursor: Platform.isAndroid && bigPictureMode
+            ? SystemMouseCursors.none
+            : SystemMouseCursors.click,
         onEnter: (_) {
           if (mounted && !ref.read(consoleInputProvider).bigPictureMode) {
             setState(() => _hovered = true);

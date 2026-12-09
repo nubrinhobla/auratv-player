@@ -331,7 +331,7 @@ class PlayerAudioVideoSettings {
   final int bufferDurationMs;
   final bool enableLiveTimeshift; // Gravação automática em buffer para pausar/voltar TV ao vivo
   final String autoUpdateInterval; // 'manual', 'daily', 'weekly', 'monthly'
-  final bool bigPictureMode; // Modo TV / Big Picture (tela cheia sem mouse)
+  final bool bigPictureMode; // Tela cheia, controle remoto prioritário e mouse utilizável
 
   const PlayerAudioVideoSettings({
     this.audioPassthrough = false,

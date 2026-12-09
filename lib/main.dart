@@ -51,6 +51,7 @@ class AuraTvApp extends ConsumerStatefulWidget {
 class _AuraTvAppState extends ConsumerState<AuraTvApp> {
   StreamSubscription<GamepadCommand>? _gpSub;
   Offset? _lastMousePos;
+  final ValueNotifier<Offset?> _mousePosition = ValueNotifier<Offset?>(null);
 
   @override
   void initState() {
@@ -152,6 +153,7 @@ class _AuraTvAppState extends ConsumerState<AuraTvApp> {
   @override
   void dispose() {
     _gpSub?.cancel();
+    _mousePosition.dispose();
     HardwareKeyboard.instance.removeHandler(_onGlobalKeyEvent);
     super.dispose();
   }
@@ -184,6 +186,9 @@ class _AuraTvAppState extends ConsumerState<AuraTvApp> {
   @override
   Widget build(BuildContext context) {
     final hideCursor = ref.watch(consoleInputProvider.select((s) => s.hideMouseCursor));
+    final bigPictureMode =
+        ref.watch(consoleInputProvider.select((s) => s.bigPictureMode));
+    final useFlutterMousePointer = Platform.isAndroid && bigPictureMode;
 
     return Shortcuts(
       shortcuts: const <ShortcutActivator, Intent>{
@@ -204,26 +209,83 @@ class _AuraTvAppState extends ConsumerState<AuraTvApp> {
             DirectionalFocusIntent(TraversalDirection.right),
       },
       child: MouseRegion(
-        cursor: hideCursor ? SystemMouseCursors.none : MouseCursor.defer,
-        onHover: (e) {
+        // O Android TV pode não exibir o cursor de sistema em tela imersiva;
+        // nesse caso desenhamos um ponteiro Flutter por cima, sem capturar eventos.
+        cursor: hideCursor || useFlutterMousePointer
+            ? SystemMouseCursors.none
+            : SystemMouseCursors.basic,
+        onHover: (event) {
+          _mousePosition.value = event.position;
           if (_lastMousePos == null) {
-            _lastMousePos = e.position;
+            _lastMousePos = event.position;
+            ref.read(consoleInputProvider.notifier).notifyMouseMoved();
             return;
           }
-          if ((e.position - _lastMousePos!).distance > 14) {
-            _lastMousePos = e.position;
+          if ((event.position - _lastMousePos!).distance > 14) {
+            _lastMousePos = event.position;
             ref.read(consoleInputProvider.notifier).notifyMouseMoved();
           }
         },
-        child: MaterialApp(
-          navigatorKey: auraNavigatorKey,
-          title: 'AuraTV',
-          debugShowCheckedModeBanner: false,
-          theme: AppleTvTheme.dark(),
-          builder: _scalePlatformUi,
-          home: const HomeShell(),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            MaterialApp(
+              navigatorKey: auraNavigatorKey,
+              title: 'AuraTV',
+              debugShowCheckedModeBanner: false,
+              theme: AppleTvTheme.dark(),
+              builder: _scalePlatformUi,
+              home: const HomeShell(),
+            ),
+            if (useFlutterMousePointer)
+              ValueListenableBuilder<Offset?>(
+                valueListenable: _mousePosition,
+                builder: (context, position, _) {
+                  if (position == null) return const SizedBox.shrink();
+                  return Positioned(
+                    left: position.dx,
+                    top: position.dy,
+                    child: const IgnorePointer(
+                      child: SizedBox(
+                        width: 20,
+                        height: 26,
+                        child: CustomPaint(painter: _BigPicturePointerPainter()),
+                      ),
+                    ),
+                  );
+                },
+              ),
+          ],
         ),
       ),
     );
   }
+}
+
+class _BigPicturePointerPainter extends CustomPainter {
+  const _BigPicturePointerPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final pointer = Path()
+      ..moveTo(1, 1)
+      ..lineTo(1, 21)
+      ..lineTo(6, 16)
+      ..lineTo(9, 23)
+      ..lineTo(13, 21)
+      ..lineTo(9, 14)
+      ..lineTo(17, 14)
+      ..close();
+    canvas.drawPath(pointer, Paint()..color = Colors.white);
+    canvas.drawPath(
+      pointer,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4
+        ..color = Colors.black,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _BigPicturePointerPainter oldDelegate) => false;
 }

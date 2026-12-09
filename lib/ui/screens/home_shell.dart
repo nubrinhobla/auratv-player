@@ -1652,7 +1652,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 ),
               ),
               _AppleSettingSwitchRow(
-                title: 'Modo TV / Big Picture (Tela cheia, ignora mouse, 100% controle)',
+                title: 'Modo TV / Big Picture (tela cheia, controle prioritário e mouse disponível)',
                 value: ref.watch(consoleInputProvider).bigPictureMode,
                 onChanged: (v) async {
                   await ref.read(consoleInputProvider.notifier).setBigPictureMode(v);
