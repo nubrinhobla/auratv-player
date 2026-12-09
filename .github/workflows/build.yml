@@ -152,6 +152,8 @@ jobs:
 
           flutter pub get
 
+          flutter test
+
           flutter build apk --release --split-per-abi --target-platform android-x64,android-arm64,android-arm
 
           mkdir -p "$GITHUB_WORKSPACE/dist_android"
