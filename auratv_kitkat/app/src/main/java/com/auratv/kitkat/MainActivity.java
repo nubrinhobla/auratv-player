@@ -51,6 +51,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
     private static final String PREFS = "auratv_kitkat_prefs";
@@ -79,6 +81,8 @@ public class MainActivity extends Activity {
     private ListView groupListView;
     private ListView liveListView;
     private GridView posterGridView;
+    private LiveListAdapter liveAdapter;
+    private PosterGridAdapter posterAdapter;
     private TextView headerTitle;
     private TextView headerSub;
     private TextView clockView;
@@ -94,12 +98,42 @@ public class MainActivity extends Activity {
     private SharedPreferences histPrefs;
     private final Set<String> favoriteIds = new HashSet<>();
     private final Handler clockHandler = new Handler();
+    private final ExecutorService catalogWorker = Executors.newSingleThreadExecutor();
+    private volatile int groupsRequestId = 0;
+    private volatile int contentRequestId = 0;
+    private volatile int homeRequestId = 0;
+    private HomeShelfData cachedHomeData;
 
     private static class GroupEntry {
         final String key;
         final String label;
         final int count;
         GroupEntry(String k, String l, int c) { key = k; label = l; count = c; }
+    }
+
+    private static class HomeShelfData {
+        final List<IptvModel> movies;
+        final List<IptvModel> series;
+        final List<IptvModel> continueMovies;
+        final List<IptvModel> continueSeries;
+        final List<IptvModel> recentLive;
+        final List<IptvModel> releaseMovies;
+        final List<IptvModel> releaseSeries;
+        final List<IptvModel> heroPool;
+
+        HomeShelfData(List<IptvModel> movies, List<IptvModel> series,
+                List<IptvModel> continueMovies, List<IptvModel> continueSeries,
+                List<IptvModel> recentLive, List<IptvModel> releaseMovies,
+                List<IptvModel> releaseSeries, List<IptvModel> heroPool) {
+            this.movies = movies;
+            this.series = series;
+            this.continueMovies = continueMovies;
+            this.continueSeries = continueSeries;
+            this.recentLive = recentLive;
+            this.releaseMovies = releaseMovies;
+            this.releaseSeries = releaseSeries;
+            this.heroPool = heroPool;
+        }
     }
 
     private final Runnable clockTick = new Runnable() {
@@ -371,6 +405,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (!allItems.isEmpty() && !showingEpisodes) {
+            cachedHomeData = null; // histórico pode ter mudado durante a reprodução.
             refreshGroups();
         }
     }
@@ -600,6 +635,7 @@ public class MainActivity extends Activity {
                     @Override public void run() {
                         if (cached != null && !cached.isEmpty()) {
                             allItems = cached;
+                            cachedHomeData = null;
                             refreshGroups();
                         } else {
                             loadSavedPlaylist(false);
@@ -635,6 +671,7 @@ public class MainActivity extends Activity {
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
                             allItems = loaded;
+                            cachedHomeData = null;
                             refreshGroups();
                             Toast.makeText(MainActivity.this,
                                     "Lista carregada (" + loaded.size() + " itens)",
@@ -736,122 +773,176 @@ public class MainActivity extends Activity {
 
     private void refreshGroups() {
         updateNavHighlight();
+        contentRequestId++;
         if ("home".equals(activeTab)) {
+            groupsRequestId++;
             buildAppleTvHomeView();
             return;
         }
-        List<IptvModel> tabItems = new ArrayList<>();
-        Map<String, Integer> counts = new HashMap<>();
-        LinkedHashSet<String> groupOrder = new LinkedHashSet<>();
-        int favCount = 0, contCount = 0, histCount = 0, relCount = 0;
 
-        for (IptvModel m : allItems) {
-            if (!activeTab.equals(m.type)) continue;
-            tabItems.add(m);
-            groupOrder.add(m.group);
-            Integer c = counts.get(m.group);
-            counts.put(m.group, c == null ? 1 : c + 1);
-            if (favoriteIds.contains(m.id)) favCount++;
-            if (isResumableFor(m)) contCount++;
-            if (historyTsFor(m) > 0) histCount++;
-            if (isReleaseItem(m)) relCount++;
-        }
+        homeRequestId++;
+        groupListView.setEnabled(false);
+        final int requestId = ++groupsRequestId;
+        final String tabSnapshot = activeTab;
+        final List<IptvModel> itemsSnapshot = new ArrayList<>(allItems);
+        final Set<String> favoritesSnapshot = new HashSet<>(favoriteIds);
+        catalogWorker.execute(new Runnable() {
+            @Override public void run() {
+                if (requestId != groupsRequestId) return;
+                List<IptvModel> tabItems = new ArrayList<>();
+                Map<String, Integer> counts = new HashMap<>();
+                LinkedHashSet<String> groupOrder = new LinkedHashSet<>();
+                int favCount = 0, contCount = 0, histCount = 0, relCount = 0;
 
-        currentGroups.clear();
-        currentGroups.add(new GroupEntry(K_FAV, "♥  Favoritos", favCount));
-        if ("live".equals(activeTab)) {
-            currentGroups.add(new GroupEntry(K_CONTINUE, "▶  Canais Recentes", Math.min(histCount, 15)));
-            currentGroups.add(new GroupEntry(K_HISTORY, "📜  Histórico de Canais", histCount));
-            currentGroups.add(new GroupEntry(K_ALL, "📺  Todos os Canais", tabItems.size()));
-        } else if ("movie".equals(activeTab)) {
-            currentGroups.add(new GroupEntry(K_CONTINUE, "▶  Continue Assistindo", contCount));
-            currentGroups.add(new GroupEntry(K_HISTORY, "📜  Histórico de Filmes", histCount));
-            currentGroups.add(new GroupEntry(K_RELEASES, "✨  Lançamentos", relCount));
-            currentGroups.add(new GroupEntry(K_ALL, "🎬  Todos os Filmes", tabItems.size()));
-        } else {
-            currentGroups.add(new GroupEntry(K_CONTINUE, "▶  Continue Assistindo", contCount));
-            currentGroups.add(new GroupEntry(K_HISTORY, "📜  Histórico de Séries", histCount));
-            currentGroups.add(new GroupEntry(K_RECENT_ADDED, "🆕  Adicionadas Recentes", Math.min(tabItems.size(), 150)));
-            currentGroups.add(new GroupEntry(K_RELEASES, "✨  Lançamentos", relCount));
-            currentGroups.add(new GroupEntry(K_ALL, "🎞  Todas as Séries", tabItems.size()));
-        }
+                for (int i = 0; i < itemsSnapshot.size(); i++) {
+                    if ((i & 255) == 0 && requestId != groupsRequestId) return;
+                    IptvModel m = itemsSnapshot.get(i);
+                    if (!tabSnapshot.equals(m.type)) continue;
+                    tabItems.add(m);
+                    groupOrder.add(m.group);
+                    Integer count = counts.get(m.group);
+                    counts.put(m.group, count == null ? 1 : count + 1);
+                    if (favoritesSnapshot.contains(m.id)) favCount++;
+                    if (isResumableFor(m)) contCount++;
+                    if (historyTsFor(m) > 0) histCount++;
+                    if (isReleaseItem(m)) relCount++;
+                }
 
-        for (String g : groupOrder) {
-            Integer c = counts.get(g);
-            currentGroups.add(new GroupEntry(g, g, c == null ? 0 : c));
-        }
+                final List<GroupEntry> result = new ArrayList<>();
+                result.add(new GroupEntry(K_FAV, "♥  Favoritos", favCount));
+                if ("live".equals(tabSnapshot)) {
+                    result.add(new GroupEntry(K_CONTINUE, "▶  Canais Recentes", Math.min(histCount, 15)));
+                    result.add(new GroupEntry(K_HISTORY, "📜  Histórico de Canais", histCount));
+                    result.add(new GroupEntry(K_ALL, "📺  Todos os Canais", tabItems.size()));
+                } else if ("movie".equals(tabSnapshot)) {
+                    result.add(new GroupEntry(K_CONTINUE, "▶  Continue Assistindo", contCount));
+                    result.add(new GroupEntry(K_HISTORY, "📜  Histórico de Filmes", histCount));
+                    result.add(new GroupEntry(K_RELEASES, "✨  Lançamentos", relCount));
+                    result.add(new GroupEntry(K_ALL, "🎬  Todos os Filmes", tabItems.size()));
+                } else {
+                    result.add(new GroupEntry(K_CONTINUE, "▶  Continue Assistindo", contCount));
+                    result.add(new GroupEntry(K_HISTORY, "📜  Histórico de Séries", histCount));
+                    result.add(new GroupEntry(K_RECENT_ADDED, "🆕  Adicionadas Recentes", Math.min(tabItems.size(), 150)));
+                    result.add(new GroupEntry(K_RELEASES, "✨  Lançamentos", relCount));
+                    result.add(new GroupEntry(K_ALL, "🎞  Todas as Séries", tabItems.size()));
+                }
+                for (String group : groupOrder) {
+                    Integer count = counts.get(group);
+                    result.add(new GroupEntry(group, group, count == null ? 0 : count));
+                }
 
-        if (groupListView.getAdapter() != groupAdapter) {
-            groupListView.setAdapter(groupAdapter);
-        } else {
-            groupAdapter.notifyDataSetChanged();
-        }
-        refreshContent();
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (isFinishing() || requestId != groupsRequestId ||
+                                !tabSnapshot.equals(activeTab) || "home".equals(activeTab)) return;
+                        currentGroups.clear();
+                        currentGroups.addAll(result);
+                        groupListView.setEnabled(true);
+                        if (groupListView.getAdapter() != groupAdapter) {
+                            groupListView.setAdapter(groupAdapter);
+                        } else {
+                            groupAdapter.notifyDataSetChanged();
+                        }
+                        refreshContent();
+                    }
+                });
+            }
+        });
     }
 
     private void refreshContent() {
-        List<IptvModel> filtered = new ArrayList<>();
-        String q = searchQuery.toLowerCase(Locale.ROOT);
-        for (IptvModel m : allItems) {
-            if (!activeTab.equals(m.type)) continue;
-            boolean match;
-            if (K_FAV.equals(activeGroupKey)) match = favoriteIds.contains(m.id);
-            else if (K_CONTINUE.equals(activeGroupKey)) match = "live".equals(activeTab) ? historyTsFor(m) > 0 : isResumableFor(m);
-            else if (K_HISTORY.equals(activeGroupKey)) match = historyTsFor(m) > 0;
-            else if (K_RELEASES.equals(activeGroupKey)) match = isReleaseItem(m);
-            else if (K_RECENT_ADDED.equals(activeGroupKey) || K_ALL.equals(activeGroupKey)) match = true;
-            else match = activeGroupKey.equals(m.group);
+        final int requestId = ++contentRequestId;
+        final String tabSnapshot = activeTab;
+        final String groupSnapshot = activeGroupKey;
+        final String querySnapshot = searchQuery == null ? "" : searchQuery.toLowerCase(Locale.ROOT);
+        final int sortSnapshot = sortMode;
+        final List<IptvModel> itemsSnapshot = new ArrayList<>(allItems);
+        final List<GroupEntry> groupsSnapshot = new ArrayList<>(currentGroups);
+        final Set<String> favoritesSnapshot = new HashSet<>(favoriteIds);
 
-            if (!match) continue;
-            if (!q.isEmpty() && !m.title.toLowerCase(Locale.ROOT).contains(q) && !m.group.toLowerCase(Locale.ROOT).contains(q)) {
-                continue;
-            }
-            filtered.add(m);
-        }
+        catalogWorker.execute(new Runnable() {
+            @Override public void run() {
+                if (requestId != contentRequestId) return;
+                List<IptvModel> filtered = new ArrayList<>();
+                for (int i = 0; i < itemsSnapshot.size(); i++) {
+                    if ((i & 255) == 0 && requestId != contentRequestId) return;
+                    IptvModel m = itemsSnapshot.get(i);
+                    if (!tabSnapshot.equals(m.type)) continue;
+                    boolean match;
+                    if (K_FAV.equals(groupSnapshot)) match = favoritesSnapshot.contains(m.id);
+                    else if (K_CONTINUE.equals(groupSnapshot)) {
+                        match = "live".equals(tabSnapshot) ? historyTsFor(m) > 0 : isResumableFor(m);
+                    } else if (K_HISTORY.equals(groupSnapshot)) match = historyTsFor(m) > 0;
+                    else if (K_RELEASES.equals(groupSnapshot)) match = isReleaseItem(m);
+                    else if (K_RECENT_ADDED.equals(groupSnapshot) || K_ALL.equals(groupSnapshot)) match = true;
+                    else match = groupSnapshot.equals(m.group);
 
-        if (K_CONTINUE.equals(activeGroupKey) || K_HISTORY.equals(activeGroupKey)) {
-            Collections.sort(filtered, new Comparator<IptvModel>() {
-                @Override public int compare(IptvModel a, IptvModel b) {
-                    return Long.compare(historyTsFor(b), historyTsFor(a));
+                    if (!match) continue;
+                    if (!querySnapshot.isEmpty() &&
+                            !m.title.toLowerCase(Locale.ROOT).contains(querySnapshot) &&
+                            !m.group.toLowerCase(Locale.ROOT).contains(querySnapshot)) continue;
+                    filtered.add(m);
                 }
-            });
-            if ("live".equals(activeTab) && K_CONTINUE.equals(activeGroupKey) && filtered.size() > 15) {
-                filtered = new ArrayList<>(filtered.subList(0, 15));
-            }
-        } else if (!"live".equals(activeTab)) {
-            Collections.sort(filtered, new Comparator<IptvModel>() {
-                @Override public int compare(IptvModel a, IptvModel b) {
-                    if (sortMode == 1) return Long.compare(a.added, b.added);
-                    if (sortMode == 2) return a.title.compareToIgnoreCase(b.title);
-                    if (sortMode == 3) return b.title.compareToIgnoreCase(a.title);
-                    return Long.compare(b.added, a.added);
+
+                if (K_CONTINUE.equals(groupSnapshot) || K_HISTORY.equals(groupSnapshot)) {
+                    Collections.sort(filtered, new Comparator<IptvModel>() {
+                        @Override public int compare(IptvModel a, IptvModel b) {
+                            return Long.compare(historyTsFor(b), historyTsFor(a));
+                        }
+                    });
+                    if ("live".equals(tabSnapshot) && K_CONTINUE.equals(groupSnapshot) && filtered.size() > 15) {
+                        filtered = new ArrayList<>(filtered.subList(0, 15));
+                    }
+                } else if (!"live".equals(tabSnapshot)) {
+                    Collections.sort(filtered, new Comparator<IptvModel>() {
+                        @Override public int compare(IptvModel a, IptvModel b) {
+                            if (sortSnapshot == 1) return Long.compare(a.added, b.added);
+                            if (sortSnapshot == 2) return a.title.compareToIgnoreCase(b.title);
+                            if (sortSnapshot == 3) return b.title.compareToIgnoreCase(a.title);
+                            return Long.compare(b.added, a.added);
+                        }
+                    });
+                    if (K_RECENT_ADDED.equals(groupSnapshot) && filtered.size() > 150) {
+                        filtered = new ArrayList<>(filtered.subList(0, 150));
+                    }
                 }
-            });
-            if (K_RECENT_ADDED.equals(activeGroupKey) && filtered.size() > 150) {
-                filtered = new ArrayList<>(filtered.subList(0, 150));
+
+                final List<IptvModel> result = filtered;
+                String label = "Todos";
+                for (GroupEntry ge : groupsSnapshot) {
+                    if (ge.key.equals(groupSnapshot)) { label = ge.label; break; }
+                }
+                final String activeLabel = label;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (isFinishing() || requestId != contentRequestId || showingEpisodes ||
+                                !tabSnapshot.equals(activeTab) || !groupSnapshot.equals(activeGroupKey) ||
+                                sortSnapshot != sortMode || !querySnapshot.equals(
+                                        searchQuery == null ? "" : searchQuery.toLowerCase(Locale.ROOT))) return;
+                        currentItems = result;
+                        headerTitle.setText(activeLabel);
+                        headerSub.setText(result.size() + " item(ns) • Segure OK para favoritar");
+                        if ("live".equals(tabSnapshot)) {
+                            posterGridView.setVisibility(View.GONE);
+                            liveListView.setVisibility(View.VISIBLE);
+                            if (liveAdapter == null) liveAdapter = new LiveListAdapter(currentItems);
+                            else liveAdapter.setItems(currentItems);
+                            if (liveListView.getAdapter() != liveAdapter) liveListView.setAdapter(liveAdapter);
+                        } else {
+                            liveListView.setVisibility(View.GONE);
+                            posterGridView.setVisibility(View.VISIBLE);
+                            if (posterAdapter == null) posterAdapter = new PosterGridAdapter(currentItems);
+                            else posterAdapter.setItems(currentItems);
+                            if (posterGridView.getAdapter() != posterAdapter) posterGridView.setAdapter(posterAdapter);
+                        }
+                    }
+                });
             }
-        }
-
-        currentItems = filtered;
-        String activeLabel = "Todos";
-        for (GroupEntry ge : currentGroups) {
-            if (ge.key.equals(activeGroupKey)) { activeLabel = ge.label; break; }
-        }
-        headerTitle.setText(activeLabel);
-        headerSub.setText(filtered.size() + " item(ns) • Segure OK para favoritar");
-
-        if ("live".equals(activeTab)) {
-            posterGridView.setVisibility(View.GONE);
-            liveListView.setVisibility(View.VISIBLE);
-            liveListView.setAdapter(new LiveListAdapter(currentItems));
-        } else {
-            liveListView.setVisibility(View.GONE);
-            posterGridView.setVisibility(View.VISIBLE);
-            posterGridView.setAdapter(new PosterGridAdapter(currentItems));
-        }
+        });
     }
 
     private void loadEpisodes(final IptvModel seriesItem) {
+        final int requestId = ++contentRequestId;
         final String url = prefs.getString("url", "");
         final String user = prefs.getString("user", "");
         final String pass = prefs.getString("pass", "");
@@ -867,6 +958,7 @@ public class MainActivity extends Activity {
                             url, user, pass, seriesItem.seriesId, seriesItem.title);
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
+                            if (isFinishing() || requestId != contentRequestId || activeSeriesShow != seriesItem) return;
                             showingEpisodes = true;
                             currentItems = eps;
                             headerTitle.setText(seriesItem.title);
@@ -963,14 +1055,24 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         clockHandler.removeCallbacks(clockTick);
+        groupsRequestId++;
+        contentRequestId++;
+        homeRequestId++;
+        catalogWorker.shutdownNow();
         super.onDestroy();
     }
 
     // --- TELA INÍCIO ESTILO APPLE TV+ (HERO + PRATELEIRAS POR CATEGORIA) ---
 
     private void buildAppleTvHomeView() {
-        homeContainer.removeAllViews();
-        if (allItems.isEmpty()) {
+        final int requestId = ++homeRequestId;
+        if (cachedHomeData != null) {
+            renderAppleTvHomeView(cachedHomeData);
+            return;
+        }
+        final List<IptvModel> snapshot = new ArrayList<>(allItems);
+        if (snapshot.isEmpty()) {
+            homeContainer.removeAllViews();
             TextView empty = new TextView(this);
             empty.setText("Nenhuma lista IPTV carregada.\nAbra 'Listas IPTV' no menu lateral para adicionar sua lista.");
             empty.setTextColor(Color.parseColor("#B3E5E9F2"));
@@ -979,65 +1081,97 @@ public class MainActivity extends Activity {
             homeContainer.addView(empty);
             return;
         }
+        catalogWorker.execute(new Runnable() {
+            @Override public void run() {
+                final HomeShelfData data = prepareHomeShelfData(snapshot, requestId);
+                if (data == null) return;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (isFinishing() || requestId != homeRequestId || !"home".equals(activeTab)) return;
+                        cachedHomeData = data;
+                        renderAppleTvHomeView(data);
+                    }
+                });
+            }
+        });
+    }
 
-        List<IptvModel> liveList = new ArrayList<>();
+    private HomeShelfData prepareHomeShelfData(List<IptvModel> items, int requestId) {
         List<IptvModel> movies = new ArrayList<>();
         List<IptvModel> series = new ArrayList<>();
-        List<IptvModel> contMovies = new ArrayList<>();
-        List<IptvModel> contSeries = new ArrayList<>();
+        List<IptvModel> continueMovies = new ArrayList<>();
+        List<IptvModel> continueSeries = new ArrayList<>();
         List<IptvModel> recentLive = new ArrayList<>();
+        final Map<IptvModel, Long> historyTimes = new HashMap<>();
 
-        for (IptvModel m : allItems) {
-            if ("live".equals(m.type)) {
-                liveList.add(m);
-                if (historyTsFor(m) > 0) recentLive.add(m);
-            } else if ("movie".equals(m.type)) {
-                movies.add(m);
-                if (isResumableFor(m)) contMovies.add(m);
-            } else if ("series".equals(m.type)) {
-                series.add(m);
-                if (isResumableFor(m)) contSeries.add(m);
+        for (int i = 0; i < items.size(); i++) {
+            if ((i & 255) == 0 && requestId != homeRequestId) return null;
+            IptvModel item = items.get(i);
+            long historyTime = historyTsFor(item);
+            historyTimes.put(item, historyTime);
+            if ("live".equals(item.type)) {
+                if (historyTime > 0) recentLive.add(item);
+            } else if ("movie".equals(item.type)) {
+                movies.add(item);
+                if (isResumableFor(item)) continueMovies.add(item);
+            } else if ("series".equals(item.type)) {
+                series.add(item);
+                if (isResumableFor(item)) continueSeries.add(item);
             }
         }
 
-        Comparator<IptvModel> byHistDesc = new Comparator<IptvModel>() {
+        Comparator<IptvModel> byHistory = new Comparator<IptvModel>() {
             @Override public int compare(IptvModel a, IptvModel b) {
-                return Long.compare(historyTsFor(b), historyTsFor(a));
+                Long aTime = historyTimes.get(a);
+                Long bTime = historyTimes.get(b);
+                return Long.compare(bTime == null ? 0L : bTime, aTime == null ? 0L : aTime);
             }
         };
-        Comparator<IptvModel> byAddedDesc = new Comparator<IptvModel>() {
+        Comparator<IptvModel> byAdded = new Comparator<IptvModel>() {
             @Override public int compare(IptvModel a, IptvModel b) {
                 return Long.compare(b.added, a.added);
             }
         };
-        Collections.sort(contMovies, byHistDesc);
-        Collections.sort(contSeries, byHistDesc);
-        Collections.sort(recentLive, byHistDesc);
-        Collections.sort(movies, byAddedDesc);
-        Collections.sort(series, byAddedDesc);
+        Collections.sort(continueMovies, byHistory);
+        Collections.sort(continueSeries, byHistory);
+        Collections.sort(recentLive, byHistory);
+        Collections.sort(movies, byAdded);
+        Collections.sort(series, byAdded);
 
-        List<IptvModel> relMovies = new ArrayList<>();
-        for (IptvModel m : movies) {
-            if (isReleaseItem(m)) relMovies.add(m);
-            if (relMovies.size() >= 18) break;
+        List<IptvModel> releaseMovies = new ArrayList<>();
+        for (IptvModel movie : movies) {
+            if (isReleaseItem(movie)) releaseMovies.add(movie);
+            if (releaseMovies.size() >= 18) break;
         }
-        if (relMovies.isEmpty() && !movies.isEmpty()) {
-            relMovies = movies.subList(0, Math.min(18, movies.size()));
+        if (releaseMovies.isEmpty() && !movies.isEmpty()) {
+            releaseMovies.addAll(movies.subList(0, Math.min(18, movies.size())));
         }
+        List<IptvModel> releaseSeries = new ArrayList<>();
+        for (IptvModel show : series) {
+            if (isReleaseItem(show)) releaseSeries.add(show);
+            if (releaseSeries.size() >= 18) break;
+        }
+        if (releaseSeries.isEmpty() && !series.isEmpty()) {
+            releaseSeries.addAll(series.subList(0, Math.min(18, series.size())));
+        }
+        List<IptvModel> heroPool = new ArrayList<>();
+        for (int i = 0; i < Math.min(6, releaseMovies.size()); i++) heroPool.add(releaseMovies.get(i));
+        for (int i = 0; i < Math.min(4, releaseSeries.size()); i++) heroPool.add(releaseSeries.get(i));
+        return new HomeShelfData(movies, series, continueMovies, continueSeries,
+                recentLive, releaseMovies, releaseSeries, heroPool);
+    }
 
-        List<IptvModel> relSeries = new ArrayList<>();
-        for (IptvModel s : series) {
-            if (isReleaseItem(s)) relSeries.add(s);
-            if (relSeries.size() >= 18) break;
-        }
-        if (relSeries.isEmpty() && !series.isEmpty()) {
-            relSeries = series.subList(0, Math.min(18, series.size()));
-        }
-
+    private void renderAppleTvHomeView(final HomeShelfData data) {
+        homeContainer.removeAllViews();
+        final List<IptvModel> movies = data.movies;
+        final List<IptvModel> series = data.series;
+        final List<IptvModel> contMovies = data.continueMovies;
+        final List<IptvModel> contSeries = data.continueSeries;
+        final List<IptvModel> recentLive = data.recentLive;
+        final List<IptvModel> relMovies = data.releaseMovies;
+        final List<IptvModel> relSeries = data.releaseSeries;
+        final List<IptvModel> heroPool = data.heroPool;
         // 1. HERO BANNER CINEMATOGRÁFICO
-        final List<IptvModel> heroPool = new ArrayList<>();
-        for (int i = 0; i < Math.min(6, relMovies.size()); i++) heroPool.add(relMovies.get(i));
-        for (int i = 0; i < Math.min(4, relSeries.size()); i++) heroPool.add(relSeries.get(i));
         if (!heroPool.isEmpty()) {
             final IptvModel hero = heroPool.get(Math.abs(heroIndex) % heroPool.size());
             FrameLayout heroBox = new FrameLayout(this);
@@ -1358,6 +1492,7 @@ public class MainActivity extends Activity {
                                     Toast.LENGTH_SHORT).show();
                         } else if (which == 1) {
                             histPrefs.edit().clear().apply();
+                            cachedHomeData = null;
                             Toast.makeText(MainActivity.this, "Histórico limpo!", Toast.LENGTH_SHORT).show();
                             refreshGroups();
                         } else if (which == 2) {
@@ -1415,8 +1550,9 @@ public class MainActivity extends Activity {
     }
 
     private class LiveListAdapter extends BaseAdapter {
-        private final List<IptvModel> data;
+        private List<IptvModel> data;
         LiveListAdapter(List<IptvModel> d) { data = d; }
+        void setItems(List<IptvModel> next) { data = next; notifyDataSetChanged(); }
         @Override public int getCount() { return data.size(); }
         @Override public Object getItem(int pos) { return data.get(pos); }
         @Override public long getItemId(int pos) { return pos; }
@@ -1558,8 +1694,9 @@ public class MainActivity extends Activity {
     }
 
     private class PosterGridAdapter extends BaseAdapter {
-        private final List<IptvModel> data;
+        private List<IptvModel> data;
         PosterGridAdapter(List<IptvModel> d) { data = d; }
+        void setItems(List<IptvModel> next) { data = next; notifyDataSetChanged(); }
         @Override public int getCount() { return data.size(); }
         @Override public Object getItem(int pos) { return data.get(pos); }
         @Override public long getItemId(int pos) { return pos; }

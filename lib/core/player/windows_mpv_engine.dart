@@ -76,7 +76,8 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     }
     await applySettings(settings);
     _bindListeners();
-    _telemetryTimer = Timer.periodic(const Duration(seconds: 3), (_) => _pollLiveMpvStats());
+    // Interroga as estatísticas nativas com baixa frequência para não competir com o decode.
+    _telemetryTimer = Timer.periodic(const Duration(seconds: 10), (_) => _pollLiveMpvStats());
     _timeshiftTimer = Timer.periodic(const Duration(seconds: 1), (_) => _pollTimeshift());
   }
 
@@ -117,20 +118,34 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       await _safeSetMpvProperty('audio-channels', 'auto');
     }
 
-    // Cache em RAM pura (sem escrita em disco para evitar micro-travadas) + Timeshift ao vivo
+    // Cache de reprodução VOD: mantém uma janela útil para absorver variações da rede,
+    // mas não reserva a janela de timeshift (30 min) para filmes e episódios.
     await _safeSetMpvProperty('cache', 'yes');
     await _safeSetMpvProperty('cache-on-disk', 'no');
-    if (settings.enableLiveTimeshift) {
-      await _safeSetMpvProperty('cache-secs', '1800');
-      await _safeSetMpvProperty('demuxer-max-bytes', '128MiB');
-      await _safeSetMpvProperty('demuxer-max-back-bytes', '64MiB');
-      await _safeSetMpvProperty('demuxer-seekable-cache', 'yes');
-      await _safeSetMpvProperty('force-seekable', 'yes');
-    } else {
-      await _safeSetMpvProperty('demuxer-max-bytes', '80MiB');
-      await _safeSetMpvProperty('demuxer-max-back-bytes', '32MiB');
-    }
+    await _safeSetMpvProperty('cache-secs', '90');
+    await _safeSetMpvProperty('demuxer-max-bytes', '192MiB');
+    await _safeSetMpvProperty('demuxer-max-back-bytes', '32MiB');
+    await _safeSetMpvProperty('demuxer-seekable-cache', 'yes');
+    await _safeSetMpvProperty('force-seekable', 'no');
     await _safeSetMpvProperty('network-timeout', '15');
+
+    await _configureCacheForCurrentItem();
+  }
+
+  Future<void> _configureCacheForCurrentItem() async {
+    final useLiveTimeshift = _isLiveItem && _settings.enableLiveTimeshift;
+    await _safeSetMpvProperty('cache-secs', useLiveTimeshift ? '1800' : '90');
+    await _safeSetMpvProperty(
+      'demuxer-max-bytes',
+      useLiveTimeshift ? '128MiB' : '192MiB',
+    );
+    await _safeSetMpvProperty(
+      'demuxer-max-back-bytes',
+      useLiveTimeshift ? '64MiB' : '32MiB',
+    );
+    await _safeSetMpvProperty('demuxer-seekable-cache', 'yes');
+    // Forçar seekability é necessário para alguns streams ao vivo, não para arquivos VOD.
+    await _safeSetMpvProperty('force-seekable', useLiveTimeshift ? 'yes' : 'no');
   }
 
   void _bindListeners() {
@@ -146,7 +161,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     _subs.add(_player.stream.position.listen((v) {
       _position = v;
       final nowMs = DateTime.now().millisecondsSinceEpoch;
-      if (nowMs - _lastPositionEmitMs >= 500) {
+      if (nowMs - _lastPositionEmitMs >= 1000) {
         _lastPositionEmitMs = nowMs;
         _emitState();
       }
@@ -311,6 +326,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     }
 
     try {
+      await _configureCacheForCurrentItem();
       await _player.open(
         Media(item.streamUrl, httpHeaders: headers),
         play: true,

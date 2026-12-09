@@ -19,7 +19,8 @@ import java.util.concurrent.Executors;
 
 public class ImageLoader {
     private static final LruCache<String, Bitmap> cache;
-    private static final ExecutorService pool = Executors.newFixedThreadPool(4);
+    // Menos concorrência de decode e prioridade baixa evitam que capas disputem CPU com o foco/controle.
+    private static final ExecutorService pool = Executors.newFixedThreadPool(2);
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
     private static final Object requestLock = new Object();
     private static final Map<String, List<WeakReference<ImageView>>> inFlight = new HashMap<>();
@@ -68,6 +69,7 @@ public class ImageLoader {
         pool.execute(new Runnable() {
             @Override
             public void run() {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
                 HttpURLConnection conn = null;
                 Bitmap bmp = null;
                 try {
