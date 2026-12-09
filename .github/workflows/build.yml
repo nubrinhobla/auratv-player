@@ -159,7 +159,7 @@ jobs:
 
           if [ -f "auratv/pubspec.yaml" ]; then cd auratv; fi
 
-          flutter test test/core/epg_parser_test.dart
+          flutter test test/core
 
       - name: Build and verify split-ABI APKs
 
