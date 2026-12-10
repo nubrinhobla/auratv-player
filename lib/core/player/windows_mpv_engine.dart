@@ -207,7 +207,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
         'cacheSeconds': _isLiveItem && _settings.enableLiveTimeshift ? 1800 : (_isLiveItem ? 90 : 180),
         'demuxerMaxBytes': _isLiveItem && _settings.enableLiveTimeshift ? '128MiB' : (_isLiveItem ? '192MiB' : '256MiB'),
         'cachePause': !_isLiveItem,
-        'videoSync': 'audio',
+        'videoSync': _isLiveItem ? 'audio' : 'display-resample',
       },
     });
     _diagnosticTimer = Timer.periodic(
@@ -399,6 +399,9 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       useLiveTimeshift ? '64MiB' : '32MiB',
     );
     await _safeSetMpvProperty('demuxer-seekable-cache', 'yes');
+    // VOD de filme/série costuma ser 23.976 fps: sincroniza o vídeo ao refresh da tela.
+    // O live mantém o relógio de áudio para não alterar o comportamento já fluido.
+    await _safeSetMpvProperty('video-sync', vod ? 'display-resample' : 'audio');
     await _safeSetMpvProperty('cache-pause', vod ? 'yes' : 'no');
     await _safeSetMpvProperty('cache-pause-initial', vod ? 'yes' : 'no');
     if (vod) await _safeSetMpvProperty('cache-pause-wait', '5');
