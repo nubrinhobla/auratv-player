@@ -851,10 +851,6 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   Widget build(BuildContext context) {
     final hasNext = _queue.length > 1;
     final isSeries = _currentItem.contentType == MediaContentType.series;
-    final downloadState = ref.watch(downloadManagerProvider);
-    final ManagedDownload? currentDownload = downloadState.downloads
-        .where((entry) => entry.item.id == _currentItem.id)
-        .firstOrNull;
 
     return PopScope(
       canPop: false,
@@ -1382,6 +1378,11 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     required bool hasNext,
     required bool isSeries,
   }) {
+    final downloadState = ref.watch(downloadManagerProvider);
+    final ManagedDownload? currentDownload = downloadState.downloads
+        .where((entry) => entry.item.id == _currentItem.id)
+        .firstOrNull;
+
     // Watch only EPG data: watch-progress is persisted every 15 s. Watching the full
     // AppState here rebuilt the active video screen on each history write.
     final epg = ref.watch(
