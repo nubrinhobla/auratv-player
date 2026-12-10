@@ -631,6 +631,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
     required int positionMs,
     required int durationMs,
     IptvItem? item,
+    bool persist = true,
   }) async {
     final isLive = item?.contentType == MediaContentType.live;
     if (!isLive && positionMs < 3000) return;
@@ -658,7 +659,10 @@ class AppStateNotifier extends StateNotifier<AppState> {
     );
     // Mantém tanto itens em andamento quanto concluídos no histórico de visualização!
     nextHist[itemId] = progress;
-    await _updateActiveUser(current.copyWith(watchHistory: nextHist));
+    await _updateActiveUser(
+      current.copyWith(watchHistory: nextHist),
+      persist: persist,
+    );
   }
 
   Future<void> removeWatchHistoryEntry(String itemId, {String? seriesId}) async {
@@ -676,12 +680,17 @@ class AppStateNotifier extends StateNotifier<AppState> {
     await _updateActiveUser(current.copyWith(watchHistory: const {}));
   }
 
-  Future<void> _updateActiveUser(UserProfile updatedUser) async {
+  Future<void> _updateActiveUser(
+    UserProfile updatedUser, {
+    bool persist = true,
+  }) async {
     final updatedList = state.userProfiles
         .map((u) => u.id == updatedUser.id ? updatedUser : u)
         .toList();
     state = state.copyWith(userProfiles: updatedList);
-    await _persistUsers(updatedList, state.activeUserProfileId);
+    if (persist) {
+      await _persistUsers(updatedList, state.activeUserProfileId);
+    }
   }
 
   Future<void> _persistUsers(List<UserProfile> users, String activeId) async {
