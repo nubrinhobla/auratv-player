@@ -2035,6 +2035,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                                   DownloadStatus.failed => Icons.refresh_rounded,
                                   DownloadStatus.completed => Icons.check_circle_rounded,
                                   null => Icons.download_rounded,
+                                  _ => Icons.download_rounded,
                                 },
                                 label: switch (currentDownload?.status) {
                                   DownloadStatus.downloading => currentDownload!.progress > 0
@@ -2045,6 +2046,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                                   DownloadStatus.failed => 'Tentar novamente',
                                   DownloadStatus.completed => 'Baixado offline',
                                   null => 'Baixar',
+                                  _ => 'Baixar',
                                 },
                                 onActivate: () {
                                   final task = currentDownload;
