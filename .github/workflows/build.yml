@@ -106,6 +106,10 @@ jobs:
 
           text = re.sub(r'applicationId\s*=\s*"[^"]+"', 'applicationId = "com.auratv.player"', text)
 
+          text = re.sub(r'compileSdk\s*=\s*\d+', 'compileSdk = 36', text, count=1)
+
+          text = re.sub(r'compileSdkVersion\s+\d+', 'compileSdkVersion 36', text, count=1)
+
           text = text.replace("minSdk = flutter.minSdkVersion", "minSdk = 24")
 
           text = text.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 24")
