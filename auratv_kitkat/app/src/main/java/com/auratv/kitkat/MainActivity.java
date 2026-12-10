@@ -985,17 +985,20 @@ public class MainActivity extends Activity {
         ArrayList<String> urls = new ArrayList<>();
         ArrayList<String> titles = new ArrayList<>();
         ArrayList<String> sids = new ArrayList<>();
+        ArrayList<String> types = new ArrayList<>();
         for (IptvModel m : currentItems) {
             ids.add(m.id);
             urls.add(m.url);
             titles.add(m.title);
             sids.add(m.seriesId);
+            types.add(m.type);
         }
         Intent it = new Intent(this, PlayerActivity.class);
         it.putStringArrayListExtra("ids", ids);
         it.putStringArrayListExtra("urls", urls);
         it.putStringArrayListExtra("titles", titles);
         it.putStringArrayListExtra("seriesIds", sids);
+        it.putStringArrayListExtra("contentTypes", types);
         it.putExtra("index", index);
         it.putExtra("startFromBeginning", startFromBeginning);
         startActivity(it);

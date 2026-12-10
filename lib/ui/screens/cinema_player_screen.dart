@@ -9,6 +9,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../core/dvr/dvr_models.dart';
 import '../../core/input/console_input_controller.dart';
 import '../../core/dvr/dvr_recording_service.dart';
+import '../../core/download/video_download_service.dart';
 import '../../core/iptv/epg_service.dart';
 import '../../core/models/iptv_models.dart';
 import '../../core/player/aura_player_engine.dart';
@@ -59,6 +60,9 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   bool _muted = false;
   double _speed = 1.0;
   bool _appliedLangPrefs = false;
+  bool _downloadInProgress = false;
+  double _downloadProgress = 0;
+  DateTime? _lastDownloadProgressUpdate;
   late MediaContentType _zappingType;
   String? _selectedZappingGroup;
 
@@ -248,6 +252,45 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     _resumeNoticeTimer = Timer(const Duration(seconds: 3), () {
       if (mounted) setState(() => _resumeNotice = null);
     });
+  }
+
+  Future<void> _downloadCurrentVideo() async {
+    if (_downloadInProgress || _currentItem.contentType == MediaContentType.live) return;
+    final item = _currentItem;
+    final settings = ref.read(appStateProvider).avSettings;
+    setState(() {
+      _downloadInProgress = true;
+      _downloadProgress = 0;
+    });
+    try {
+      final directory = await VideoDownloadService.resolveDirectory(settings.videoDownloadDirectory);
+      final file = await VideoDownloadService.download(
+        item,
+        directory: directory.path,
+        onProgress: (progress) {
+          final now = DateTime.now();
+          final previous = _lastDownloadProgressUpdate;
+          if (mounted &&
+              (previous == null || now.difference(previous) >= const Duration(milliseconds: 400) || progress >= 1)) {
+            _lastDownloadProgressUpdate = now;
+            setState(() => _downloadProgress = progress.clamp(0, 1).toDouble());
+          }
+        },
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Download concluído: ${file.path}')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Não foi possível baixar: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _downloadInProgress = false);
+    }
   }
 
   String _fmtMs(int ms) {
@@ -1948,6 +1991,15 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                                   _engine.setPlaybackSpeed(next);
                                   _scheduleHudAutoHide();
                                 },
+                                onFocus: _scheduleHudAutoHide,
+                              ),
+                              const SizedBox(width: 8),
+                              _OsdActionButton(
+                                icon: _downloadInProgress ? Icons.downloading_rounded : Icons.download_rounded,
+                                label: _downloadInProgress
+                                    ? 'Baixando ${(_downloadProgress * 100).round()}%'
+                                    : 'Baixar',
+                                onActivate: _downloadInProgress ? () {} : _downloadCurrentVideo,
                                 onFocus: _scheduleHudAutoHide,
                               ),
                               const SizedBox(width: 8),

@@ -16,6 +16,7 @@ dependencies:
   shared_preferences: ^2.3.3
   cached_network_image: ^3.4.1
   path_provider: ^2.1.5
+  file_picker: ^8.1.7
   intl: ^0.19.0
   # Cross-platform libmpv engine (primary on Windows, optional fallback on Android TV)
   media_kit: ^1.1.11

@@ -337,6 +337,7 @@ class PlayerAudioVideoSettings {
   final bool enableLiveTimeshift; // Gravação automática em buffer para pausar/voltar TV ao vivo
   final String autoUpdateInterval; // 'manual', 'daily', 'weekly', 'monthly'
   final bool bigPictureMode; // Tela cheia, controle remoto prioritário e mouse utilizável
+  final String videoDownloadDirectory;
 
   const PlayerAudioVideoSettings({
     this.audioPassthrough = false,
@@ -349,6 +350,7 @@ class PlayerAudioVideoSettings {
     this.enableLiveTimeshift = true,
     this.autoUpdateInterval = 'manual',
     this.bigPictureMode = false,
+    this.videoDownloadDirectory = '',
   });
 
   PlayerAudioVideoSettings copyWith({
@@ -362,6 +364,7 @@ class PlayerAudioVideoSettings {
     bool? enableLiveTimeshift,
     String? autoUpdateInterval,
     bool? bigPictureMode,
+    String? videoDownloadDirectory,
   }) =>
       PlayerAudioVideoSettings(
         audioPassthrough: audioPassthrough ?? this.audioPassthrough,
@@ -377,6 +380,7 @@ class PlayerAudioVideoSettings {
         enableLiveTimeshift: enableLiveTimeshift ?? this.enableLiveTimeshift,
         autoUpdateInterval: autoUpdateInterval ?? this.autoUpdateInterval,
         bigPictureMode: bigPictureMode ?? this.bigPictureMode,
+        videoDownloadDirectory: videoDownloadDirectory ?? this.videoDownloadDirectory,
       );
 
   Map<String, dynamic> toJson() => {
@@ -390,6 +394,7 @@ class PlayerAudioVideoSettings {
         'enableLiveTimeshift': enableLiveTimeshift,
         'autoUpdateInterval': autoUpdateInterval,
         'bigPictureMode': bigPictureMode,
+        'videoDownloadDirectory': videoDownloadDirectory,
       };
 
   factory PlayerAudioVideoSettings.fromJson(Map<String, dynamic> json) =>
@@ -405,6 +410,7 @@ class PlayerAudioVideoSettings {
         enableLiveTimeshift: json['enableLiveTimeshift'] as bool? ?? true,
         autoUpdateInterval: json['autoUpdateInterval'] as String? ?? 'manual',
         bigPictureMode: json['bigPictureMode'] as bool? ?? false,
+        videoDownloadDirectory: json['videoDownloadDirectory'] as String? ?? '',
       );
 }
 

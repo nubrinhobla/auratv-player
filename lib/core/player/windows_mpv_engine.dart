@@ -135,18 +135,29 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   }
 
   Future<void> _configureCacheForCurrentItem() async {
-    final useLiveTimeshift = _isLiveItem && _settings.enableLiveTimeshift;
-    await _safeSetMpvProperty('cache-secs', useLiveTimeshift ? '1800' : '90');
+    final isLive = _isLiveItem;
+    final useLiveTimeshift = isLive && _settings.enableLiveTimeshift;
+    final vod = !isLive;
+    // VOD ganha cache maior e pausa controlada para reabastecer em vez de deixar
+    // o vídeo ficar irregular quando a origem entrega dados em rajadas.
+    await _safeSetMpvProperty(
+      'cache-secs',
+      useLiveTimeshift ? '1800' : (vod ? '180' : '90'),
+    );
     await _safeSetMpvProperty(
       'demuxer-max-bytes',
-      useLiveTimeshift ? '128MiB' : '192MiB',
+      useLiveTimeshift ? '128MiB' : (vod ? '256MiB' : '192MiB'),
     );
     await _safeSetMpvProperty(
       'demuxer-max-back-bytes',
       useLiveTimeshift ? '64MiB' : '32MiB',
     );
     await _safeSetMpvProperty('demuxer-seekable-cache', 'yes');
-    // Forçar seekability é necessário para alguns streams ao vivo, não para arquivos VOD.
+    await _safeSetMpvProperty('cache-pause', vod ? 'yes' : 'no');
+    await _safeSetMpvProperty('cache-pause-initial', vod ? 'yes' : 'no');
+    if (vod) await _safeSetMpvProperty('cache-pause-wait', '5');
+    // Forçar seekability é necessário para alguns streams ao vivo com timeshift,
+    // mas é evitado para canais lineares e VOD.
     await _safeSetMpvProperty('force-seekable', useLiveTimeshift ? 'yes' : 'no');
   }
 

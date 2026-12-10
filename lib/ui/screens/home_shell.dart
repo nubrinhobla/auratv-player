@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:file_picker/file_picker.dart';
 import '../../core/models/iptv_models.dart';
 import '../../core/storage/playlist_repository.dart';
 import '../../core/theme/apple_tv_theme.dart';
@@ -1684,6 +1685,30 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 value: s.enableDolbyVision,
                 onChanged: (v) => notifier.updateAvSettings(s.copyWith(enableDolbyVision: v)),
               ),
+              _AppleSettingRow(
+                title: 'Pasta para downloads de filmes e séries',
+                valueText: s.videoDownloadDirectory.isEmpty
+                    ? (Platform.isWindows ? 'Downloads do Windows (padrão)' : 'Pasta AuraTV (padrão)')
+                    : s.videoDownloadDirectory,
+                onTap: () async {
+                  try {
+                    final selected = await FilePicker.platform.getDirectoryPath(
+                      dialogTitle: 'Escolha a pasta para downloads do AuraTV',
+                    );
+                    if (selected != null && selected.trim().isNotEmpty && mounted) {
+                      await notifier.updateAvSettings(
+                        s.copyWith(videoDownloadDirectory: selected.trim()),
+                      );
+                    }
+                  } catch (error) {
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Não foi possível selecionar a pasta: $error')),
+                      );
+                    }
+                  }
+                },
+              ),
               StorageAndBackupPanel(
                 onRestored: () => ref.invalidate(appStateProvider),
               ),
@@ -1900,10 +1925,16 @@ class _AppleSettingRow extends StatelessWidget {
                   ),
                 ),
               ),
-              Text(
-                valueText,
-                style: TextStyle(
-                  color: focused ? const Color(0x99111114) : const Color(0x99FFFFFF),
+              SizedBox(
+                width: 220,
+                child: Text(
+                  valueText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    color: focused ? const Color(0x99111114) : const Color(0x99FFFFFF),
+                  ),
                 ),
               ),
               const SizedBox(width: 6),
