@@ -99,6 +99,16 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     }
 
     _engine = AuraPlayerEngine.createForCurrentPlatform(appState.avSettings);
+    ref.listenManual<bool>(
+      consoleInputProvider.select((state) => state.bigPictureMode),
+      (_, isFullscreen) {
+        final engine = _engine;
+        if (engine is WindowsMpvEngine) {
+          unawaited(engine.setFullscreenPresentationMode(isFullscreen));
+        }
+      },
+      fireImmediately: true,
+    );
     _bootPlayer(appState.avSettings);
     _subs.add(ref.read(consoleInputProvider.notifier).commands.listen((cmd) {
       if (!mounted || _closing || _isModalOpen) return;
@@ -370,6 +380,10 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   Future<void> _toggleFullscreen() async {
     if (!Platform.isWindows) return;
     _isFullscreen = !_isFullscreen;
+    final engine = _engine;
+    if (engine is WindowsMpvEngine) {
+      await engine.setFullscreenPresentationMode(_isFullscreen);
+    }
     await windowManager.setFullScreen(_isFullscreen);
     if (mounted) setState(() {});
   }

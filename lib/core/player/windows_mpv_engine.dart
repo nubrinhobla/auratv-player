@@ -37,6 +37,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   Duration _duration = Duration.zero;
   String? _error;
   bool _isLiveItem = false;
+  bool _fullscreenPresentationMode = false;
   DateTime? _liveOpenTime;
   int _timeshiftBufferSec = 0;
   int _timeshiftBehindSec = 0;
@@ -229,7 +230,8 @@ class WindowsMpvEngine implements AuraPlayerEngine {
         'cacheSeconds': _isLiveItem && _settings.enableLiveTimeshift ? 1800 : (_isLiveItem ? 90 : 180),
         'demuxerMaxBytes': _isLiveItem && _settings.enableLiveTimeshift ? '128MiB' : (_isLiveItem ? '192MiB' : '256MiB'),
         'cachePause': !_isLiveItem,
-        'videoSync': 'audio',
+        'videoSync': _videoSyncMode,
+        'fullscreenPresentationMode': _fullscreenPresentationMode,
       },
     });
     _diagnosticTimer = Timer.periodic(
@@ -356,6 +358,21 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     }
   }
 
+  Future<void> setFullscreenPresentationMode(bool enabled) async {
+    _fullscreenPresentationMode = enabled;
+    final videoSync = enabled ? 'display-resample' : 'audio';
+    _writeDiagnostic('fullscreen_presentation_mode', {
+      'enabled': enabled,
+      'videoSync': videoSync,
+    });
+    if (_initialized && !_disposed) {
+      await _safeSetMpvProperty('video-sync', videoSync);
+    }
+  }
+
+  String get _videoSyncMode =>
+      _fullscreenPresentationMode ? 'display-resample' : 'audio';
+
   @override
   Future<void> applySettings(PlayerAudioVideoSettings settings) async {
     _settings = settings;
@@ -364,16 +381,17 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       'audioPassthrough': settings.audioPassthrough,
       'bufferDurationMs': settings.bufferDurationMs,
       'enableLiveTimeshift': settings.enableLiveTimeshift,
+      'fullscreenPresentationMode': _fullscreenPresentationMode,
+      'videoSync': _videoSyncMode,
     });
 
     // Always prefer D3D11 hardware decoding on Windows. `auto-safe` deliberately
     // falls back to software decoding for unsupported codecs/drivers, while the
     // GPU texture output remains enabled independently in VideoController.
     await _safeSetMpvProperty('hwdec', 'auto-safe');
-    // O media_kit entrega vídeo ao Flutter como textura, sem apresentação bloqueada por vsync.
-    // O mpv exige vsync bloqueado para ativar video-sync=display-*; os logs confirmaram
-    // display-sync-active=no. Use sincronismo de áudio, modo robusto para essa saída.
-    await _safeSetMpvProperty('video-sync', 'audio');
+    // Use display-aware pacing only in fullscreen, where refresh-cadence judder is
+    // more visible; retain the audio clock in ordinary windowed playback.
+    await _safeSetMpvProperty('video-sync', _videoSyncMode);
     await _safeSetMpvProperty('tone-mapping', 'bt.2446a');
     await _safeSetMpvProperty('hdr-compute-peak', 'no');
 
@@ -423,10 +441,9 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       useLiveTimeshift ? '64MiB' : '32MiB',
     );
     await _safeSetMpvProperty('demuxer-seekable-cache', 'yes');
-    // O renderer libmpv do Windows publica frames como textura do Flutter, sem
-    // swap bloqueado por vsync. display-resample não fica ativo nesse caminho;
-    // manter audio evita uma configuração de cadência que o renderer não pode cumprir.
-    await _safeSetMpvProperty('video-sync', 'audio');
+    // Preserve the current window/fullscreen presentation policy when the media
+    // item changes and its cache settings are reapplied.
+    await _safeSetMpvProperty('video-sync', _videoSyncMode);
     await _safeSetMpvProperty('cache-pause', vod ? 'yes' : 'no');
     await _safeSetMpvProperty('cache-pause-initial', vod ? 'yes' : 'no');
     if (vod) await _safeSetMpvProperty('cache-pause-wait', '5');
