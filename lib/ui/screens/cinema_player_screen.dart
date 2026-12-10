@@ -946,13 +946,17 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   /// - Barra 1: Abas (Canais | Filmes | Séries) + Lista de Grupos (OK ou ▶ abre Barra 2)
   /// - Barra 2: Conteúdos do grupo selecionado (◀ ou Voltar retorna para Barra 1)
   Widget _buildLeftDualZappingDrawer(BuildContext context) {
-    final appState = ref.watch(appStateProvider);
+    // This drawer is rebuilt when opened; subscribing to AppState here would
+    // rebuild the entire player for unrelated history/progress writes.
+    final appState = ref.read(appStateProvider);
     final epg = appState.epgByChannel;
+    final visibleSeries = appState.visibleSeries;
+    final visibleItems = appState.visibleItems;
     final now = DateTime.now();
 
     final grouped = <String, List<IptvItem>>{};
     if (_zappingType == MediaContentType.series) {
-      for (final show in appState.visibleSeries) {
+      for (final show in visibleSeries) {
         final eps = <IptvItem>[];
         for (final season in show.seasons) {
           for (final ep in season.episodes) {
@@ -963,12 +967,12 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
           grouped.putIfAbsent(show.groupTitle, () => []).addAll(eps);
         }
       }
-      for (final item in appState.visibleItems
+      for (final item in visibleItems
           .where((i) => i.contentType == MediaContentType.series)) {
         grouped.putIfAbsent(item.groupTitle, () => []).add(item);
       }
     } else {
-      for (final item in appState.visibleItems
+      for (final item in visibleItems
           .where((i) => i.contentType == _zappingType)) {
         grouped.putIfAbsent(item.groupTitle, () => []).add(item);
       }
@@ -1369,7 +1373,11 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     required bool hasNext,
     required bool isSeries,
   }) {
-    final epg = ref.watch(appStateProvider).epgByChannel;
+    // Watch only EPG data: watch-progress is persisted every 15 s. Watching the full
+    // AppState here rebuilt the active video screen on each history write.
+    final epg = ref.watch(
+      appStateProvider.select((state) => state.epgByChannel),
+    );
     final now = DateTime.now();
     final progs = EpgService.programsForChannel(_currentItem, epg);
     final nowProg = EpgService.currentProgram(progs, now);
@@ -1887,7 +1895,10 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                     const SizedBox(height: 12),
 
                     // TIER 2: Linha de Timeshift ao Vivo (quando habilitada) + Barra EPG ou Scrubber VOD
-                    if (isLive && ref.watch(appStateProvider).avSettings.enableLiveTimeshift) ...[
+                    if (isLive &&
+                        ref.watch(appStateProvider.select(
+                          (state) => state.avSettings.enableLiveTimeshift,
+                        ))) ...[
                       FocusTraversalGroup(
                         child: TvTimeshiftBar(
                           bufferedSeconds: _state.timeshiftBufferSeconds,
