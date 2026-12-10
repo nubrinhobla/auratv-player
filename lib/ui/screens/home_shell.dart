@@ -21,6 +21,7 @@ import 'live_tv_hub_screen.dart';
 import 'cinema_player_screen.dart';
 import 'movie_detail_screen.dart';
 import 'dvr_library_screen.dart';
+import 'video_downloads_screen.dart';
 import 'epg_timeline_screen.dart';
 import 'global_search_screen.dart';
 import 'multiview_screen.dart';
@@ -79,8 +80,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     SidebarNavItem('Séries', Icons.tv_rounded, 3),
     SidebarNavItem('Guia EPG', Icons.view_timeline_rounded, 4),
     SidebarNavItem('DVR', Icons.fiber_manual_record_outlined, 5),
-    SidebarNavItem('Multi-View', Icons.grid_view_rounded, 6),
-    SidebarNavItem('Ajustes', Icons.settings_outlined, 7),
+    SidebarNavItem('Downloads', Icons.download_for_offline_outlined, 6),
+    SidebarNavItem('Multi-View', Icons.grid_view_rounded, 7),
+    SidebarNavItem('Ajustes', Icons.settings_outlined, 8),
   ];
 
   @override
@@ -594,8 +596,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     ),
                   4 => EpgTimelineScreen(onPlayChannel: _openPlayer),
                   5 => DvrLibraryScreen(onPlayRecording: _openPlayer),
-                  6 => const MultiViewScreen(),
-                  7 => _buildAppleTvSettingsView(appState),
+                  6 => VideoDownloadsScreen(onPlayDownload: _openPlayer),
+                  7 => const MultiViewScreen(),
+                  8 => _buildAppleTvSettingsView(appState),
                   _ => _buildAppleTvHomeView(appState),
                 },
                   ),

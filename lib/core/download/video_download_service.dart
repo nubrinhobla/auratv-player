@@ -8,6 +8,67 @@ import 'package:http/http.dart' as http;
 
 import '../models/iptv_models.dart';
 
+class DownloadTaskControl {
+  bool _paused = false;
+  bool _cancelled = false;
+  Completer<void>? _resumeCompleter;
+  Object? _abortOwner;
+  void Function()? _abort;
+
+  bool get isPaused => _paused;
+  bool get isCancelled => _cancelled;
+
+  void pause() {
+    if (_cancelled || _paused) return;
+    _paused = true;
+    _resumeCompleter = Completer<void>();
+  }
+
+  void resume() {
+    if (_cancelled || !_paused) return;
+    _paused = false;
+    final completer = _resumeCompleter;
+    _resumeCompleter = null;
+    if (completer != null && !completer.isCompleted) completer.complete();
+  }
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    _paused = false;
+    final completer = _resumeCompleter;
+    _resumeCompleter = null;
+    if (completer != null && !completer.isCompleted) completer.complete();
+    _abort?.call();
+  }
+
+  Future<void> waitUntilResumed() async {
+    while (_paused && !_cancelled) {
+      await _resumeCompleter?.future;
+    }
+    throwIfCancelled();
+  }
+
+  void throwIfCancelled() {
+    if (_cancelled) throw const DownloadCancelledException();
+  }
+
+  void bindAbort(Object owner, void Function() abort) {
+    _abortOwner = owner;
+    _abort = abort;
+  }
+
+  void unbindAbort(Object owner) {
+    if (!identical(_abortOwner, owner)) return;
+    _abortOwner = null;
+    _abort = null;
+  }
+}
+
+class DownloadCancelledException implements Exception {
+  const DownloadCancelledException();
+}
+
 /// Downloads a VOD response without transcoding. Supports direct files and
 /// unencrypted, finite HLS playlists made of MPEG-TS segments. It deliberately
 /// refuses live playlists, DRM, encrypted HLS, and fragmented-MP4 playlists.
@@ -36,6 +97,7 @@ class VideoDownloadService {
     IptvItem item, {
     required String directory,
     required ValueChanged<double> onProgress,
+    DownloadTaskControl? control,
   }) async {
     if (item.contentType == MediaContentType.live) {
       throw const VideoDownloadException('Downloads estão disponíveis somente para filmes e episódios.');
@@ -44,6 +106,8 @@ class VideoDownloadService {
       throw const VideoDownloadException('Este vídeo usa DRM e não pode ser salvo pelo AuraTV.');
     }
 
+    final taskControl = control ?? DownloadTaskControl();
+    taskControl.throwIfCancelled();
     final client = http.Client();
     final headers = <String, String>{
       'User-Agent': (item.userAgent?.trim().isNotEmpty ?? false)
@@ -59,82 +123,97 @@ class VideoDownloadService {
     final uriExt = _extension(initialUri.path);
     if (uriExt == '.m3u8') {
       client.close();
-      return _downloadHls(initialUri, headers, targetDir, safeName, onProgress);
+      return _downloadHls(initialUri, headers, targetDir, safeName, onProgress, taskControl);
     }
 
-    final response = await _sendWithUserAgentFallback(client, initialUri, headers);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      client.close();
-      if (response.statusCode == 403) {
-        throw const VideoDownloadException(
-          'HTTP 403: o servidor recusou o download. O AuraTV tentou os cabeçalhos usados na reprodução e alternativas comuns; se o vídeo continua tocando, o provedor pode bloquear downloads diretos ou exigir uma autorização específica.',
-        );
-      }
-      throw VideoDownloadException('O servidor respondeu HTTP ${response.statusCode}.');
-    }
-
-    final iterator = StreamIterator<List<int>>(response.stream.timeout(const Duration(seconds: 60)));
-    final firstChunks = <List<int>>[];
-    var sniff = <int>[];
+    taskControl.bindAbort(client, client.close);
     try {
-      while (sniff.length < 256 && await iterator.moveNext()) {
-        final chunk = iterator.current;
-        firstChunks.add(chunk);
-        if (sniff.length < 256) sniff.addAll(chunk.take(256 - sniff.length));
+      final response = await _sendWithUserAgentFallback(client, initialUri, headers, taskControl);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        if (response.statusCode == 403) {
+          throw const VideoDownloadException(
+            'HTTP 403: o servidor recusou o download. O AuraTV tentou os cabeçalhos usados na reprodução e alternativas comuns; se o vídeo continua tocando, o provedor pode bloquear downloads diretos ou exigir uma autorização específica.',
+          );
+        }
+        throw VideoDownloadException('O servidor respondeu HTTP ${response.statusCode}.');
       }
-    } catch (_) {
-      await iterator.cancel();
-      client.close();
-      rethrow;
-    }
-    if (String.fromCharCodes(sniff).trimLeft().startsWith('#EXTM3U') ||
-        _looksLikePlaylist(response.headers, initialUri)) {
-      await iterator.cancel();
-      client.close();
-      return _downloadHls(initialUri, headers, targetDir, safeName, onProgress);
-    }
-    final contentType = (response.headers['content-type'] ?? '').toLowerCase();
-    final preview = String.fromCharCodes(sniff).trimLeft().toLowerCase();
-    if (contentType.contains('text/html') || contentType.contains('application/json') ||
-        preview.startsWith('<!doctype html') || preview.startsWith('<html')) {
-      await iterator.cancel();
-      client.close();
-      throw const VideoDownloadException('O provedor retornou uma página de erro em vez do vídeo.');
-    }
 
-    final extension = _extensionFromHeaders(response.headers) ?? uriExt ?? '.mp4';
-    final destination = await _uniqueFile(targetDir, '$safeName$extension');
-    final partial = File('${destination.path}.part');
-    final sink = partial.openWrite();
-    var sinkClosed = false;
-    var received = 0;
-    try {
-      onProgress(0);
-      for (final chunk in firstChunks) {
-        sink.add(chunk);
-        received += chunk.length;
+      final iterator = StreamIterator<List<int>>(response.stream.timeout(const Duration(seconds: 60)));
+      final firstChunks = <List<int>>[];
+      var sniff = <int>[];
+      try {
+        while (sniff.length < 256) {
+          await taskControl.waitUntilResumed();
+          if (!await iterator.moveNext()) break;
+          await taskControl.waitUntilResumed();
+          final chunk = iterator.current;
+          firstChunks.add(chunk);
+          if (sniff.length < 256) sniff.addAll(chunk.take(256 - sniff.length));
+        }
+      } catch (_) {
+        await iterator.cancel();
+        rethrow;
       }
-      final length = response.contentLength ?? 0;
-      if (length > 0) onProgress((received / length).clamp(0, 1).toDouble());
-      while (await iterator.moveNext()) {
-        final chunk = iterator.current;
-        sink.add(chunk);
-        received += chunk.length;
+      if (String.fromCharCodes(sniff).trimLeft().startsWith('#EXTM3U') ||
+          _looksLikePlaylist(response.headers, initialUri)) {
+        await iterator.cancel();
+        taskControl.unbindAbort(client);
+        client.close();
+        return await _downloadHls(initialUri, headers, targetDir, safeName, onProgress, taskControl);
+      }
+      final contentType = (response.headers['content-type'] ?? '').toLowerCase();
+      final preview = String.fromCharCodes(sniff).trimLeft().toLowerCase();
+      if (contentType.contains('text/html') || contentType.contains('application/json') ||
+          preview.startsWith('<!doctype html') || preview.startsWith('<html')) {
+        await iterator.cancel();
+        throw const VideoDownloadException('O provedor retornou uma página de erro em vez do vídeo.');
+      }
+
+      final extension = _extensionFromHeaders(response.headers) ?? uriExt ?? '.mp4';
+      final destination = await _uniqueFile(targetDir, '$safeName$extension');
+      final partial = File('${destination.path}.part');
+      final sink = partial.openWrite();
+      var sinkClosed = false;
+      var received = 0;
+      try {
+        onProgress(0);
+        for (final chunk in firstChunks) {
+          await taskControl.waitUntilResumed();
+          sink.add(chunk);
+          received += chunk.length;
+        }
+        final length = response.contentLength ?? 0;
         if (length > 0) onProgress((received / length).clamp(0, 1).toDouble());
+        while (true) {
+          await taskControl.waitUntilResumed();
+          if (!await iterator.moveNext()) break;
+          await taskControl.waitUntilResumed();
+          final chunk = iterator.current;
+          sink.add(chunk);
+          received += chunk.length;
+          if (length > 0) onProgress((received / length).clamp(0, 1).toDouble());
+        }
+        await sink.close();
+        sinkClosed = true;
+        taskControl.throwIfCancelled();
+        final saved = await partial.rename(destination.path);
+        onProgress(1);
+        return saved;
+      } catch (_) {
+        if (!sinkClosed) {
+          try { await sink.close(); } catch (_) {}
+        }
+        if (await partial.exists()) await partial.delete();
+        if (taskControl.isCancelled) throw const DownloadCancelledException();
+        rethrow;
+      } finally {
+        await iterator.cancel();
       }
-      await sink.close();
-      sinkClosed = true;
-      final saved = await partial.rename(destination.path);
-      onProgress(1);
-      return saved;
     } catch (_) {
-      if (!sinkClosed) {
-        try { await sink.close(); } catch (_) {}
-      }
-      if (await partial.exists()) await partial.delete();
+      if (taskControl.isCancelled) throw const DownloadCancelledException();
       rethrow;
     } finally {
-      await iterator.cancel();
+      taskControl.unbindAbort(client);
       client.close();
     }
   }
@@ -143,6 +222,7 @@ class VideoDownloadService {
     http.Client client,
     Uri uri,
     Map<String, String> headers,
+    DownloadTaskControl control,
   ) async {
     final userAgents = <String>[
       headers['User-Agent'] ?? _playbackUserAgent,
@@ -157,6 +237,7 @@ class VideoDownloadService {
       if (i > 0 && !requestHeaders.containsKey('Referer') && uri.hasAuthority) {
         requestHeaders['Referer'] = '${uri.scheme}://${uri.authority}/';
       }
+      await control.waitUntilResumed();
       final request = http.Request('GET', uri)..headers.addAll(requestHeaders);
       response = await client.send(request).timeout(const Duration(seconds: 45));
       if (response.statusCode != 403 || i == userAgents.length - 1) return response;
@@ -179,10 +260,12 @@ class VideoDownloadService {
     Directory directory,
     String safeName,
     ValueChanged<double> onProgress,
+    DownloadTaskControl control,
   ) async {
     final client = http.Client();
+    control.bindAbort(client, client.close);
     try {
-      var loadedPlaylist = await _getPlaylist(client, initialUri, headers);
+      var loadedPlaylist = await _getPlaylist(client, initialUri, headers, control);
       var playlistUri = loadedPlaylist.uri;
       var playlist = loadedPlaylist.text;
       // Resolve a master playlist to its highest-bandwidth variant.
@@ -190,7 +273,7 @@ class VideoDownloadService {
         final variants = _parseVariants(playlist, playlistUri);
         if (variants.isEmpty) break;
         variants.sort((a, b) => b.bandwidth.compareTo(a.bandwidth));
-        loadedPlaylist = await _getPlaylist(client, variants.first.uri, headers);
+        loadedPlaylist = await _getPlaylist(client, variants.first.uri, headers, control);
         playlistUri = loadedPlaylist.uri;
         playlist = loadedPlaylist.text;
       }
@@ -225,7 +308,7 @@ class VideoDownloadService {
       var sinkClosed = false;
       try {
         for (var i = 0; i < segments.length; i++) {
-          final response = await _sendWithUserAgentFallback(client, segments[i], headers);
+          final response = await _sendWithUserAgentFallback(client, segments[i], headers, control);
           if (response.statusCode < 200 || response.statusCode >= 300) {
             final message = response.statusCode == 403
                 ? 'HTTP 403: o provedor recusou o download de segmentos HLS; pode bloquear gravação/download direto.'
@@ -236,7 +319,10 @@ class VideoDownloadService {
             response.stream.timeout(const Duration(seconds: 90)),
           );
           try {
-            while (await iterator.moveNext()) {
+            while (true) {
+              await control.waitUntilResumed();
+              if (!await iterator.moveNext()) break;
+              await control.waitUntilResumed();
               sink.add(iterator.current);
             }
           } finally {
@@ -246,21 +332,32 @@ class VideoDownloadService {
         }
         await sink.close();
         sinkClosed = true;
+        control.throwIfCancelled();
         return await partial.rename(destination.path);
       } catch (_) {
         if (!sinkClosed) {
           try { await sink.close(); } catch (_) {}
         }
         if (await partial.exists()) await partial.delete();
+        if (control.isCancelled) throw const DownloadCancelledException();
         rethrow;
       }
+    } catch (_) {
+      if (control.isCancelled) throw const DownloadCancelledException();
+      rethrow;
     } finally {
+      control.unbindAbort(client);
       client.close();
     }
   }
 
-  static Future<_LoadedPlaylist> _getPlaylist(http.Client client, Uri uri, Map<String, String> headers) async {
-    final streamed = await _sendWithUserAgentFallback(client, uri, headers);
+  static Future<_LoadedPlaylist> _getPlaylist(
+    http.Client client,
+    Uri uri,
+    Map<String, String> headers,
+    DownloadTaskControl control,
+  ) async {
+    final streamed = await _sendWithUserAgentFallback(client, uri, headers, control);
     final response = await http.Response.fromStream(streamed);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       if (response.statusCode == 403) {

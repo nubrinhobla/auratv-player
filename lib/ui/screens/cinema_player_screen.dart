@@ -9,6 +9,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../core/dvr/dvr_models.dart';
 import '../../core/input/console_input_controller.dart';
 import '../../core/dvr/dvr_recording_service.dart';
+import '../../core/download/download_manager.dart';
 import '../../core/download/video_download_service.dart';
 import '../../core/iptv/epg_service.dart';
 import '../../core/models/iptv_models.dart';
@@ -61,9 +62,6 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   bool _muted = false;
   double _speed = 1.0;
   bool _appliedLangPrefs = false;
-  bool _downloadInProgress = false;
-  double _downloadProgress = 0;
-  DateTime? _lastDownloadProgressUpdate;
   late MediaContentType _zappingType;
   String? _selectedZappingGroup;
 
@@ -267,43 +265,48 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     });
   }
 
-  Future<void> _downloadCurrentVideo() async {
-    if (_downloadInProgress || _currentItem.contentType == MediaContentType.live) return;
-    final item = _currentItem;
-    final settings = ref.read(appStateProvider).avSettings;
-    setState(() {
-      _downloadInProgress = true;
-      _downloadProgress = 0;
-    });
+  Future<void> _queueCurrentDownload() async {
+    if (_currentItem.contentType == MediaContentType.live) return;
     try {
+      final settings = ref.read(appStateProvider).avSettings;
       final directory = await VideoDownloadService.resolveDirectory(settings.videoDownloadDirectory);
-      final file = await VideoDownloadService.download(
-        item,
-        directory: directory.path,
-        onProgress: (progress) {
-          final now = DateTime.now();
-          final previous = _lastDownloadProgressUpdate;
-          if (mounted &&
-              (previous == null || now.difference(previous) >= const Duration(milliseconds: 400) || progress >= 1)) {
-            _lastDownloadProgressUpdate = now;
-            setState(() => _downloadProgress = progress.clamp(0, 1).toDouble());
-          }
-        },
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Download concluído: ${file.path}')),
-        );
+      if (!mounted) return;
+      final existing = ref.read(downloadManagerProvider).downloads
+          .where((entry) => entry.item.id == _currentItem.id)
+          .firstOrNull;
+      if (existing?.status == DownloadStatus.completed) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Este vídeo já está disponível offline.')),
+          );
+        }
+        return;
       }
+      await ref.read(downloadManagerProvider.notifier).enqueue(
+            _currentItem,
+            directory: directory.path,
+          );
+      if (mounted) _scheduleHudAutoHide();
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Não foi possível baixar: $error')),
+          SnackBar(content: Text('Não foi possível iniciar o download: $error')),
         );
       }
-    } finally {
-      if (mounted) setState(() => _downloadInProgress = false);
     }
+  }
+
+  Future<void> _resumeOrRetryDownload(ManagedDownload task) async {
+    final settings = ref.read(appStateProvider).avSettings;
+    final directory = await VideoDownloadService.resolveDirectory(settings.videoDownloadDirectory);
+    if (!mounted) return;
+    final manager = ref.read(downloadManagerProvider.notifier);
+    if (task.status == DownloadStatus.failed) {
+      await manager.retry(task.id, directory: directory.path);
+    } else {
+      manager.resume(task.id, directory: directory.path);
+    }
+    _scheduleHudAutoHide();
   }
 
   String _fmtMs(int ms) {
@@ -838,6 +841,10 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   Widget build(BuildContext context) {
     final hasNext = _queue.length > 1;
     final isSeries = _currentItem.contentType == MediaContentType.series;
+    final downloadState = ref.watch(downloadManagerProvider);
+    final currentDownload = downloadState.downloads
+        .where((entry) => entry.item.id == _currentItem.id)
+        .firstOrNull;
 
     return PopScope(
       canPop: false,
@@ -2021,13 +2028,53 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                               ),
                               const SizedBox(width: 8),
                               _OsdActionButton(
-                                icon: _downloadInProgress ? Icons.downloading_rounded : Icons.download_rounded,
-                                label: _downloadInProgress
-                                    ? 'Baixando ${(_downloadProgress * 100).round()}%'
-                                    : 'Baixar',
-                                onActivate: _downloadInProgress ? () {} : _downloadCurrentVideo,
+                                icon: switch (currentDownload?.status) {
+                                  DownloadStatus.downloading => Icons.pause_rounded,
+                                  DownloadStatus.paused => Icons.play_arrow_rounded,
+                                  DownloadStatus.queued => Icons.pause_rounded,
+                                  DownloadStatus.failed => Icons.refresh_rounded,
+                                  DownloadStatus.completed => Icons.check_circle_rounded,
+                                  null => Icons.download_rounded,
+                                },
+                                label: switch (currentDownload?.status) {
+                                  DownloadStatus.downloading => currentDownload!.progress > 0
+                                      ? 'Baixando ${(currentDownload.progress * 100).round()}%'
+                                      : 'Baixando…',
+                                  DownloadStatus.paused => 'Retomar',
+                                  DownloadStatus.queued => 'Na fila • Pausar',
+                                  DownloadStatus.failed => 'Tentar novamente',
+                                  DownloadStatus.completed => 'Baixado offline',
+                                  null => 'Baixar',
+                                },
+                                onActivate: () {
+                                  final task = currentDownload;
+                                  if (task == null) {
+                                    _queueCurrentDownload();
+                                  } else if (task.status == DownloadStatus.downloading ||
+                                      task.status == DownloadStatus.queued) {
+                                    ref.read(downloadManagerProvider.notifier).pause(task.id);
+                                  } else if (task.status == DownloadStatus.paused ||
+                                      task.status == DownloadStatus.failed) {
+                                    _resumeOrRetryDownload(task);
+                                  } else {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('Este vídeo já está na biblioteca offline.')),
+                                    );
+                                  }
+                                },
                                 onFocus: _scheduleHudAutoHide,
                               ),
+                              if (currentDownload != null && currentDownload.status != DownloadStatus.completed) ...[
+                                const SizedBox(width: 8),
+                                _OsdActionButton(
+                                  icon: Icons.stop_circle_outlined,
+                                  label: 'Parar download',
+                                  onActivate: () => ref
+                                      .read(downloadManagerProvider.notifier)
+                                      .stop(currentDownload.id),
+                                  onFocus: _scheduleHudAutoHide,
+                                ),
+                              ],
                               const SizedBox(width: 8),
                             ],
                             if (isLive && _state.timeshiftBehindSeconds > 3) ...[

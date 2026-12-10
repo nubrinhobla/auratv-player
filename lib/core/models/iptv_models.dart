@@ -83,6 +83,7 @@ class IptvItem {
   });
 
   IptvItem copyWith({
+    String? streamUrl,
     String? synopsis,
     String? backdropUrl,
     String? logoUrl,
@@ -95,7 +96,7 @@ class IptvItem {
       IptvItem(
         id: id,
         title: title,
-        streamUrl: streamUrl,
+        streamUrl: streamUrl ?? this.streamUrl,
         groupTitle: groupTitle,
         contentType: contentType,
         logoUrl: logoUrl ?? this.logoUrl,
