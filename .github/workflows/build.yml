@@ -266,7 +266,21 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - uses: subosito/flutter-action@v2
+      # flutter-action's setup script requires jq. Install it explicitly because
+      # it is not guaranteed to be present on every windows-2022 runner image.
+      - name: Install jq for Flutter setup
+
+        shell: pwsh
+
+        run: |
+
+          choco install jq --yes --no-progress
+
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          jq --version
+
+      - uses: subosito/flutter-action@v2.23.0
 
         with:
 
