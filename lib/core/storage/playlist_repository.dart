@@ -631,7 +631,6 @@ class AppStateNotifier extends StateNotifier<AppState> {
     required int positionMs,
     required int durationMs,
     IptvItem? item,
-    bool persist = true,
   }) async {
     final isLive = item?.contentType == MediaContentType.live;
     if (!isLive && positionMs < 3000) return;
@@ -659,10 +658,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
     );
     // Mantém tanto itens em andamento quanto concluídos no histórico de visualização!
     nextHist[itemId] = progress;
-    await _updateActiveUser(
-      current.copyWith(watchHistory: nextHist),
-      persist: persist,
-    );
+    await _updateActiveUser(current.copyWith(watchHistory: nextHist));
   }
 
   Future<void> removeWatchHistoryEntry(String itemId, {String? seriesId}) async {
@@ -680,23 +676,17 @@ class AppStateNotifier extends StateNotifier<AppState> {
     await _updateActiveUser(current.copyWith(watchHistory: const {}));
   }
 
-  Future<void> _updateActiveUser(
-    UserProfile updatedUser, {
-    bool persist = true,
-  }) async {
+  Future<void> _updateActiveUser(UserProfile updatedUser) async {
     final updatedList = state.userProfiles
         .map((u) => u.id == updatedUser.id ? updatedUser : u)
         .toList();
     state = state.copyWith(userProfiles: updatedList);
-    if (persist) {
-      await _persistUsers(updatedList, state.activeUserProfileId);
-    }
+    await _persistUsers(updatedList, state.activeUserProfileId);
   }
 
   Future<void> _persistUsers(List<UserProfile> users, String activeId) async {
     final prefs = await SharedPreferences.getInstance();
-    // Watch progress is saved periodically during playback. JSON-encoding the
-    // entire profiles/history blob on the UI isolate can interrupt video frames.
+    // Profile/history JSON can be large; keep encoding off the UI isolate.
     final profileJson = await compute(
       _encodeUserProfilesJson,
       users.map((user) => user.toJson()).toList(growable: false),

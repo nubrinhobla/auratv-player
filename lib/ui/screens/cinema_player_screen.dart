@@ -68,7 +68,6 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   String? _selectedZappingGroup;
 
   Timer? _hudTimer;
-  Timer? _progressSaveTimer;
   Timer? _resumeNoticeTimer;
   int? _pendingResumeMs;
   String? _resumeNotice;
@@ -143,7 +142,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
           s.duration != _state.duration;
       _state = s;
       if (wasPlaying && !s.isPlaying && !_closing) {
-        // Pausing is a durable checkpoint; ordinary 15-second ticks stay in memory.
+        // Save a durable checkpoint only after playback pauses.
         _saveCurrentProgress();
       }
       // Só reconstrói a UI quando o HUD está visível ou o estado de reprodução/buffer muda
@@ -207,12 +206,6 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
           );
     }
     await _engine.open(_currentItem);
-    // Keep in-memory resume state current without writing the full preferences
-    // file every 15 seconds; the Windows preferences backend performs sync I/O.
-    _progressSaveTimer = Timer.periodic(
-      const Duration(seconds: 15),
-      (_) => _saveCurrentProgress(persist: false),
-    );
     _showHudAndFocusPlay();
   }
 
@@ -312,7 +305,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
   }
 
-  void _saveCurrentProgress({bool persist = true}) {
+  void _saveCurrentProgress() {
     final isLive = _currentItem.contentType == MediaContentType.live;
     if (!isLive && _state.position.inSeconds < 3) return;
     ref.read(appStateProvider.notifier).recordWatchProgress(
@@ -320,7 +313,6 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
           positionMs: _state.position.inMilliseconds,
           durationMs: _state.duration.inMilliseconds,
           item: _currentItem,
-          persist: persist,
         );
   }
 
@@ -328,7 +320,6 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     if (_closing) return;
     _closing = true;
     _saveCurrentProgress();
-    _progressSaveTimer?.cancel();
     _hudTimer?.cancel();
     _resumeNoticeTimer?.cancel();
     try {
@@ -417,7 +408,6 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     _playerKeyFocusNode.dispose();
     _playPauseFocusNode.dispose();
     _saveCurrentProgress();
-    _progressSaveTimer?.cancel();
     _hudTimer?.cancel();
     for (final s in _subs) {
       s.cancel();
