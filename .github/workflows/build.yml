@@ -236,7 +236,7 @@ jobs:
 
             tail -n 30 "$RUNNER_TEMP/android-split-build.log"
 
-            detail="$(grep -i -A 12 -B 4 -E 'What went wrong|uses-sdk|minSdk|requires a minimum' "$RUNNER_TEMP/android-split-build.log" | tail -n 24 | tr '\n' ' ' | sed 's/%/%25/g; s/::/%3A%3A/g')"
+            detail="$(grep -i -A 4 -B 2 -E '(^|[[:space:]])Error:|error •|Error when reading|What went wrong|uses-sdk|minSdk|requires a minimum' "$RUNNER_TEMP/android-split-build.log" | tail -n 18 | tr '\n' ' ' | sed 's/%/%25/g; s/::/%3A%3A/g')"
 
             if [ -z "$detail" ]; then
               detail="$(tail -n 24 "$RUNNER_TEMP/android-split-build.log" | tr '\n' ' ' | sed 's/%/%25/g; s/::/%3A%3A/g')"
@@ -294,21 +294,46 @@ jobs:
 
           if (Test-Path "auratv/pubspec.yaml") { Set-Location auratv }
 
-          flutter config --enable-windows-desktop
+          $log = Join-Path $env:RUNNER_TEMP "windows-build.log"
 
-          flutter create --platforms=windows --org com.auratv --project-name auratv .
-
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          flutter pub get
+          flutter config --enable-windows-desktop 2>&1 | Tee-Object -FilePath $log
 
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          flutter build windows --release
+          flutter create --platforms=windows --org com.auratv --project-name auratv . 2>&1 | Tee-Object -FilePath $log -Append
+
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          flutter pub get 2>&1 | Tee-Object -FilePath $log -Append
+
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          flutter build windows --release 2>&1 | Tee-Object -FilePath $log -Append
 
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "$env:GITHUB_WORKSPACE/AuraTV-Windows-x64.zip" -Force
+
+      - name: Report Windows build failure details
+
+        if: failure()
+
+        shell: pwsh
+
+        run: |
+
+          $log = Join-Path $env:RUNNER_TEMP "windows-build.log"
+
+          if (Test-Path $log) {
+            Get-Content $log -Tail 40
+            $matches = Select-String -Path $log -Pattern '(^|\s)Error:|Exception|error •|FAILED|Error when|Unable to|Could not' | Select-Object -Last 12
+            $detail = (($matches | ForEach-Object { $_.Line }) -join ' ')
+            if ([string]::IsNullOrWhiteSpace($detail)) {
+              $detail = ((Get-Content $log -Tail 20) -join ' ')
+            }
+            $detail = $detail.Replace('%', '%25').Replace('::', '%3A%3A').Replace("`r", ' ').Replace("`n", ' ')
+            Write-Output "::error file=.github/workflows/build.yml,line=305::Windows build failed: $detail"
+          }
 
       - uses: actions/upload-artifact@v4
 
