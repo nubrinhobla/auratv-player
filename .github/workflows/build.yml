@@ -106,9 +106,15 @@ jobs:
 
           text = re.sub(r'applicationId\s*=\s*"[^"]+"', 'applicationId = "com.auratv.player"', text)
 
-          text = re.sub(r'compileSdk\s*=\s*\d+', 'compileSdk = 36', text, count=1)
+          text = re.sub(r'compileSdk\s*=\s*[^\s]+', 'compileSdk = 36', text, count=1)
 
-          text = re.sub(r'compileSdkVersion\s+\d+', 'compileSdkVersion 36', text, count=1)
+          text = re.sub(r'compileSdkVersion\s+[^\s]+', 'compileSdkVersion 36', text, count=1)
+
+          if not re.search(r'compileSdk\s*=\s*36|compileSdkVersion\s+36', text):
+
+              raise SystemExit(f"Could not set compile SDK 36 in {target}")
+
+          print("Configured Android compile SDK 36")
 
           text = text.replace("minSdk = flutter.minSdkVersion", "minSdk = 24")
 
