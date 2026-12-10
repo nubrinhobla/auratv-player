@@ -10,7 +10,7 @@ import 'aura_player_engine.dart';
 
 /// Motor de reprodução Windows baseado em libmpv (media_kit).
 /// Mantém o renderizador nativo de textura do media_kit_video (sem sobrescrever `vo`)
-/// para garantir reprodução estável de HLS, MPEG-TS, DASH, MKV, MP4, 4K, HDR e áudio 5.1/7.1/Atmos.
+/// para reprodução de HLS, MPEG-TS, DASH, MKV, MP4, 4K, HDR e áudio 5.1/7.1/Atmos.
 class WindowsMpvEngine implements AuraPlayerEngine {
   late final Player _player;
   late final VideoController _videoController;
@@ -92,10 +92,12 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     );
     _videoController = VideoController(
       _player,
-      configuration: const VideoControllerConfiguration(
-        // Rendering acceleration is independent of H/W video decoding. Keep the
-        // GPU texture output enabled for both hwdec=auto-safe and hwdec=no.
-        enableHardwareAcceleration: true,
+      configuration: VideoControllerConfiguration(
+        // O vídeo de 1080p deste diagnóstico decodifica sem drops, mas a apresentação
+        // via textura GPU é a parte suspeita. Desativar a aceleração seleciona o
+        // caminho de pixel buffer em CPU do media_kit_video e evita ANGLE/D3D.
+        // A opção é definida na inicialização; reabrir o app aplica a mudança.
+        enableHardwareAcceleration: settings.preferHardwareDecoding,
       ),
     );
 
@@ -142,7 +144,10 @@ class WindowsMpvEngine implements AuraPlayerEngine {
         'processorCount': Platform.numberOfProcessors,
         'processorIdentifier': Platform.environment['PROCESSOR_IDENTIFIER'],
         'preferHardwareDecoding': _settings.preferHardwareDecoding,
-        'hardwareVideoOutputRequested': true,
+        'hardwareVideoOutputRequested': _settings.preferHardwareDecoding,
+        'videoOutputPath': _settings.preferHardwareDecoding
+            ? 'GPU (ANGLE/D3D)'
+            : 'software (CPU pixel buffer)',
         'samplingIntervalMs': 2000,
         'privacy': 'URL credentials, path, query values and header values are omitted',
       });
@@ -365,9 +370,6 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     // O mpv exige vsync bloqueado para ativar video-sync=display-*; os logs confirmaram
     // display-sync-active=no. Use sincronismo de áudio, modo robusto para essa saída.
     await _safeSetMpvProperty('video-sync', 'audio');
-    // O modo decoder pode causar saída irregular; o modo VO (recomendado pelo mpv)
-    // só descarta um quadro quando o renderizador já o perdeu.
-    await _safeSetMpvProperty('framedrop', 'vo');
     await _safeSetMpvProperty('tone-mapping', 'bt.2446a');
     await _safeSetMpvProperty('hdr-compute-peak', 'no');
 

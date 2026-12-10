@@ -1666,7 +1666,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 onChanged: (v) => notifier.updateAvSettings(s.copyWith(enableLiveTimeshift: v)),
               ),
               _AppleSettingSwitchRow(
-                title: 'Decodificação por Hardware (GPU 4K/HDR)',
+                title: Platform.isWindows
+                    ? 'Aceleração de vídeo por Hardware (decodificação e saída GPU)'
+                    : 'Decodificação por Hardware (GPU 4K/HDR)',
                 value: s.preferHardwareDecoding,
                 onChanged: (v) => notifier.updateAvSettings(s.copyWith(preferHardwareDecoding: v)),
               ),
