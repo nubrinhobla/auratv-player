@@ -167,25 +167,37 @@ jobs:
 
           if [ -f "auratv/pubspec.yaml" ]; then cd auratv; fi
 
-          flutter build apk --release --split-per-abi --target-platform android-x64,android-arm64,android-arm
+          set -o pipefail
+          {
+            flutter build apk --release --split-per-abi --target-platform android-x64,android-arm64,android-arm
 
-          mkdir -p "$GITHUB_WORKSPACE/dist_android"
+            mkdir -p "$GITHUB_WORKSPACE/dist_android"
+            cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-PC-x86_64.apk"
+            cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-Box-ARM64.apk"
+            cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-Box-ARM32.apk"
 
-          cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-PC-x86_64.apk"
+            echo "=== Verificando bibliotecas nativas dentro do APK PC x86_64 ==="
+            unzip -l "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-PC-x86_64.apk" | grep "lib/.*\.so"
 
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-Box-ARM64.apk"
+            if unzip -l "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-PC-x86_64.apk" | grep -q "arm64-v8a"; then
+              echo "ERRO: APK x86_64 ainda contem bibliotecas arm64-v8a!"
+              exit 1
+            fi
+          } 2>&1 | tee "$RUNNER_TEMP/android-split-build.log"
 
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-Box-ARM32.apk"
+      - name: Report Android build failure details
 
-          echo "=== Verificando bibliotecas nativas dentro do APK PC x86_64 ==="
+        if: failure()
 
-          unzip -l "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-PC-x86_64.apk" | grep "lib/.*\.so"
+        run: |
 
-          if unzip -l "$GITHUB_WORKSPACE/dist_android/AuraTV-AndroidTV14-PC-x86_64.apk" | grep -q "arm64-v8a"; then
+          if [ -f "$RUNNER_TEMP/android-split-build.log" ]; then
 
-            echo "ERRO: APK x86_64 ainda contem bibliotecas arm64-v8a!"
+            tail -n 30 "$RUNNER_TEMP/android-split-build.log"
 
-            exit 1
+            detail="$(tail -n 12 "$RUNNER_TEMP/android-split-build.log" | tr '\n' ' ' | sed 's/%/%25/g; s/::/%3A%3A/g')"
+
+            echo "::error file=.github/workflows/build.yml,line=168::Android split-ABI step failed: $detail"
 
           fi
 
