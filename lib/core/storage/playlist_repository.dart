@@ -13,6 +13,9 @@ import '../iptv/xtream_client.dart';
 import '../models/iptv_models.dart';
 import '../models/user_profile_models.dart';
 
+String _encodeUserProfilesJson(List<Map<String, dynamic>> profiles) =>
+    jsonEncode(profiles);
+
 class AppState {
   final List<PlaylistProfile> profiles;
   final List<UserProfile> userProfiles;
@@ -683,7 +686,13 @@ class AppStateNotifier extends StateNotifier<AppState> {
 
   Future<void> _persistUsers(List<UserProfile> users, String activeId) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_usersKey, jsonEncode(users.map((u) => u.toJson()).toList()));
+    // Watch progress is saved periodically during playback. JSON-encoding the
+    // entire profiles/history blob on the UI isolate can interrupt video frames.
+    final profileJson = await compute(
+      _encodeUserProfilesJson,
+      users.map((user) => user.toJson()).toList(growable: false),
+    );
+    await prefs.setString(_usersKey, profileJson);
     await prefs.setString(_activeUserKey, activeId);
   }
 
