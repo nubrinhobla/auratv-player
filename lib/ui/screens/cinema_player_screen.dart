@@ -309,6 +309,16 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     _scheduleHudAutoHide();
   }
 
+  Future<void> _stopCurrentItemDownload() async {
+    final tasks = ref.read(downloadManagerProvider).downloads;
+    for (final task in tasks) {
+      if (task.item.id == _currentItem.id && task.status != DownloadStatus.completed) {
+        await ref.read(downloadManagerProvider.notifier).stop(task.id);
+        return;
+      }
+    }
+  }
+
   String _fmtMs(int ms) {
     final sec = ms ~/ 1000;
     final h = sec ~/ 3600;
@@ -2066,14 +2076,14 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                                 },
                                 onFocus: _scheduleHudAutoHide,
                               ),
-                              if (currentDownload != null && currentDownload.status != DownloadStatus.completed) ...[
+                              if (downloadState.downloads.any((task) =>
+                                  task.item.id == _currentItem.id &&
+                                  task.status != DownloadStatus.completed)) ...[
                                 const SizedBox(width: 8),
                                 _OsdActionButton(
                                   icon: Icons.stop_circle_outlined,
                                   label: 'Parar download',
-                                  onActivate: () => ref
-                                      .read(downloadManagerProvider.notifier)
-                                      .stop(currentDownload.id),
+                                  onActivate: _stopCurrentItemDownload,
                                   onFocus: _scheduleHudAutoHide,
                                 ),
                               ],
