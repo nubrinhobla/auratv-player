@@ -48,6 +48,8 @@ jobs:
 
           if [ -f "auratv/pubspec.yaml" ]; then cd auratv; fi
 
+          exec > >(tee "$RUNNER_TEMP/android-bootstrap.log") 2>&1
+
           mkdir -p /tmp/auratv_native
 
           cp android/app/src/main/AndroidManifest.xml /tmp/auratv_native/
@@ -89,12 +91,26 @@ jobs:
               settings_text,
           )
 
-          if repo_count < 2:
-              raise SystemExit(f"Expected plugin and dependency repositories in {settings}; found {repo_count}")
+          if repo_count < 1:
+              raise SystemExit(f"Could not find a repositories block in {settings}")
 
           settings.write_text(settings_text, encoding="utf-8")
 
-          print(f"Added Google-hosted Maven Central mirror to {repo_count} Gradle repositories")
+          root_build = Path("android/build.gradle.kts")
+          if not root_build.exists():
+              root_build = Path("android/build.gradle")
+          if root_build.exists():
+              root_text = root_build.read_text(encoding="utf-8")
+              root_text, root_repo_count = re.subn(
+                  r'(?m)^([ \t]*)repositories[ \t]*\{[ \t]*$',
+                  lambda match: match.group(0) + "\n" + match.group(1) + "    " + mirror,
+                  root_text,
+              )
+              root_build.write_text(root_text, encoding="utf-8")
+          else:
+              root_repo_count = 0
+
+          print(f"Added Google-hosted Maven Central mirror to {repo_count + root_repo_count} Gradle repositories")
 
 
           mf = Path("android/app/src/main/AndroidManifest.xml")
@@ -283,6 +299,12 @@ jobs:
 
             echo "::error file=.github/workflows/build.yml,line=168::Android split-ABI step failed: $detail"
 
+          elif [ -f "$RUNNER_TEMP/android-bootstrap.log" ]; then
+
+            tail -n 30 "$RUNNER_TEMP/android-bootstrap.log"
+            detail="$(grep -i -E 'Error|Could not|Traceback|failed|Exception' "$RUNNER_TEMP/android-bootstrap.log" | tail -n 12 | tr '\n' ' ' | sed 's/%/%25/g; s/::/%3A%3A/g')"
+            echo "::error file=.github/workflows/build.yml,line=92::Android bootstrap failed: $detail"
+
           fi
 
       - uses: actions/upload-artifact@v4
@@ -348,7 +370,7 @@ jobs:
 
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          flutter build windows --release 2>&1 | Tee-Object -FilePath $log -Append
+          flutter build windows --release --verbose 2>&1 | Tee-Object -FilePath $log -Append
 
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -366,7 +388,7 @@ jobs:
 
           if (Test-Path $log) {
             Get-Content $log -Tail 40
-            $matches = Select-String -Path $log -Pattern '(^|\s)Error:|Exception|error •|FAILED|Error when|Unable to|Could not' | Select-Object -Last 12
+            $matches = Select-String -Path $log -Pattern '(^|\s)Error:|CMake Error|error C[0-9]+|MSB[0-9]+|fatal error|FAILED:|Exception|error •|FAILED|Error when|Unable to|Could not|Build process failed' | Select-Object -Last 20
             $detail = (($matches | ForEach-Object { $_.Line }) -join ' ')
             if ([string]::IsNullOrWhiteSpace($detail)) {
               $detail = ((Get-Content $log -Tail 20) -join ' ')
