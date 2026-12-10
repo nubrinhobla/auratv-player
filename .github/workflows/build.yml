@@ -162,6 +162,36 @@ jobs:
 
           flutter pub get
 
+          python3 - << 'PYEOF'
+
+          from pathlib import Path
+
+          import re
+
+
+
+          plugin_builds = list(Path.home().glob(".pub-cache/hosted/pub.dev/file_picker-*/android/build.gradle*"))
+
+          if not plugin_builds:
+
+              raise SystemExit("Could not find the resolved file_picker Android Gradle file")
+
+          for plugin_build in plugin_builds:
+
+              source = plugin_build.read_text(encoding="utf-8")
+
+              updated = re.sub(r'(compileSdkVersion\s+|compileSdk\s*=\s*)[^\s]+', lambda match: match.group(1) + "36", source, count=1)
+
+              if updated == source:
+
+                  raise SystemExit(f"Could not raise file_picker compile SDK in {plugin_build}")
+
+              plugin_build.write_text(updated, encoding="utf-8")
+
+              print(f"Configured file_picker compile SDK 36: {plugin_build}")
+
+          PYEOF
+
 
       - name: Run focused parser tests
 
