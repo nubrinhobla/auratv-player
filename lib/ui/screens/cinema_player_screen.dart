@@ -13,6 +13,7 @@ import '../../core/download/video_download_service.dart';
 import '../../core/iptv/epg_service.dart';
 import '../../core/models/iptv_models.dart';
 import '../../core/player/aura_player_engine.dart';
+import '../../core/player/windows_mpv_engine.dart';
 import '../../core/storage/playlist_repository.dart';
 import '../../core/theme/apple_tv_theme.dart';
 import '../widgets/tv_focusable.dart';
@@ -819,6 +820,19 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     return KeyEventResult.ignored;
   }
 
+  String? get _windowsDiagnosticsLogPath =>
+      _engine is WindowsMpvEngine ? (_engine as WindowsMpvEngine).diagnosticsLogPath : null;
+
+  Future<void> _copyWindowsDiagnosticsLogPath() async {
+    final path = _windowsDiagnosticsLogPath;
+    if (path == null) return;
+    await Clipboard.setData(ClipboardData(text: path));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Caminho do log copiado.')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final hasNext = _queue.length > 1;
@@ -1620,6 +1634,38 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                           _TechRow('Passthrough', _telemetry.passthroughActive ? 'Ativo' : 'PCM Automático'),
                           _TechRow('Motor', _engine.engineName),
                           _TechRow('Grupo', _currentItem.groupTitle),
+                          if (Platform.isWindows) ...[
+                            const SizedBox(height: 8),
+                            const Text(
+                              'LOG DE DIAGNÓSTICO (ATUALIZADO DURANTE A REPRODUÇÃO)',
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xBFFFFFFF),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            SelectableText(
+                              _windowsDiagnosticsLogPath ?? 'Preparando arquivo de log…',
+                              maxLines: 2,
+                              style: const TextStyle(fontSize: 9, color: Color(0xCCFFFFFF)),
+                            ),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton.icon(
+                                onPressed: _windowsDiagnosticsLogPath == null
+                                    ? null
+                                    : _copyWindowsDiagnosticsLogPath,
+                                icon: const Icon(Icons.copy_rounded, size: 14),
+                                label: const Text('Copiar caminho'),
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                                  textStyle: const TextStyle(fontSize: 10),
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
