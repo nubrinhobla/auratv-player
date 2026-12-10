@@ -92,8 +92,10 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     );
     _videoController = VideoController(
       _player,
-      configuration: VideoControllerConfiguration(
-        enableHardwareAcceleration: settings.preferHardwareDecoding,
+      configuration: const VideoControllerConfiguration(
+        // Rendering acceleration is independent of H/W video decoding. Keep the
+        // GPU texture output enabled for both hwdec=auto-safe and hwdec=no.
+        enableHardwareAcceleration: true,
       ),
     );
 
@@ -140,6 +142,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
         'processorCount': Platform.numberOfProcessors,
         'processorIdentifier': Platform.environment['PROCESSOR_IDENTIFIER'],
         'preferHardwareDecoding': _settings.preferHardwareDecoding,
+        'hardwareVideoOutputRequested': true,
         'samplingIntervalMs': 2000,
         'privacy': 'URL credentials, path, query values and header values are omitted',
       });
