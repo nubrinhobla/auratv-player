@@ -195,7 +195,11 @@ jobs:
 
             tail -n 30 "$RUNNER_TEMP/android-split-build.log"
 
-            detail="$(tail -n 12 "$RUNNER_TEMP/android-split-build.log" | tr '\n' ' ' | sed 's/%/%25/g; s/::/%3A%3A/g')"
+            detail="$(grep -i -A 12 -B 4 -E 'What went wrong|uses-sdk|minSdk|requires a minimum' "$RUNNER_TEMP/android-split-build.log" | tail -n 24 | tr '\n' ' ' | sed 's/%/%25/g; s/::/%3A%3A/g')"
+
+            if [ -z "$detail" ]; then
+              detail="$(tail -n 24 "$RUNNER_TEMP/android-split-build.log" | tr '\n' ' ' | sed 's/%/%25/g; s/::/%3A%3A/g')"
+            fi
 
             echo "::error file=.github/workflows/build.yml,line=168::Android split-ABI step failed: $detail"
 
