@@ -93,11 +93,11 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     _videoController = VideoController(
       _player,
       configuration: VideoControllerConfiguration(
-        // O vídeo de 1080p deste diagnóstico decodifica sem drops, mas a apresentação
-        // via textura GPU é a parte suspeita. Desativar a aceleração seleciona o
-        // caminho de pixel buffer em CPU do media_kit_video e evita ANGLE/D3D.
-        // A opção é definida na inicialização; reabrir o app aplica a mudança.
-        enableHardwareAcceleration: settings.preferHardwareDecoding,
+        // On Windows, keep media_kit_video's GPU texture output enabled. Disabling
+        // this selects CPU pixel-buffer presentation, which can stall even when
+        // mpv reports zero decoder drops. Decoder hardware acceleration is set
+        // separately to auto-safe below, retaining software decode as a fallback.
+        enableHardwareAcceleration: true,
       ),
     );
 
@@ -143,11 +143,11 @@ class WindowsMpvEngine implements AuraPlayerEngine {
         'processId': pid,
         'processorCount': Platform.numberOfProcessors,
         'processorIdentifier': Platform.environment['PROCESSOR_IDENTIFIER'],
-        'preferHardwareDecoding': _settings.preferHardwareDecoding,
-        'hardwareVideoOutputRequested': _settings.preferHardwareDecoding,
-        'videoOutputPath': _settings.preferHardwareDecoding
-            ? 'GPU (ANGLE/D3D)'
-            : 'software (CPU pixel buffer)',
+        'preferHardwareDecodingSetting': _settings.preferHardwareDecoding,
+        'hardwareVideoOutputRequested': true,
+        'videoOutputPath': 'GPU texture (media_kit_video)',
+        'hardwareDecodeMode': 'auto-safe',
+        'softwareDecodeFallbackEnabled': true,
         'samplingIntervalMs': 2000,
         'privacy': 'URL credentials, path, query values and header values are omitted',
       });
@@ -222,7 +222,9 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       'hasReferrer': item.referrer?.isNotEmpty == true,
       'drmScheme': item.drm?.scheme,
       'settings': {
-        'hardwareDecodingRequested': _settings.preferHardwareDecoding,
+        'hardwareDecodingRequested': true,
+        'hardwareVideoOutputRequested': true,
+        'softwareDecodeFallbackEnabled': true,
         'audioPassthrough': _settings.audioPassthrough,
         'cacheSeconds': _isLiveItem && _settings.enableLiveTimeshift ? 1800 : (_isLiveItem ? 90 : 180),
         'demuxerMaxBytes': _isLiveItem && _settings.enableLiveTimeshift ? '128MiB' : (_isLiveItem ? '192MiB' : '256MiB'),
@@ -364,8 +366,10 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       'enableLiveTimeshift': settings.enableLiveTimeshift,
     });
 
-    // Decodificação por hardware segura (d3d11va com fallback automático para software).
-    await _safeSetMpvProperty('hwdec', settings.preferHardwareDecoding ? 'auto-safe' : 'no');
+    // Always prefer D3D11 hardware decoding on Windows. `auto-safe` deliberately
+    // falls back to software decoding for unsupported codecs/drivers, while the
+    // GPU texture output remains enabled independently in VideoController.
+    await _safeSetMpvProperty('hwdec', 'auto-safe');
     // O media_kit entrega vídeo ao Flutter como textura, sem apresentação bloqueada por vsync.
     // O mpv exige vsync bloqueado para ativar video-sync=display-*; os logs confirmaram
     // display-sync-active=no. Use sincronismo de áudio, modo robusto para essa saída.

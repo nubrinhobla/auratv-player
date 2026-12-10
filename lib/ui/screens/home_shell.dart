@@ -1665,13 +1665,22 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 value: s.enableLiveTimeshift,
                 onChanged: (v) => notifier.updateAvSettings(s.copyWith(enableLiveTimeshift: v)),
               ),
-              _AppleSettingSwitchRow(
-                title: Platform.isWindows
-                    ? 'Aceleração de vídeo por Hardware (decodificação e saída GPU)'
-                    : 'Decodificação por Hardware (GPU 4K/HDR)',
-                value: s.preferHardwareDecoding,
-                onChanged: (v) => notifier.updateAvSettings(s.copyWith(preferHardwareDecoding: v)),
-              ),
+              if (Platform.isWindows)
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  child: Text(
+                    'No Windows, a saída de vídeo usa a GPU e a decodificação D3D11 é automática, com fallback seguro para software quando necessário.',
+                    style: TextStyle(color: Color(0xB3FFFFFF), fontSize: 13),
+                  ),
+                )
+              else
+                _AppleSettingSwitchRow(
+                  title: 'Decodificação por Hardware (GPU 4K/HDR)',
+                  value: s.preferHardwareDecoding,
+                  onChanged: (v) => notifier.updateAvSettings(
+                    s.copyWith(preferHardwareDecoding: v),
+                  ),
+                ),
               _AppleSettingSwitchRow(
                 title: 'HDMI / SPDIF Audio Passthrough (Atmos / DTS-HD)',
                 value: s.audioPassthrough,
