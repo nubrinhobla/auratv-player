@@ -842,7 +842,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     final hasNext = _queue.length > 1;
     final isSeries = _currentItem.contentType == MediaContentType.series;
     final downloadState = ref.watch(downloadManagerProvider);
-    final currentDownload = downloadState.downloads
+    final ManagedDownload? currentDownload = downloadState.downloads
         .where((entry) => entry.item.id == _currentItem.id)
         .firstOrNull;
 
