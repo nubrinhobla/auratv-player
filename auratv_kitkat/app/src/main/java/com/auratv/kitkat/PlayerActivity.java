@@ -27,15 +27,6 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.VideoView;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.ExoPlayer;
-import com.google.android.exoplayer2.MediaItem;
-import com.google.android.exoplayer2.PlaybackException;
-import com.google.android.exoplayer2.Player;
-import com.google.android.exoplayer2.SimpleExoPlayer;
-import com.google.android.exoplayer2.source.DefaultMediaSourceFactory;
-import com.google.android.exoplayer2.ui.PlayerView;
-import com.google.android.exoplayer2.upstream.DefaultHttpDataSource;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -52,9 +43,6 @@ public class PlayerActivity extends Activity {
 
     private VideoView videoView;
     private MediaPlayer activeMediaPlayer;
-    private PlayerView livePlayerView;
-    private SimpleExoPlayer livePlayer;
-    private DefaultHttpDataSource.Factory liveDataSourceFactory;
     private FrameLayout videoHost;
     private LinearLayout topBar;
     private LinearLayout bottomDock;
@@ -80,33 +68,6 @@ public class PlayerActivity extends Activity {
     private ArrayList<String> titles;
     private ArrayList<String> seriesIds;
     private ArrayList<String> contentTypes;
-    private boolean usingLivePlayer = false;
-    private boolean resumeLiveAfterPause = false;
-    private int liveRetryAttempt = 0;
-    private int livePlayGeneration = 0;
-    private long lastLivePositionMs = C.TIME_UNSET;
-    private int stalledLiveTicks = 0;
-    private final Runnable liveWatchdog = new Runnable() {
-        @Override public void run() {
-            if (usingLivePlayer && livePlayer != null && livePlayer.getPlayWhenReady() &&
-                    livePlayer.getPlaybackState() == Player.STATE_READY) {
-                long position = livePlayer.getCurrentPosition();
-                if (lastLivePositionMs != C.TIME_UNSET && position == lastLivePositionMs) {
-                    stalledLiveTicks++;
-                    if (stalledLiveTicks >= 3) {
-                        recoverLiveStream("A transmissão parou de avançar");
-                    }
-                } else {
-                    stalledLiveTicks = 0;
-                    lastLivePositionMs = position;
-                }
-            } else {
-                stalledLiveTicks = 0;
-                lastLivePositionMs = C.TIME_UNSET;
-            }
-            handler.postDelayed(this, 5000);
-        }
-    };
     private boolean startFromBeginning = false;
     private int currentIndex = 0;
     private boolean osdVisible = true;
@@ -174,40 +135,6 @@ public class PlayerActivity extends Activity {
         loadingSpinner = new ProgressBar(this);
         FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER);
         root.addView(loadingSpinner, slp);
-
-        livePlayerView = new PlayerView(this);
-        livePlayerView.setUseController(false);
-        livePlayerView.setVisibility(View.GONE);
-        videoHost.addView(livePlayerView, makeVideoLayoutParams());
-        liveDataSourceFactory = new DefaultHttpDataSource.Factory()
-                .setUserAgent("AuraTV/3.0 AndroidTV")
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(15000)
-                .setReadTimeoutMs(30000);
-        livePlayer = new SimpleExoPlayer.Builder(this)
-                .setMediaSourceFactory(new DefaultMediaSourceFactory(liveDataSourceFactory))
-                .build();
-        livePlayerView.setPlayer(livePlayer);
-        livePlayer.addListener(new Player.Listener() {
-            @Override public void onPlaybackStateChanged(int playbackState) {
-                if (!usingLivePlayer) return;
-                loadingSpinner.setVisibility(playbackState == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
-                if (playbackState == Player.STATE_READY) {
-                    liveRetryAttempt = 0;
-                    updateProgressUi();
-                }
-                updatePlayPauseLabel();
-            }
-
-            @Override public void onPlayerError(PlaybackException error) {
-                if (usingLivePlayer) recoverLiveStream("Reconectando transmissão ao vivo");
-            }
-
-            @Override public void onIsPlayingChanged(boolean isPlaying) {
-                updatePlayPauseLabel();
-            }
-        });
-        handler.postDelayed(liveWatchdog, 5000);
 
         // --- TOP GLASS BAR (Estilo Apple TV+ / CinemaPlayer) ---
         topBar = new LinearLayout(this);
@@ -375,7 +302,6 @@ public class PlayerActivity extends Activity {
                 mainPrefs.edit().putBoolean("stretch_fill", stretchFill).apply();
                 btnAspect.setText(stretchFill ? "📐 Preencher" : "📐 Ajustar");
                 videoView.setLayoutParams(makeVideoLayoutParams());
-                livePlayerView.setLayoutParams(makeVideoLayoutParams());
                 showOsd(false);
             }
         });
@@ -647,9 +573,9 @@ public class PlayerActivity extends Activity {
     private void togglePlayPause() {
         if (isCurrentPlaying()) {
             saveCurrentPosition();
-            if (usingLivePlayer) livePlayer.pause(); else videoView.pause();
+            videoView.pause();
         } else {
-            if (usingLivePlayer) livePlayer.play(); else videoView.start();
+            videoView.start();
         }
         updatePlayPauseLabel();
         showOsd(false);
@@ -741,69 +667,32 @@ public class PlayerActivity extends Activity {
         return String.format("%02d:%02d", m, s);
     }
 
-    private boolean isCurrentLive() {
-        if (contentTypes != null && currentIndex >= 0 && currentIndex < contentTypes.size()) {
-            return "live".equalsIgnoreCase(contentTypes.get(currentIndex));
-        }
-        String url = urls != null && currentIndex < urls.size() ? urls.get(currentIndex) : "";
-        return url.toLowerCase(Locale.ROOT).contains("/live/");
-    }
-
     private int getCurrentDurationMs() {
-        if (usingLivePlayer && livePlayer != null) {
-            long duration = livePlayer.getDuration();
-            return duration == C.TIME_UNSET || duration < 0 ? 0 : (int) Math.min(duration, Integer.MAX_VALUE);
-        }
         try { return videoView != null ? videoView.getDuration() : 0; }
         catch (Exception ignored) { return 0; }
     }
 
     private int getCurrentPositionMs() {
-        if (usingLivePlayer && livePlayer != null) {
-            return (int) Math.max(0, Math.min(livePlayer.getCurrentPosition(), Integer.MAX_VALUE));
-        }
         try { return videoView != null ? videoView.getCurrentPosition() : 0; }
         catch (Exception ignored) { return 0; }
     }
 
     private boolean isCurrentPlaying() {
-        if (usingLivePlayer && livePlayer != null) return livePlayer.isPlaying();
         try { return videoView != null && videoView.isPlaying(); }
         catch (Exception ignored) { return false; }
     }
 
     private void seekToMs(int positionMs) {
-        if (usingLivePlayer && livePlayer != null) livePlayer.seekTo(positionMs);
-        else if (videoView != null) videoView.seekTo(positionMs);
+        if (videoView != null) videoView.seekTo(positionMs);
     }
 
-    private void recoverLiveStream(String message) {
-        if (!usingLivePlayer || livePlayer == null || isFinishing()) return;
-        liveRetryAttempt++;
-        stalledLiveTicks = 0;
-        lastLivePositionMs = C.TIME_UNSET;
-        final int retryForIndex = currentIndex;
-        final int retryGeneration = livePlayGeneration;
-        final long delayMs = Math.min(30000L, 1500L * (1L << Math.min(liveRetryAttempt - 1, 4)));
-        loadingSpinner.setVisibility(View.VISIBLE);
-        if (liveRetryAttempt == 1 || liveRetryAttempt % 4 == 0) {
-            Toast.makeText(this, message + "…", Toast.LENGTH_SHORT).show();
+    private boolean isCurrentLive() {
+        if (contentTypes != null && currentIndex >= 0 && currentIndex < contentTypes.size()) {
+            return "live".equalsIgnoreCase(contentTypes.get(currentIndex));
         }
-        handler.postDelayed(new Runnable() {
-            @Override public void run() {
-                if (!usingLivePlayer || livePlayer == null || isFinishing() ||
-                        currentIndex != retryForIndex || livePlayGeneration != retryGeneration) return;
-                try {
-                    livePlayer.seekToDefaultPosition();
-                    livePlayer.prepare();
-                    livePlayer.setPlayWhenReady(true);
-                    stalledLiveTicks = 0;
-                    lastLivePositionMs = C.TIME_UNSET;
-                } catch (Exception ignored) {
-                    recoverLiveStream("Tentando reconectar ao canal");
-                }
-            }
-        }, delayMs);
+        String url = urls != null && currentIndex >= 0 && currentIndex < urls.size()
+                ? urls.get(currentIndex) : "";
+        return url.toLowerCase(Locale.ROOT).contains("/live/");
     }
 
     private void playAt(int idx) {
@@ -811,46 +700,24 @@ public class PlayerActivity extends Activity {
         saveCurrentPosition();
         activeMediaPlayer = null;
         currentIndex = (idx % urls.size() + urls.size()) % urls.size();
-        livePlayGeneration++;
-        usingLivePlayer = isCurrentLive();
-        liveRetryAttempt = 0;
-        stalledLiveTicks = 0;
-        lastLivePositionMs = C.TIME_UNSET;
         titleView.setText(titles != null && currentIndex < titles.size() ? titles.get(currentIndex) : "AuraTV");
         resView.setText("");
         loadingSpinner.setVisibility(View.VISIBLE);
         updateFavButton();
         videoView.stopPlayback();
-        livePlayer.stop();
-
         String rawUrl = urls.get(currentIndex);
         String resolvedUrl = XtreamM3uLoader.resolveStreamUrlIfNeeded(rawUrl);
         Uri streamUri = Uri.parse(resolvedUrl);
-        livePlayerView.setVisibility(usingLivePlayer ? View.VISIBLE : View.GONE);
-        videoView.setVisibility(usingLivePlayer ? View.GONE : View.VISIBLE);
-
-        if (usingLivePlayer) {
+        // Keep the same KitKat MediaPlayer/Surface pipeline for live and VOD; the separate
+        // ExoPlayer-only live path was introduced with the reported live-playback regression.
+        if (Build.VERSION.SDK_INT >= 21) {
             Map<String, String> headers = new HashMap<>();
             headers.put("User-Agent", "VLC/3.0.20 LibVLC/3.0.20");
-            liveDataSourceFactory.setDefaultRequestProperties(headers);
-            MediaItem.Builder mediaItem = new MediaItem.Builder().setUri(streamUri);
-            String lower = resolvedUrl.toLowerCase(Locale.ROOT);
-            if (lower.contains(".m3u8")) {
-                mediaItem.setMimeType("application/x-mpegURL");
-            }
-            livePlayer.setMediaItem(mediaItem.build());
-            livePlayer.prepare();
-            livePlayer.setPlayWhenReady(true);
+            videoView.setVideoURI(streamUri, headers);
         } else {
-            if (Build.VERSION.SDK_INT >= 21) {
-                Map<String, String> headers = new HashMap<>();
-                headers.put("User-Agent", "VLC/3.0.20 LibVLC/3.0.20");
-                videoView.setVideoURI(streamUri, headers);
-            } else {
-                videoView.setVideoURI(streamUri);
-            }
-            videoView.start();
+            videoView.setVideoURI(streamUri);
         }
+        videoView.start();
         showOsd(true);
     }
 
@@ -951,18 +818,7 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onPause() {
         saveCurrentPosition();
-        resumeLiveAfterPause = usingLivePlayer && livePlayer != null && livePlayer.getPlayWhenReady();
-        if (resumeLiveAfterPause) livePlayer.setPlayWhenReady(false);
         super.onPause();
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (resumeLiveAfterPause && usingLivePlayer && livePlayer != null) {
-            resumeLiveAfterPause = false;
-            livePlayer.setPlayWhenReady(true);
-        }
     }
 
     @Override
@@ -970,10 +826,7 @@ public class PlayerActivity extends Activity {
         saveCurrentPosition();
         handler.removeCallbacks(hideOsd);
         handler.removeCallbacks(tickTask);
-        handler.removeCallbacks(liveWatchdog);
         if (videoView != null) videoView.stopPlayback();
-        if (livePlayerView != null) livePlayerView.setPlayer(null);
-        if (livePlayer != null) livePlayer.release();
         super.onDestroy();
     }
 

@@ -222,7 +222,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
         'cacheSeconds': _isLiveItem && _settings.enableLiveTimeshift ? 1800 : (_isLiveItem ? 90 : 180),
         'demuxerMaxBytes': _isLiveItem && _settings.enableLiveTimeshift ? '128MiB' : (_isLiveItem ? '192MiB' : '256MiB'),
         'cachePause': !_isLiveItem,
-        'videoSync': _isLiveItem ? 'audio' : 'display-resample',
+        'videoSync': 'audio',
       },
     });
     _diagnosticTimer = Timer.periodic(
@@ -361,10 +361,13 @@ class WindowsMpvEngine implements AuraPlayerEngine {
 
     // Decodificação por hardware segura (d3d11va com fallback automático para software).
     await _safeSetMpvProperty('hwdec', settings.preferHardwareDecoding ? 'auto-safe' : 'no');
-    // Mantém áudio como relógio mestre; sob sobrecarga, descarta apenas quadros já atrasados
-    // em vez de deixar o vídeo acumular latência. Isso não interpola nem sintetiza quadros.
+    // O media_kit entrega vídeo ao Flutter como textura, sem apresentação bloqueada por vsync.
+    // O mpv exige vsync bloqueado para ativar video-sync=display-*; os logs confirmaram
+    // display-sync-active=no. Use sincronismo de áudio, modo robusto para essa saída.
     await _safeSetMpvProperty('video-sync', 'audio');
-    await _safeSetMpvProperty('framedrop', 'decoder');
+    // O modo decoder pode causar saída irregular; o modo VO (recomendado pelo mpv)
+    // só descarta um quadro quando o renderizador já o perdeu.
+    await _safeSetMpvProperty('framedrop', 'vo');
     await _safeSetMpvProperty('tone-mapping', 'bt.2446a');
     await _safeSetMpvProperty('hdr-compute-peak', 'no');
 
@@ -414,9 +417,10 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       useLiveTimeshift ? '64MiB' : '32MiB',
     );
     await _safeSetMpvProperty('demuxer-seekable-cache', 'yes');
-    // VOD de filme/série costuma ser 23.976 fps: sincroniza o vídeo ao refresh da tela.
-    // O live mantém o relógio de áudio para não alterar o comportamento já fluido.
-    await _safeSetMpvProperty('video-sync', vod ? 'display-resample' : 'audio');
+    // O renderer libmpv do Windows publica frames como textura do Flutter, sem
+    // swap bloqueado por vsync. display-resample não fica ativo nesse caminho;
+    // manter audio evita uma configuração de cadência que o renderer não pode cumprir.
+    await _safeSetMpvProperty('video-sync', 'audio');
     await _safeSetMpvProperty('cache-pause', vod ? 'yes' : 'no');
     await _safeSetMpvProperty('cache-pause-initial', vod ? 'yes' : 'no');
     if (vod) await _safeSetMpvProperty('cache-pause-wait', '5');

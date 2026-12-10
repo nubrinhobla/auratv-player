@@ -2,11 +2,6 @@ plugins {
     id 'com.android.application'
 }
 
-dependencies {
-    // ExoPlayer 2 mantém compatibilidade com API 19 e oferece HLS/live mais resiliente que VideoView.
-    implementation 'com.google.android.exoplayer:exoplayer:2.18.7'
-}
-
 android {
     namespace 'com.auratv.kitkat'
     compileSdk 33
