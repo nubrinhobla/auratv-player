@@ -12,7 +12,12 @@ import '../models/iptv_models.dart';
 /// unencrypted, finite HLS playlists made of MPEG-TS segments. It deliberately
 /// refuses live playlists, DRM, encrypted HLS, and fragmented-MP4 playlists.
 class VideoDownloadService {
-  static const _userAgent = 'AuraTV/1.0 VideoDownloader';
+  static const _playbackUserAgent =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AuraTV/1.0';
+  static const _fallbackUserAgents = <String>[
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    'VLC/3.0.20 LibVLC/3.0.20',
+  ];
 
   static Future<Directory> resolveDirectory(String configuredPath) async {
     Directory? base;
@@ -41,7 +46,10 @@ class VideoDownloadService {
 
     final client = http.Client();
     final headers = <String, String>{
-      'User-Agent': (item.userAgent?.trim().isNotEmpty ?? false) ? item.userAgent!.trim() : _userAgent,
+      'User-Agent': (item.userAgent?.trim().isNotEmpty ?? false)
+          ? item.userAgent!.trim()
+          : _playbackUserAgent,
+      'Accept': '*/*',
     };
     if (item.referrer?.trim().isNotEmpty ?? false) headers['Referer'] = item.referrer!.trim();
     final targetDir = Directory(directory);
@@ -54,10 +62,14 @@ class VideoDownloadService {
       return _downloadHls(initialUri, headers, targetDir, safeName, onProgress);
     }
 
-    final request = http.Request('GET', initialUri)..headers.addAll(headers);
-    final response = await client.send(request).timeout(const Duration(seconds: 45));
+    final response = await _sendWithUserAgentFallback(client, initialUri, headers);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       client.close();
+      if (response.statusCode == 403) {
+        throw const VideoDownloadException(
+          'HTTP 403: o servidor recusou o download. O AuraTV tentou os cabeçalhos usados na reprodução e alternativas comuns; se o vídeo continua tocando, o provedor pode bloquear downloads diretos ou exigir uma autorização específica.',
+        );
+      }
       throw VideoDownloadException('O servidor respondeu HTTP ${response.statusCode}.');
     }
 
@@ -127,6 +139,33 @@ class VideoDownloadService {
     }
   }
 
+  static Future<http.StreamedResponse> _sendWithUserAgentFallback(
+    http.Client client,
+    Uri uri,
+    Map<String, String> headers,
+  ) async {
+    final userAgents = <String>[
+      headers['User-Agent'] ?? _playbackUserAgent,
+      ..._fallbackUserAgents,
+    ].toSet().toList();
+    http.StreamedResponse? response;
+    for (var i = 0; i < userAgents.length; i++) {
+      final requestHeaders = Map<String, String>.from(headers)
+        ..['User-Agent'] = userAgents[i];
+      // On retry, try a same-origin Referer for hosts that reject hotlink-like
+      // requests; never fabricate one when the playlist supplied an explicit value.
+      if (i > 0 && !requestHeaders.containsKey('Referer') && uri.hasAuthority) {
+        requestHeaders['Referer'] = '${uri.scheme}://${uri.authority}/';
+      }
+      final request = http.Request('GET', uri)..headers.addAll(requestHeaders);
+      response = await client.send(request).timeout(const Duration(seconds: 45));
+      if (response.statusCode != 403 || i == userAgents.length - 1) return response;
+      // Cancel the rejected response body and release its connection before retrying.
+      await response.stream.listen((_) {}).cancel();
+    }
+    return response!;
+  }
+
   static bool _looksLikePlaylist(Map<String, String> headers, Uri uri) {
     final type = (headers['content-type'] ?? '').toLowerCase();
     return uri.path.toLowerCase().endsWith('.m3u8') ||
@@ -186,10 +225,12 @@ class VideoDownloadService {
       var sinkClosed = false;
       try {
         for (var i = 0; i < segments.length; i++) {
-          final request = http.Request('GET', segments[i])..headers.addAll(headers);
-          final response = await client.send(request).timeout(const Duration(seconds: 45));
+          final response = await _sendWithUserAgentFallback(client, segments[i], headers);
           if (response.statusCode < 200 || response.statusCode >= 300) {
-            throw VideoDownloadException('Falha ao baixar segmento ${i + 1}/${segments.length}: HTTP ${response.statusCode}.');
+            final message = response.statusCode == 403
+                ? 'HTTP 403: o provedor recusou o download de segmentos HLS; pode bloquear gravação/download direto.'
+                : 'Falha ao baixar segmento ${i + 1}/${segments.length}: HTTP ${response.statusCode}.';
+            throw VideoDownloadException(message);
           }
           final iterator = StreamIterator<List<int>>(
             response.stream.timeout(const Duration(seconds: 90)),
@@ -219,8 +260,14 @@ class VideoDownloadService {
   }
 
   static Future<_LoadedPlaylist> _getPlaylist(http.Client client, Uri uri, Map<String, String> headers) async {
-    final response = await client.get(uri, headers: headers).timeout(const Duration(seconds: 45));
+    final streamed = await _sendWithUserAgentFallback(client, uri, headers);
+    final response = await http.Response.fromStream(streamed);
     if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 403) {
+        throw const VideoDownloadException(
+          'HTTP 403: o provedor recusou o acesso à playlist HLS; pode bloquear downloads diretos.',
+        );
+      }
       throw VideoDownloadException('Não foi possível abrir a playlist HLS (HTTP ${response.statusCode}).');
     }
     final text = response.body;

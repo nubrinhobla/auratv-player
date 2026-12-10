@@ -58,6 +58,7 @@ public class PlayerActivity extends Activity {
     private TextView durTimeView;
     private SeekBar progressBar;
     private boolean isUserSeeking = false;
+    private long lastPeriodicPositionSaveMs = 0L;
 
     private Button btnPlayPause;
     private Button btnAspect;
@@ -95,7 +96,13 @@ public class PlayerActivity extends Activity {
             if (clockView != null) {
                 clockView.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date()));
             }
-            saveCurrentPosition();
+            long now = System.currentTimeMillis();
+            // On slower KitKat devices, avoid writing watch history every UI tick.
+            // Live streams only need their recent-channel timestamp when leaving/zapping.
+            if (!isCurrentLive() && now - lastPeriodicPositionSaveMs >= 15000L) {
+                lastPeriodicPositionSaveMs = now;
+                saveCurrentPosition();
+            }
             handler.postDelayed(this, 1500);
         }
     };

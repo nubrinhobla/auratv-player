@@ -1,10 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
-import 'package:path_provider/path_provider.dart';
 import '../models/iptv_models.dart';
 import 'aura_player_engine.dart';
 
@@ -42,30 +39,6 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   int _timeshiftBufferSec = 0;
   int _timeshiftBehindSec = 0;
   int _lastPositionEmitMs = 0;
-
-  IOSink? _diagnosticSink;
-  String? _diagnosticLogPath;
-  Timer? _diagnosticTimer;
-  Timer? _diagnosticFlushTimer;
-  IptvItem? _diagnosticItem;
-  bool _diagnosticPollRunning = false;
-  DateTime? _lastDiagnosticSampleAt;
-  int? _lastDiagnosticPositionMs;
-
-  /// Arquivo JSONL criado automaticamente para esta sessão de reprodução.
-  String? get diagnosticsLogPath => _diagnosticLogPath;
-
-  /// Registra o instante e a posição de reprodução quando o usuário percebe
-  /// um engasgo visual, sem interromper ou alterar a reprodução.
-  void markVideoStutter() {
-    _writeDiagnostic('user_reported_video_stutter', {
-      'positionMs': _player.state.position.inMilliseconds,
-      'isPlaying': _player.state.playing,
-      'isBuffering': _player.state.buffering,
-    });
-    unawaited(_flushDiagnosticLog());
-    unawaited(_samplePlaybackDiagnostics());
-  }
 
   @override
   String get engineName => 'libmpv (Windows Native GPU)';
@@ -108,238 +81,11 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       await _player.dispose();
       return;
     }
-    await _startDiagnosticLog();
     await applySettings(settings);
     _bindListeners();
     // Interroga as estatísticas nativas com baixa frequência para não competir com o decode.
     _telemetryTimer = Timer.periodic(const Duration(seconds: 10), (_) => _pollLiveMpvStats());
     _timeshiftTimer = Timer.periodic(const Duration(seconds: 1), (_) => _pollTimeshift());
-  }
-
-  Future<void> _startDiagnosticLog() async {
-    try {
-      late final Directory directory;
-      try {
-        final documents = await getApplicationDocumentsDirectory();
-        directory = Directory(
-          '${documents.path}${Platform.pathSeparator}AuraTV${Platform.pathSeparator}PlaybackDiagnostics',
-        );
-      } catch (_) {
-        directory = Directory(
-          '${Directory.systemTemp.path}${Platform.pathSeparator}AuraTV${Platform.pathSeparator}PlaybackDiagnostics',
-        );
-      }
-      await directory.create(recursive: true);
-      final stamp = DateTime.now().toUtc().toIso8601String().replaceAll(':', '-');
-      final file = File(
-        '${directory.path}${Platform.pathSeparator}windows_playback_${stamp}_$pid.jsonl',
-      );
-      _diagnosticLogPath = file.path;
-      _diagnosticSink = file.openWrite(mode: FileMode.writeOnly);
-      _writeDiagnostic('session_start', {
-        'app': 'AuraTV',
-        'platform': Platform.operatingSystem,
-        'osVersion': Platform.operatingSystemVersion,
-        'runtimeVersion': Platform.version,
-        'processId': pid,
-        'processorCount': Platform.numberOfProcessors,
-        'processorIdentifier': Platform.environment['PROCESSOR_IDENTIFIER'],
-        'preferHardwareDecodingSetting': _settings.preferHardwareDecoding,
-        'hardwareVideoOutputRequested': true,
-        'videoOutputPath': 'GPU texture (media_kit_video)',
-        'hardwareDecodeMode': 'auto-safe',
-        'softwareDecodeFallbackEnabled': true,
-        'samplingIntervalMs': 2000,
-        'privacy': 'URL credentials, path, query values and header values are omitted',
-      });
-      _diagnosticFlushTimer = Timer.periodic(
-        const Duration(seconds: 5),
-        (_) => unawaited(_flushDiagnosticLog()),
-      );
-      debugPrint('AuraTV Windows playback diagnostics: ${file.path}');
-    } catch (error, stack) {
-      // Diagnostics must never prevent playback from starting.
-      debugPrint('Could not initialize Windows playback diagnostics: $error\n$stack');
-    }
-  }
-
-  void _writeDiagnostic(String event, [Map<String, dynamic> fields = const {}]) {
-    final sink = _diagnosticSink;
-    if (sink == null) return;
-    try {
-      sink.writeln(jsonEncode({
-        'timestampUtc': DateTime.now().toUtc().toIso8601String(),
-        'event': event,
-        ...fields,
-      }));
-    } catch (error) {
-      debugPrint('Could not write Windows playback diagnostics: $error');
-    }
-  }
-
-  Future<void> _flushDiagnosticLog() async {
-    try {
-      await _diagnosticSink?.flush();
-    } catch (error) {
-      debugPrint('Could not flush Windows playback diagnostics: $error');
-    }
-  }
-
-  String _redactDiagnosticText(String value) =>
-      value.replaceAll(RegExp(r'https?://[^\s]+', caseSensitive: false), '<URL redacted>');
-
-  Map<String, dynamic> _safeSourceDescription(String rawUrl) {
-    final uri = Uri.tryParse(rawUrl);
-    if (uri == null) return {'urlAvailable': false};
-    final segments = uri.pathSegments.where((segment) => segment.isNotEmpty).toList();
-    final lastSegment = segments.isEmpty ? '' : segments.last;
-    final dot = lastSegment.lastIndexOf('.');
-    return {
-      'scheme': uri.scheme,
-      'host': uri.host,
-      'port': uri.hasPort ? uri.port : null,
-      'pathSegmentCount': segments.length,
-      'fileExtension': dot >= 0 ? lastSegment.substring(dot).toLowerCase() : null,
-      'queryParameterNames': uri.queryParametersAll.keys.toList()..sort(),
-    };
-  }
-
-  void _startDiagnosticSampling(IptvItem item) {
-    _diagnosticItem = item;
-    _diagnosticTimer?.cancel();
-    _lastDiagnosticSampleAt = null;
-    _lastDiagnosticPositionMs = null;
-    _writeDiagnostic('media_open_requested', {
-      'itemId': item.id,
-      'title': item.title,
-      'contentType': item.contentType.name,
-      'group': item.groupTitle,
-      'seriesTitle': item.seriesTitle,
-      'seasonNumber': item.seasonNumber,
-      'episodeNumber': item.episodeNumber,
-      'episodeTitle': item.episodeTitle,
-      'source': _safeSourceDescription(item.streamUrl),
-      'hasCustomUserAgent': item.userAgent?.isNotEmpty == true,
-      'hasReferrer': item.referrer?.isNotEmpty == true,
-      'drmScheme': item.drm?.scheme,
-      'settings': {
-        'hardwareDecodingRequested': true,
-        'hardwareVideoOutputRequested': true,
-        'softwareDecodeFallbackEnabled': true,
-        'audioPassthrough': _settings.audioPassthrough,
-        'cacheSeconds': _isLiveItem && _settings.enableLiveTimeshift ? 1800 : (_isLiveItem ? 90 : 180),
-        'demuxerMaxBytes': _isLiveItem && _settings.enableLiveTimeshift ? '128MiB' : (_isLiveItem ? '192MiB' : '256MiB'),
-        'cachePause': !_isLiveItem,
-        'videoSync': _videoSyncMode,
-        'fullscreenPresentationMode': _fullscreenPresentationMode,
-      },
-    });
-    _diagnosticTimer = Timer.periodic(
-      const Duration(seconds: 2),
-      (_) => unawaited(_samplePlaybackDiagnostics()),
-    );
-    unawaited(_samplePlaybackDiagnostics());
-  }
-
-  Future<void> _samplePlaybackDiagnostics() async {
-    if (_disposed || _diagnosticPollRunning || _diagnosticSink == null) return;
-    final platform = _player.platform;
-    if (platform is! NativePlayer) return;
-    _diagnosticPollRunning = true;
-    try {
-      const propertyNames = <String>[
-        'hwdec',
-        'hwdec-current',
-        'video-sync',
-        'video-params',
-        'audio-params',
-        'estimated-vf-fps',
-        'container-fps',
-        'display-fps',
-        'display-sync-active',
-        'video-bitrate',
-        'decoder-frame-drop-count',
-        'vo-drop-frame-count',
-        'frame-drop-count',
-        'avsync',
-        'mistimed-frame-count',
-        'demuxer-cache-state',
-        'cache-buffering-state',
-        'cache-speed',
-        'audio-device',
-        'vo',
-        'playback-time',
-        'duration',
-        'speed',
-      ];
-      final propertyResults = await Future.wait(propertyNames.map((name) async {
-        try {
-          final value = await platform.getProperty(name);
-          return MapEntry(name, value.length > 6000 ? '${value.substring(0, 6000)}…[truncated]' : value);
-        } catch (error) {
-          return MapEntry(name, '<unavailable: ${error.runtimeType}>');
-        }
-      }));
-      final properties = <String, String>{
-        for (final entry in propertyResults)
-          if (entry.value.isNotEmpty) entry.key: entry.value,
-      };
-
-      final now = DateTime.now();
-      final nowPositionMs = _player.state.position.inMilliseconds;
-      final previousAt = _lastDiagnosticSampleAt;
-      final previousPositionMs = _lastDiagnosticPositionMs;
-      final elapsedMs = previousAt == null ? null : now.difference(previousAt).inMilliseconds;
-      final positionDeltaMs = previousPositionMs == null ? null : nowPositionMs - previousPositionMs;
-      final playback = {
-        'isPlaying': _player.state.playing,
-        'isBuffering': _player.state.buffering,
-        'positionMs': nowPositionMs,
-        'durationMs': _player.state.duration.inMilliseconds,
-        'elapsedSincePreviousSampleMs': elapsedMs,
-        'positionDeltaSincePreviousSampleMs': positionDeltaMs,
-        'positionProgressBehindWallClockMs': elapsedMs != null && positionDeltaMs != null && _player.state.playing
-            ? elapsedMs - positionDeltaMs
-            : null,
-        'videoParams': {
-          'width': _player.state.videoParams.w,
-          'height': _player.state.videoParams.h,
-          'colorMatrix': _player.state.videoParams.colormatrix,
-          'raw': _player.state.videoParams.toString(),
-        },
-        'audioParams': {
-          'channelCount': _player.state.audioParams.channelCount,
-          'raw': _player.state.audioParams.toString(),
-        },
-        'activeVideoTrack': {
-          'id': _player.state.track.video.id,
-          'title': _player.state.track.video.title,
-          'codec': _player.state.track.video.codec,
-          'raw': _player.state.track.video.toString(),
-        },
-        'activeAudioTrack': {
-          'id': _player.state.track.audio.id,
-          'title': _player.state.track.audio.title,
-          'codec': _player.state.track.audio.codec,
-          'channels': _player.state.track.audio.channelscount,
-          'raw': _player.state.track.audio.toString(),
-        },
-      };
-      _writeDiagnostic('playback_sample', {
-        'itemId': _diagnosticItem?.id,
-        'playback': playback,
-        'mpv': properties,
-      });
-      _lastDiagnosticSampleAt = now;
-      _lastDiagnosticPositionMs = nowPositionMs;
-    } catch (error, stack) {
-      _writeDiagnostic('diagnostic_sample_error', {
-        'error': _redactDiagnosticText(error.toString()),
-        'stack': _redactDiagnosticText(stack.toString()),
-      });
-    } finally {
-      _diagnosticPollRunning = false;
-    }
   }
 
   Future<void> _safeSetMpvProperty(String key, String value) async {
@@ -348,23 +94,14 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       if (platform is NativePlayer) {
         await platform.setProperty(key, value);
       }
-    } catch (error) {
-      // Registra propriedades não aceitas sem interromper a reprodução.
-      _writeDiagnostic('mpv_property_set_failed', {
-        'property': key,
-        'value': value,
-        'error': error.toString(),
-      });
+    } catch (_) {
+      // Ignora propriedades não aceitas pelo backend sem interromper a reprodução.
     }
   }
 
   Future<void> setFullscreenPresentationMode(bool enabled) async {
     _fullscreenPresentationMode = enabled;
     final videoSync = enabled ? 'display-resample' : 'audio';
-    _writeDiagnostic('fullscreen_presentation_mode', {
-      'enabled': enabled,
-      'videoSync': videoSync,
-    });
     if (_initialized && !_disposed) {
       await _safeSetMpvProperty('video-sync', videoSync);
     }
@@ -376,14 +113,6 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   @override
   Future<void> applySettings(PlayerAudioVideoSettings settings) async {
     _settings = settings;
-    _writeDiagnostic('settings_applied', {
-      'preferHardwareDecoding': settings.preferHardwareDecoding,
-      'audioPassthrough': settings.audioPassthrough,
-      'bufferDurationMs': settings.bufferDurationMs,
-      'enableLiveTimeshift': settings.enableLiveTimeshift,
-      'fullscreenPresentationMode': _fullscreenPresentationMode,
-      'videoSync': _videoSyncMode,
-    });
 
     // Always prefer D3D11 hardware decoding on Windows. `auto-safe` deliberately
     // falls back to software decoding for unsupported codecs/drivers, while the
@@ -456,12 +185,10 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     _subs.add(_player.stream.playing.listen((v) {
       _isPlaying = v;
       if (v) _error = null;
-      _writeDiagnostic('playing_changed', {'isPlaying': v});
       _emitState();
     }));
     _subs.add(_player.stream.buffering.listen((v) {
       _isBuffering = v;
-      _writeDiagnostic('buffering_changed', {'isBuffering': v});
       _emitState();
     }));
     _subs.add(_player.stream.position.listen((v) {
@@ -480,14 +207,12 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       if (err.trim().isNotEmpty) {
         _error = err;
         _isBuffering = false;
-        _writeDiagnostic('player_error', {'message': _redactDiagnosticText(err)});
         _emitState();
       }
     }));
     _subs.add(_player.stream.tracks.listen((tracks) {
       final activeAudio = _player.state.track.audio;
       final activeSub = _player.state.track.subtitle;
-      _writeDiagnostic('tracks_changed', {'trackSummary': tracks.toString()});
 
       _audioTracksCtrl.add(
         tracks.audio
@@ -652,7 +377,6 @@ class WindowsMpvEngine implements AuraPlayerEngine {
 
     try {
       await _configureCacheForCurrentItem();
-      _startDiagnosticSampling(item);
       await _player.open(
         Media(item.streamUrl, httpHeaders: headers),
         play: true,
@@ -666,33 +390,28 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     } catch (e) {
       _error = 'Falha ao abrir stream: $e';
       _isBuffering = false;
-      _writeDiagnostic('open_failed', {'error': _redactDiagnosticText(e.toString())});
       _emitState();
     }
   }
 
   @override
   Future<void> play() async {
-    _writeDiagnostic('user_action', {'action': 'play'});
     await _player.play();
   }
 
   @override
   Future<void> pause() async {
-    _writeDiagnostic('user_action', {'action': 'pause'});
     await _player.pause();
   }
 
   @override
   Future<void> seek(Duration position) async {
-    _writeDiagnostic('user_action', {'action': 'seek', 'positionMs': position.inMilliseconds});
     await _player.seek(position);
   }
 
   @override
   Future<void> seekRelative(Duration delta) async {
     if (!_initialized || _disposed) return;
-    _writeDiagnostic('user_action', {'action': 'seek_relative', 'deltaMs': delta.inMilliseconds});
     if (_isLiveItem && _settings.enableLiveTimeshift) {
       final deltaSec = delta.inSeconds;
       final nextBehind = (_timeshiftBehindSec - deltaSec).clamp(0, _timeshiftBufferSec);
@@ -725,7 +444,6 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   @override
   Future<void> setPlaybackSpeed(double speed) async {
     final clamped = speed.clamp(0.5, 2.0).toDouble();
-    _writeDiagnostic('user_action', {'action': 'playback_speed', 'speed': clamped});
     await _player.setRate(clamped);
   }
 
@@ -778,20 +496,6 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     _disposed = true;
     _telemetryTimer?.cancel();
     _timeshiftTimer?.cancel();
-    _diagnosticTimer?.cancel();
-    _diagnosticFlushTimer?.cancel();
-    _writeDiagnostic('session_end', {
-      'positionMs': _position.inMilliseconds,
-      'durationMs': _duration.inMilliseconds,
-      'isPlaying': _isPlaying,
-      'isBuffering': _isBuffering,
-      'error': _error == null ? null : _redactDiagnosticText(_error!),
-    });
-    await _flushDiagnosticLog();
-    try {
-      await _diagnosticSink?.close();
-    } catch (_) {}
-    _diagnosticSink = null;
     if (_initialized) {
       try {
         await _player.setVolume(0.0);
