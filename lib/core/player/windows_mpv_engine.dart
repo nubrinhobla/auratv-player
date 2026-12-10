@@ -54,6 +54,18 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   /// Arquivo JSONL criado automaticamente para esta sessão de reprodução.
   String? get diagnosticsLogPath => _diagnosticLogPath;
 
+  /// Registra o instante e a posição de reprodução quando o usuário percebe
+  /// um engasgo visual, sem interromper ou alterar a reprodução.
+  void markVideoStutter() {
+    _writeDiagnostic('user_reported_video_stutter', {
+      'positionMs': _player.state.position.inMilliseconds,
+      'isPlaying': _player.state.playing,
+      'isBuffering': _player.state.buffering,
+    });
+    unawaited(_flushDiagnosticLog());
+    unawaited(_samplePlaybackDiagnostics());
+  }
+
   @override
   String get engineName => 'libmpv (Windows Native GPU)';
 

@@ -833,6 +833,15 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     );
   }
 
+  void _markWindowsVideoStutter() {
+    final engine = _engine;
+    if (engine is! WindowsMpvEngine) return;
+    engine.markVideoStutter();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Engasgo marcado no log de diagnóstico.')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final hasNext = _queue.length > 1;
@@ -1652,17 +1661,35 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                             ),
                             Align(
                               alignment: Alignment.centerRight,
-                              child: TextButton.icon(
-                                onPressed: _windowsDiagnosticsLogPath == null
-                                    ? null
-                                    : _copyWindowsDiagnosticsLogPath,
-                                icon: const Icon(Icons.copy_rounded, size: 14),
-                                label: const Text('Copiar caminho'),
-                                style: TextButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                                  textStyle: const TextStyle(fontSize: 10),
-                                ),
+                              child: Wrap(
+                                alignment: WrapAlignment.end,
+                                spacing: 4,
+                                children: [
+                                  TextButton.icon(
+                                    onPressed: _windowsDiagnosticsLogPath == null
+                                        ? null
+                                        : _markWindowsVideoStutter,
+                                    icon: const Icon(Icons.report_problem_outlined, size: 14),
+                                    label: const Text('Marcar engasgo'),
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                                      textStyle: const TextStyle(fontSize: 10),
+                                    ),
+                                  ),
+                                  TextButton.icon(
+                                    onPressed: _windowsDiagnosticsLogPath == null
+                                        ? null
+                                        : _copyWindowsDiagnosticsLogPath,
+                                    icon: const Icon(Icons.copy_rounded, size: 14),
+                                    label: const Text('Copiar caminho'),
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                                      textStyle: const TextStyle(fontSize: 10),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
