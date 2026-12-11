@@ -1,4 +1,4 @@
-package com.auratv.kitkat;
+package com.nexotv.kitkat;
 
 import android.app.Activity;
 import android.app.AlertDialog;

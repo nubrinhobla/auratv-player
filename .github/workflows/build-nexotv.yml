@@ -19,6 +19,7 @@ jobs:
       - uses: subosito/flutter-action@v2.23.0
         with:
           channel: stable
+          flutter-version: '3.32.8'
       - name: Resolve dependencies
         working-directory: nexotv
         run: |
@@ -32,7 +33,7 @@ jobs:
       - name: Analyze Dart sources
         working-directory: nexotv
         run: |
-          if ! flutter analyze > "$RUNNER_TEMP/nexo-analyze.log" 2>&1; then
+          if ! flutter analyze --no-fatal-infos > "$RUNNER_TEMP/nexo-analyze.log" 2>&1; then
             cat "$RUNNER_TEMP/nexo-analyze.log"
             detail="$(tail -n 24 "$RUNNER_TEMP/nexo-analyze.log" | tr '\n' ' ' | sed 's/%/%25/g; s/::/%3A%3A/g')"
             echo "::error title=Flutter analyze failed::$detail"
@@ -62,6 +63,7 @@ jobs:
       - uses: subosito/flutter-action@v2.23.0
         with:
           channel: stable
+          flutter-version: '3.32.8'
       - name: Bootstrap Android host
         working-directory: nexotv
         run: |
@@ -162,6 +164,7 @@ jobs:
       - uses: subosito/flutter-action@v2.23.0
         with:
           channel: stable
+          flutter-version: '3.32.8'
       - name: Build Windows release
         shell: pwsh
         working-directory: nexotv

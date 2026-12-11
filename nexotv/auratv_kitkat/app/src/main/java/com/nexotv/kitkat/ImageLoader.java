@@ -1,4 +1,4 @@
-package com.auratv.kitkat;
+package com.nexotv.kitkat;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;

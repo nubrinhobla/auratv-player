@@ -1,4 +1,4 @@
-package com.auratv.kitkat;
+package com.nexotv.kitkat;
 
 import org.json.JSONObject;
 
