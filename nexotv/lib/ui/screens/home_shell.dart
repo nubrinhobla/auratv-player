@@ -1802,55 +1802,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     );
   }
 
-  Widget _buildSeriesCatalogView(AppState appState) {
-    final leftPad = _sidebarOpen ? 206.0 : 38.0;
-    final byGroup = <String, List<SeriesShow>>{};
-    for (final s in appState.visibleSeries) {
-      byGroup.putIfAbsent(s.groupTitle, () => []).add(s);
-    }
-
-    return ListView(
-      padding: EdgeInsets.fromLTRB(leftPad, 44, 48, 64),
-      children: [
-        const Text(
-          'Séries',
-          style: TextStyle(fontSize: 40, fontWeight: FontWeight.w800, letterSpacing: -1.0),
-        ),
-        const SizedBox(height: 24),
-        for (final entry in byGroup.entries) ...[
-          Padding(
-            padding: const EdgeInsets.only(top: 12, bottom: 14),
-            child: Text(entry.key, style: Theme.of(context).textTheme.headlineMedium),
-          ),
-          SizedBox(
-            height: 184,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: entry.value.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 16),
-              itemBuilder: (_, idx) {
-                final show = entry.value[idx];
-                return AppleTvFocusCard(
-                  item: IptvItem(
-                    id: show.id,
-                    title: show.title,
-                    streamUrl: '',
-                    groupTitle: '${show.seasons.length} temp. • ${show.groupTitle}',
-                    contentType: MediaContentType.series,
-                    logoUrl: show.posterUrl,
-                    backdropUrl: show.backdropUrl,
-                    qualityBadges: show.qualityBadges,
-                  ),
-                  onSelect: () => _openSeries(show),
-                );
-              },
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
   /// Tela de Ajustes no layout split-screen do Apple TV+ (video 04:19 & 14:38)
   Widget _buildAppleTvSettingsView(AppState appState) {
     final s = appState.avSettings;
