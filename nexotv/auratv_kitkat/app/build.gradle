@@ -1,0 +1,33 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.nexotv.kitkat'
+    compileSdk 33
+
+    defaultConfig {
+        applicationId "com.nexotv.kitkat"
+        minSdk 19
+        targetSdk 28
+        versionCode 1
+        versionName "0.1.0-KitKat"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
