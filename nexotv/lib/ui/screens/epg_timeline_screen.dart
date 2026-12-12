@@ -784,8 +784,8 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
               const SizedBox(height: 9),
               Expanded(
                 child: Text(
-                  nextProgram.description.isNotEmpty
-                      ? nextProgram.description
+                  nextProgram.description?.isNotEmpty == true
+                      ? nextProgram.description!
                       : 'Na sequência em ${channel?.title ?? 'este canal'}.',
                   maxLines: 4,
                   overflow: TextOverflow.ellipsis,
@@ -890,12 +890,13 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
   }
 
   void _showProgramInformation(EpgProgram program) {
+    final description = program.description?.trim();
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: AppleTvColors.cinemaSurface,
         title: Text(program.title),
-        content: Text(program.description.isNotEmpty ? program.description : 'Sem descrição do programa.'),
+        content: Text(description != null && description.isNotEmpty ? description : 'Sem descrição do programa.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Fechar')),
         ],
