@@ -699,25 +699,30 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       focusNode: _homeFocusNode,
       autofocus: true,
       onKeyEvent: (_, event) {
-        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+          return KeyEventResult.ignored;
+        }
+        final isKeyDown = event is KeyDownEvent;
         final k = event.logicalKey;
-        if (k == LogicalKeyboardKey.tab) {
+        if (isKeyDown && k == LogicalKeyboardKey.tab) {
           setState(() => _sidebarOpen = !_sidebarOpen);
           return KeyEventResult.handled;
         }
         final editingText =
             FocusManager.instance.primaryFocus?.context?.widget is EditableText;
         final keyLabel = k.keyLabel.toLowerCase().replaceAll(' ', '');
-        if (!editingText &&
+        if (isKeyDown &&
+            !editingText &&
             (keyLabel == 'search' || keyLabel == 'browsersearch')) {
           _openSearch();
           return KeyEventResult.handled;
         }
-        if (k == LogicalKeyboardKey.escape ||
-            k == LogicalKeyboardKey.browserBack ||
-            k == LogicalKeyboardKey.goBack ||
-            k == LogicalKeyboardKey.gameButtonB ||
-            (k == LogicalKeyboardKey.backspace && !editingText)) {
+        if (isKeyDown &&
+            (k == LogicalKeyboardKey.escape ||
+                k == LogicalKeyboardKey.browserBack ||
+                k == LogicalKeyboardKey.goBack ||
+                k == LogicalKeyboardKey.gameButtonB ||
+                (k == LogicalKeyboardKey.backspace && !editingText))) {
           _handleSystemBack();
           return KeyEventResult.handled;
         }
@@ -725,9 +730,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             k == LogicalKeyboardKey.arrowDown ||
             k == LogicalKeyboardKey.arrowLeft ||
             k == LogicalKeyboardKey.arrowRight) {
-          return SpatialFocusHelper.moveFocusInDirection(k, context)
-              ? KeyEventResult.handled
-              : KeyEventResult.ignored;
+          SpatialFocusHelper.moveFocusInDirection(k, context);
+          // Consume even at the edge so Flutter's default traversal cannot
+          // unexpectedly choose a different, non-spatial target afterward.
+          return KeyEventResult.handled;
         }
         return KeyEventResult.ignored;
       },

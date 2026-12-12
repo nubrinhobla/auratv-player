@@ -153,6 +153,7 @@ jobs:
 
   build_windows:
     name: Windows x64 release
+    needs: test_flutter
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4

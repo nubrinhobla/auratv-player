@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/input/console_input_controller.dart';
+import '../../core/input/spatial_focus_helper.dart';
 import '../../core/theme/apple_tv_theme.dart';
 
 /// Wrapper de foco otimizado para controle remoto (Windows + Android TV 14):
@@ -57,6 +58,17 @@ class _TvFocusableState extends ConsumerState<TvFocusable> {
       return KeyEventResult.ignored;
     }
     final k = event.logicalKey;
+    final isDirection = k == LogicalKeyboardKey.arrowLeft ||
+        k == LogicalKeyboardKey.arrowRight ||
+        k == LogicalKeyboardKey.arrowUp ||
+        k == LogicalKeyboardKey.arrowDown;
+    if (isDirection &&
+        node.context != null &&
+        SpatialFocusHelper.moveFocusInDirection(k, node.context!)) {
+      return KeyEventResult.handled;
+    }
+    // Explicit links remain as edge fallbacks (for example, entering the
+    // sidebar) instead of overriding the nearest directional neighbor.
     if (k == LogicalKeyboardKey.arrowLeft && widget.onMoveLeft != null) {
       widget.onMoveLeft!();
       return KeyEventResult.handled;

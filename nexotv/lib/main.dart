@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 import 'core/input/console_input_controller.dart';
+import 'core/input/spatial_focus_helper.dart';
 import 'core/theme/apple_tv_theme.dart';
 import 'ui/screens/home_shell.dart';
 
@@ -84,13 +85,13 @@ class _NexoTvAppState extends ConsumerState<NexoTvApp> {
 
     switch (cmd) {
       case GamepadCommand.up:
-        _invokeKeyOrDirection(primary, ctx, LogicalKeyboardKey.arrowUp, TraversalDirection.up);
+        _invokeKeyOrDirection(primary, ctx, LogicalKeyboardKey.arrowUp);
       case GamepadCommand.down:
-        _invokeKeyOrDirection(primary, ctx, LogicalKeyboardKey.arrowDown, TraversalDirection.down);
+        _invokeKeyOrDirection(primary, ctx, LogicalKeyboardKey.arrowDown);
       case GamepadCommand.left:
-        _invokeKeyOrDirection(primary, ctx, LogicalKeyboardKey.arrowLeft, TraversalDirection.left);
+        _invokeKeyOrDirection(primary, ctx, LogicalKeyboardKey.arrowLeft);
       case GamepadCommand.right:
-        _invokeKeyOrDirection(primary, ctx, LogicalKeyboardKey.arrowRight, TraversalDirection.right);
+        _invokeKeyOrDirection(primary, ctx, LogicalKeyboardKey.arrowRight);
       case GamepadCommand.confirm:
         final handled = _sendSyntheticKey(primary, LogicalKeyboardKey.select);
         if (!handled) {
@@ -144,10 +145,14 @@ class _NexoTvAppState extends ConsumerState<NexoTvApp> {
     FocusNode? primary,
     BuildContext ctx,
     LogicalKeyboardKey key,
-    TraversalDirection dir,
   ) {
     if (_sendSyntheticKey(primary, key)) return;
-    FocusScope.of(ctx).focusInDirection(dir);
+    // Match the physical mini-keyboard and remote D-pad path. The native
+    // DirectionalFocusIntent policy otherwise picks a different target than
+    // our screen-wide navigation and can cross focus groups unpredictably.
+    // If no neighbor exists, this is intentionally a no-op rather than falling
+    // through to a second, unrelated traversal algorithm.
+    SpatialFocusHelper.moveFocusInDirection(key, ctx);
   }
 
   @override
