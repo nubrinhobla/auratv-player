@@ -35,7 +35,7 @@ jobs:
         run: |
           if ! flutter analyze --no-fatal-infos --no-fatal-warnings > "$RUNNER_TEMP/nexo-analyze.log" 2>&1; then
             cat "$RUNNER_TEMP/nexo-analyze.log"
-            detail="$(tail -n 24 "$RUNNER_TEMP/nexo-analyze.log" | tr '\n' ' ' | sed 's/%/%25/g; s/::/%3A%3A/g')"
+            detail="$(tail -n 100 "$RUNNER_TEMP/nexo-analyze.log" | tr '\n' ' ' | sed 's/%/%25/g; s/::/%3A%3A/g')"
             echo "::error title=Flutter analyze failed::$detail"
             exit 1
           fi
@@ -137,7 +137,7 @@ jobs:
         run: |
           if ! flutter build apk --release --split-per-abi --target-platform android-x64,android-arm64,android-arm > "$RUNNER_TEMP/nexo-android-build.log" 2>&1; then
             cat "$RUNNER_TEMP/nexo-android-build.log"
-            detail="$(tail -n 24 "$RUNNER_TEMP/nexo-android-build.log" | tr '\n' ' ' | sed 's/%/%25/g; s/::/%3A%3A/g')"
+            detail="$(tail -n 100 "$RUNNER_TEMP/nexo-android-build.log" | tr '\n' ' ' | sed 's/%/%25/g; s/::/%3A%3A/g')"
             echo "::error title=Android split-ABI build failed::$detail"
             exit 1
           fi
@@ -172,7 +172,17 @@ jobs:
           flutter config --enable-windows-desktop
           flutter create --platforms=windows --org com.nexotv --project-name nexotv_player .
           flutter pub get
-          flutter build windows --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $buildLog = "$env:RUNNER_TEMP/nexo-windows-build.log"
+          flutter build windows --release *> $buildLog
+          $buildExitCode = $LASTEXITCODE
+          Get-Content $buildLog
+          if ($buildExitCode -ne 0) {
+            $detail = (Get-Content $buildLog | Select-Object -Last 100) -join ' '
+            $detail = $detail.Replace('%', '%25').Replace('::', '%3A%3A')
+            Write-Host "::error title=Windows release build failed::$detail"
+            exit $buildExitCode
+          }
           Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "$env:RUNNER_TEMP/NexoTV-Windows-x64.zip" -Force
       - uses: actions/upload-artifact@v4
         with:
