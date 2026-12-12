@@ -1437,7 +1437,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             leftPad,
             onTap: () => _navigateToTab(
               3,
-              initialGroup: doramas.first.groupTitle,
+              initialGroup: doramas.first.series!.groupTitle,
             ),
           ),
           _buildHomePosterShelf(doramas, leftPad),
@@ -1448,7 +1448,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             leftPad,
             onTap: () => _navigateToTab(
               3,
-              initialSearch: bingeSeries.first.groupTitle,
+              initialSearch: bingeSeries.first.series!.groupTitle,
             ),
           ),
           _buildHomePosterShelf(bingeSeries.take(16).map(seriesEntry).toList(), leftPad),
