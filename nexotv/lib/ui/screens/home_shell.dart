@@ -1422,7 +1422,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             leftPad,
             onTap: () => _navigateToTab(
               2,
-              initialGroup: familyMovies.first.groupTitle,
+              initialGroup: familyMovies.first.movie!.groupTitle,
             ),
           ),
           _buildHomePosterShelf(familyMovies, leftPad),
