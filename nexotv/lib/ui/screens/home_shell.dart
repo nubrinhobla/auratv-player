@@ -42,6 +42,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   Timer? _statusDismissTimer;
   String? _lastScheduledStatus;
   int _heroIndex = 0;
+  String _favoriteFilter = 'Todos';
   bool _sidebarOpen = true;
   final FocusNode _homeFocusNode = FocusNode();
   final FocusNode _sidebarActiveFocusNode = FocusNode(debugLabel: 'sidebar_active');
@@ -222,6 +223,109 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => const ProfileSwitcherScreen()),
     );
+  }
+
+  Future<void> _createFavoriteCollection() async {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF18181B),
+        title: const Text('Nova lista'),
+        content: SizedBox(
+          width: 380,
+          child: TextField(
+            controller: controller,
+            autofocus: true,
+            textInputAction: TextInputAction.done,
+            decoration: const InputDecoration(labelText: 'Nome da lista'),
+            onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, controller.text.trim()), child: const Text('Criar')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || name.trim().isEmpty || !mounted) return;
+    final cleanName = name.trim();
+    final existingNames = ref.read(appStateProvider).activeUser.favoriteCollections.keys;
+    if (const {'todos', 'filmes', 'séries'}.contains(cleanName.toLowerCase()) ||
+        existingNames.any((value) => value.toLowerCase() == cleanName.toLowerCase())) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Escolha um nome diferente para esta lista.')),
+      );
+      return;
+    }
+    await ref.read(appStateProvider.notifier).createFavoriteCollection(cleanName);
+    if (mounted) setState(() => _favoriteFilter = cleanName);
+  }
+
+  Future<void> _editFavoriteCollections(String itemId) async {
+    final collections = ref.read(appStateProvider).activeUser.favoriteCollections;
+    if (collections.isEmpty) {
+      await _createFavoriteCollection();
+      final newCollection = _favoriteFilter;
+      if (newCollection != 'Todos' && mounted) {
+        await ref.read(appStateProvider.notifier).setFavoriteCollectionMembership(
+          collection: newCollection,
+          itemId: itemId,
+          included: true,
+        );
+      }
+      return;
+    }
+    final selected = collections.entries
+        .where((entry) => entry.value.contains(itemId))
+        .map((entry) => entry.key)
+        .toSet();
+    final result = await showDialog<Set<String>>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          backgroundColor: const Color(0xFF18181B),
+          title: const Text('Adicionar a listas'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final name in collections.keys)
+                    CheckboxListTile(
+                      value: selected.contains(name),
+                      title: Text(name),
+                      activeColor: const Color(0xFFB58BFF),
+                      onChanged: (value) => setDialogState(() {
+                        if (value == true) {
+                          selected.add(name);
+                        } else {
+                          selected.remove(name);
+                        }
+                      }),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, selected), child: const Text('Salvar')),
+          ],
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    final notifier = ref.read(appStateProvider.notifier);
+    for (final name in collections.keys) {
+      await notifier.setFavoriteCollectionMembership(
+        collection: name,
+        itemId: itemId,
+        included: result.contains(name),
+      );
+    }
   }
 
   void _showManagePlaylistsDialog() {
@@ -840,15 +944,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
     final featuredSeries = releaseSeries.isNotEmpty ? releaseSeries : sortedAllSeries;
 
-    // Os atalhos da Home apontam para grupos reais da playlist, não para uma
-    // categoria sintética de Lançamentos.
-    final movieReleasesGroupKey =
-        _findReleaseGroupKey(allMovies.map((movie) => movie.groupTitle));
-    final seriesReleasesGroupKey =
-        _findReleaseGroupKey(allSeries.map((series) => series.groupTitle));
-
-    // 2. TOP 10 REAL: procura grupo de ranking/mais vistos na lista IPTV (ex: Top 10, Mais Assistidos, Em Alta);
-    //    se não houver grupo dedicado, ranqueia pela maior nota (rating) + mais recentes!
     bool isTopGroup(String g) {
       final l = g.toLowerCase();
       return l.contains('top 10') ||
@@ -861,6 +956,35 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           l.contains('trending');
     }
 
+    // Coleções adicionais vêm somente de grupos realmente presentes na fonte IPTV.
+    // Isso permite reproduzir as prateleiras temáticas das referências sem inventar
+    // provedores, gêneros ou títulos que a playlist não forneceu.
+    final collectionShelves = <String, List<IptvItem>>{};
+    for (final item in allMovies) {
+      final label = item.groupTitle.trim();
+      if (label.isEmpty || _isReleaseLabel(label, item.title) || isTopGroup(label)) continue;
+      (collectionShelves[label] ??= <IptvItem>[]).add(item);
+    }
+    final collectionSeries = <String, List<SeriesShow>>{};
+    for (final show in allSeries) {
+      final label = show.groupTitle.trim();
+      if (label.isEmpty || _isReleaseLabel(label, show.title) || isTopGroup(label)) continue;
+      (collectionSeries[label] ??= <SeriesShow>[]).add(show);
+    }
+    final collectionLabels = <String>{...collectionShelves.keys, ...collectionSeries.keys}
+        .where((label) => (collectionShelves[label]?.length ?? 0) + (collectionSeries[label]?.length ?? 0) >= 4)
+        .toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+
+    // Os atalhos da Home apontam para grupos reais da playlist, não para uma
+    // categoria sintética de Lançamentos.
+    final movieReleasesGroupKey =
+        _findReleaseGroupKey(allMovies.map((movie) => movie.groupTitle));
+    final seriesReleasesGroupKey =
+        _findReleaseGroupKey(allSeries.map((series) => series.groupTitle));
+
+    // 2. TOP 10 REAL: procura grupo de ranking/mais vistos na lista IPTV (ex: Top 10, Mais Assistidos, Em Alta);
+    //    se não houver grupo dedicado, ranqueia pela maior nota (rating) + mais recentes!
     final rankedMoviesGroup = allMovies.where((m) => isTopGroup(m.groupTitle)).toList();
     final top10Movies = rankedMoviesGroup.isNotEmpty
         ? rankedMoviesGroup.take(10).toList()
@@ -1360,6 +1484,62 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           ),
         ],
 
+        // Prateleiras por coleção/categoria da lista, com navegação para o grupo original.
+        for (final label in collectionLabels.take(12)) ...[
+          _ShelfHeader(
+            label,
+            leftPad,
+            onTap: () => setState(() {
+              _initialCategoryGroup = label;
+              _tabIndex = (collectionShelves[label]?.isNotEmpty ?? false) ? 2 : 3;
+            }),
+            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
+          ),
+          SizedBox(
+            height: 236,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
+              itemCount: (collectionShelves[label]?.length ?? 0) + (collectionSeries[label]?.length ?? 0),
+              separatorBuilder: (_, __) => const SizedBox(width: 16),
+              itemBuilder: (_, index) {
+                final movies = collectionShelves[label] ?? const <IptvItem>[];
+                if (index < movies.length) {
+                  final item = movies[index];
+                  return AppleTvFocusCard(
+                    onMoveLeft: index == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
+                    item: item,
+                    width: 148,
+                    height: 214,
+                    isPortraitPoster: true,
+                    isFavorite: appState.activeUser.favoriteIds.contains(item.id),
+                    onSelect: () => _openItemSmart(item),
+                  );
+                }
+                final show = (collectionSeries[label] ?? const <SeriesShow>[])[index - movies.length];
+                return AppleTvFocusCard(
+                  onMoveLeft: index == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
+                  item: IptvItem(
+                    id: show.id,
+                    title: show.title,
+                    streamUrl: '',
+                    groupTitle: show.groupTitle,
+                    contentType: MediaContentType.series,
+                    logoUrl: show.posterUrl,
+                    backdropUrl: show.backdropUrl,
+                    qualityBadges: show.qualityBadges,
+                  ),
+                  width: 148,
+                  height: 214,
+                  isPortraitPoster: true,
+                  isFavorite: appState.activeUser.favoriteIds.contains(show.id),
+                  onSelect: () => _openSeries(show),
+                );
+              },
+            ),
+          ),
+        ],
+
         // Explore por categoria
         _ShelfHeader('Explore por categoria', leftPad),
         SizedBox(
@@ -1607,44 +1787,197 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
   Widget _buildFavoritesView(AppState appState) {
     final favoriteIds = appState.activeUser.favoriteIds.toSet();
-    final favoriteItems = appState.visibleItems.where((item) => favoriteIds.contains(item.id)).toList();
-    final favoriteSeries = appState.visibleSeries.where((show) => favoriteIds.contains(show.id)).toList();
+    final allFavoriteItems = appState.visibleItems
+        .where((item) => favoriteIds.contains(item.id))
+        .toList();
+    final allFavoriteSeries = appState.visibleSeries
+        .where((show) => favoriteIds.contains(show.id))
+        .toList();
+    final allIds = <String>{
+      ...allFavoriteItems.map((item) => item.id),
+      ...allFavoriteSeries.map((show) => show.id),
+    };
+    final customIds = appState.activeUser.favoriteCollections[_favoriteFilter]?.toSet();
+    final filterIds = customIds ?? allIds;
+    final filterIsMovie = _favoriteFilter == 'Filmes';
+    final filterIsSeries = _favoriteFilter == 'Séries';
+    final favoriteItems = allFavoriteItems.where((item) {
+      if (filterIsSeries) return false;
+      if (filterIsMovie && item.contentType == MediaContentType.live) return false;
+      return filterIds.contains(item.id);
+    }).toList();
+    final favoriteSeries = filterIsMovie
+        ? <SeriesShow>[]
+        : allFavoriteSeries.where((show) => filterIds.contains(show.id)).toList();
+    final filterNames = ['Todos', 'Filmes', 'Séries', ...appState.activeUser.favoriteCollections.keys];
+
+    Widget filterChip(String name) {
+      final selected = _favoriteFilter == name;
+      return TvFocusable(
+        borderRadius: 10,
+        focusScale: 1.04,
+        onActivate: () => setState(() => _favoriteFilter = name),
+        builder: (_, focused) => AnimatedContainer(
+          duration: const Duration(milliseconds: 130),
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
+          decoration: BoxDecoration(
+            color: focused || selected ? const Color(0xFF30233F) : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: focused || selected ? const Color(0xFFB58BFF) : const Color(0x33222228)),
+          ),
+          child: Text(name, style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: focused || selected ? const Color(0xFFCAA5FF) : Colors.white70,
+          )),
+        ),
+      );
+    }
+
+    Widget favoriteCard({
+      required IptvItem item,
+      required double width,
+      required double height,
+      required bool portrait,
+      required VoidCallback onSelect,
+    }) {
+      return SizedBox(
+        width: width,
+        height: height + 10,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            AppleTvFocusCard(
+              item: item,
+              width: width,
+              height: height,
+              isPortraitPoster: portrait,
+              isFavorite: true,
+              onSelect: onSelect,
+            ),
+            Positioned(
+              top: 5,
+              right: 5,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _FavoriteOverlayButton(
+                    icon: Icons.playlist_add_rounded,
+                    tooltip: 'Adicionar a uma lista',
+                    onActivate: () => _editFavoriteCollections(item.id),
+                  ),
+                  _FavoriteOverlayButton(
+                    icon: Icons.close_rounded,
+                    tooltip: 'Remover dos favoritos',
+                    onActivate: () => ref.read(appStateProvider.notifier).toggleFavorite(item.id),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(26, 42, 42, 64),
+      padding: const EdgeInsets.fromLTRB(26, 34, 42, 64),
       children: [
         Row(
           children: [
-            const Icon(Icons.favorite_rounded, color: AppleTvColors.accentBlue, size: 24),
+            const Icon(Icons.favorite_rounded, color: Color(0xFFB58BFF), size: 24),
             const SizedBox(width: 12),
-            const Expanded(child: Text('Favoritos', style: TextStyle(fontSize: 34, fontWeight: FontWeight.w800, letterSpacing: -0.8))),
+            const Expanded(child: Text('Favoritos', style: TextStyle(fontSize: 32, fontWeight: FontWeight.w800, letterSpacing: -0.8))),
             Text('${favoriteItems.length + favoriteSeries.length} itens', style: const TextStyle(color: Colors.white54)),
           ],
         ),
-        const SizedBox(height: 8),
-        const Text('Tudo que você guardou para assistir depois.', style: TextStyle(color: Colors.white60)),
-        const SizedBox(height: 28),
+        const SizedBox(height: 18),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            for (final name in filterNames) filterChip(name),
+            TvFocusable(
+              borderRadius: 10,
+              focusScale: 1.04,
+              onActivate: _createFavoriteCollection,
+              builder: (_, focused) => Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                decoration: BoxDecoration(
+                  color: focused ? Colors.white : const Color(0xFF111113),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: focused ? Colors.white : const Color(0x33222228)),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.add_rounded, size: 17, color: focused ? const Color(0xFF111114) : Colors.white),
+                  const SizedBox(width: 5),
+                  Text('Nova lista', style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: focused ? const Color(0xFF111114) : Colors.white,
+                  )),
+                ]),
+              ),
+            ),
+            if (appState.activeUser.favoriteCollections.containsKey(_favoriteFilter))
+              TvFocusable(
+                borderRadius: 10,
+                focusScale: 1.04,
+                onActivate: () async {
+                  final confirmed = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      backgroundColor: const Color(0xFF18181B),
+                      title: const Text('Excluir lista?'),
+                      content: Text('“$_favoriteFilter” será removida. Os favoritos não serão apagados.'),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+                        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Excluir')),
+                      ],
+                    ),
+                  );
+                  if (confirmed == true && mounted) {
+                    await ref.read(appStateProvider.notifier).deleteFavoriteCollection(_favoriteFilter);
+                    setState(() => _favoriteFilter = 'Todos');
+                  }
+                },
+                builder: (_, focused) => Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: focused ? const Color(0xFF4A1E24) : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0x66FF5C5C)),
+                  ),
+                  child: const Text('Excluir lista', style: TextStyle(fontSize: 12, color: Color(0xFFFF7777))),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 22),
         if (favoriteItems.isEmpty && favoriteSeries.isEmpty)
           Container(
             padding: const EdgeInsets.all(26),
             decoration: BoxDecoration(
               color: const Color(0xFF15131B),
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(18),
               border: Border.all(color: const Color(0x337F55C8)),
             ),
-            child: const Row(
-              children: [
-                Icon(Icons.bookmark_add_outlined, color: Color(0xFFB58BFF), size: 30),
-                SizedBox(width: 14),
-                Expanded(child: Text('Sua lista está vazia. Use o botão de coração nos detalhes para salvar filmes, séries e canais.', style: TextStyle(color: Colors.white70, height: 1.4))),
-              ],
-            ),
+            child: Row(children: [
+              const Icon(Icons.bookmark_add_outlined, color: Color(0xFFB58BFF), size: 30),
+              const SizedBox(width: 14),
+              Expanded(child: Text(
+                _favoriteFilter == 'Todos'
+                    ? 'Sua lista está vazia. Use o coração nos detalhes para salvar filmes, séries e canais.'
+                    : 'Ainda não há itens nesta lista. Use o botão de lista nos cards para adicionar favoritos.',
+                style: const TextStyle(color: Colors.white70, height: 1.4),
+              )),
+            ]),
           ),
         if (favoriteItems.isNotEmpty) ...[
-          const Text('Filmes e canais', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700)),
+          Text(filterIsMovie ? 'Filmes' : 'Filmes e canais', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
           const SizedBox(height: 14),
           SizedBox(
-            height: 230,
+            height: 244,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: favoriteItems.length,
@@ -1652,12 +1985,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               itemBuilder: (_, index) {
                 final item = favoriteItems[index];
                 final portrait = item.contentType != MediaContentType.live;
-                return AppleTvFocusCard(
+                return favoriteCard(
                   item: item,
                   width: portrait ? 148 : 238,
                   height: portrait ? 210 : 134,
-                  isPortraitPoster: portrait,
-                  isFavorite: true,
+                  portrait: portrait,
                   onSelect: () => _openItemSmart(item),
                 );
               },
@@ -1665,32 +1997,32 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           ),
         ],
         if (favoriteSeries.isNotEmpty) ...[
-          const SizedBox(height: 28),
-          const Text('Séries', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 24),
+          const Text('Séries', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
           const SizedBox(height: 14),
           SizedBox(
-            height: 232,
+            height: 244,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: favoriteSeries.length,
               separatorBuilder: (_, __) => const SizedBox(width: 16),
               itemBuilder: (_, index) {
                 final show = favoriteSeries[index];
-                return AppleTvFocusCard(
-                  item: IptvItem(
-                    id: show.id,
-                    title: show.title,
-                    streamUrl: '',
-                    groupTitle: '${show.seasons.length} temporadas • ${show.groupTitle}',
-                    contentType: MediaContentType.series,
-                    logoUrl: show.posterUrl,
-                    backdropUrl: show.backdropUrl,
-                    qualityBadges: show.qualityBadges,
-                  ),
+                final item = IptvItem(
+                  id: show.id,
+                  title: show.title,
+                  streamUrl: '',
+                  groupTitle: '${show.seasons.length} temporadas • ${show.groupTitle}',
+                  contentType: MediaContentType.series,
+                  logoUrl: show.posterUrl,
+                  backdropUrl: show.backdropUrl,
+                  qualityBadges: show.qualityBadges,
+                );
+                return favoriteCard(
+                  item: item,
                   width: 148,
                   height: 214,
-                  isPortraitPoster: true,
-                  isFavorite: true,
+                  portrait: true,
                   onSelect: () => _openSeries(show),
                 );
               },
@@ -1702,13 +2034,19 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   }
 
   Widget _buildSportsCenterView(AppState appState) {
-    final sportsPattern = RegExp(
-      r'\b(esporte|sports?|futebol|sportv|espn|premiere|combate|ufc|nba|nfl|formula ?1|luta)\b',
-      caseSensitive: false,
-    );
+    final sportPatterns = <String, RegExp>{
+      'Futebol': RegExp(r'\b(futebol|soccer|sportv|espn|premiere|brasileir|libertadores|champions)\b', caseSensitive: false),
+      'Lutas': RegExp(r'\b(luta|combate|ufc|mma|boxe|boxing)\b', caseSensitive: false),
+      'Basquete': RegExp(r'\b(basquete|basketball|nba|wnba)\b', caseSensitive: false),
+      'Automobilismo': RegExp(r'\b(formula ?1|f1|motogp|automobil|nascar|rally)\b', caseSensitive: false),
+    };
+    final selectedPatterns = appState.avSettings.preferredSports
+        .map((sport) => sportPatterns[sport])
+        .whereType<RegExp>()
+        .toList();
     final channels = appState.visibleItems.where((item) =>
         item.contentType == MediaContentType.live &&
-        sportsPattern.hasMatch('${item.title} ${item.groupTitle}')).toList();
+        selectedPatterns.any((pattern) => pattern.hasMatch('${item.title} ${item.groupTitle}'))).toList();
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(26, 36, 42, 64),
@@ -1802,157 +2140,615 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     );
   }
 
-  /// Tela de Ajustes no layout split-screen do Apple TV+ (video 04:19 & 14:38)
+  Future<void> _manageSourceExclusions(PlaylistProfile profile) async {
+    final appState = ref.read(appStateProvider);
+    final onlySource = appState.profiles.length == 1;
+    final groups = <String>{
+      ...appState.items
+          .where((item) => item.sourceProfileId == profile.id ||
+              (onlySource && item.sourceProfileId == null))
+          .map((item) => item.groupTitle.trim())
+          .where((group) => group.isNotEmpty),
+      ...appState.seriesShows
+          .where((show) => show.sourceProfileId == profile.id ||
+              (onlySource && show.sourceProfileId == null))
+          .map((show) => show.groupTitle.trim())
+          .where((group) => group.isNotEmpty),
+    }.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final selected = profile.excludedCategories.toSet();
+    final result = await showDialog<Set<String>>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, updateDialog) => AlertDialog(
+          backgroundColor: const Color(0xFF18181B),
+          title: Text('Categorias excluídas · ${profile.name}'),
+          content: SizedBox(
+            width: 440,
+            height: 420,
+            child: groups.isEmpty
+                ? const Center(child: Text('Esta fonte ainda não tem categorias.'))
+                : ListView.builder(
+                    itemCount: groups.length,
+                    itemBuilder: (_, index) {
+                      final group = groups[index];
+                      return CheckboxListTile(
+                        value: selected.contains(group),
+                        title: Text(group, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        activeColor: const Color(0xFFB58BFF),
+                        onChanged: (value) => updateDialog(() {
+                          if (value == true) {
+                            selected.add(group);
+                          } else {
+                            selected.remove(group);
+                          }
+                        }),
+                      );
+                    },
+                  ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, selected), child: const Text('Salvar')),
+          ],
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    await ref.read(appStateProvider.notifier).updatePlaylistProfile(PlaylistProfile(
+      id: profile.id,
+      name: profile.name,
+      type: profile.type,
+      url: profile.url,
+      username: profile.username,
+      password: profile.password,
+      epgUrl: profile.epgUrl,
+      lastUpdatedIso: profile.lastUpdatedIso,
+      excludedCategories: result.toList()..sort(),
+    ));
+  }
+
+  /// Preferências e fontes no layout vertical da referência de conta e ajustes.
   Widget _buildAppleTvSettingsView(AppState appState) {
-    final s = appState.avSettings;
+    final settings = appState.avSettings;
     final notifier = ref.read(appStateProvider.notifier);
 
-    return Row(
-      children: [
-        // Coluna esquerda: marca d'água sutil de engrenagem + resumo
-        Expanded(
-          flex: 4,
-          child: Container(
-            color: const Color(0xFF0E0F12),
-            padding: const EdgeInsets.all(48),
-            child: const Column(
-              mainAxisAlignment: MainAxisAlignment.center,
+    Widget heading(String title, {String? subtitle}) => Padding(
+          padding: const EdgeInsets.fromLTRB(2, 20, 2, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+              if (subtitle != null) ...[
+                const SizedBox(height: 4),
+                Text(subtitle, style: const TextStyle(color: Colors.white54, fontSize: 12.5)),
+              ],
+            ],
+          ),
+        );
+
+    Widget integerChoiceRow({
+      required String title,
+      required String subtitle,
+      required int value,
+      required List<int> values,
+      required List<String> labels,
+      required ValueChanged<int> onSelected,
+    }) => Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFF111113),
+            borderRadius: BorderRadius.circular(13),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 3),
+              Text(subtitle, style: const TextStyle(color: Colors.white54, fontSize: 11.5)),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  for (var index = 0; index < values.length; index++)
+                    Expanded(
+                      child: Padding(
+                        padding: EdgeInsets.only(right: index == values.length - 1 ? 0 : 4),
+                        child: TvFocusable(
+                          borderRadius: 9,
+                          focusScale: 1.02,
+                          onActivate: () => onSelected(values[index]),
+                          builder: (_, focused) {
+                            final active = focused || value == values[index];
+                            return AnimatedContainer(
+                              duration: const Duration(milliseconds: 120),
+                              alignment: Alignment.center,
+                              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+                              decoration: BoxDecoration(
+                                color: active ? const Color(0xFFB58BFF) : Colors.black,
+                                borderRadius: BorderRadius.circular(9),
+                                border: Border.all(color: active ? const Color(0xFFB58BFF) : Colors.white10),
+                              ),
+                              child: Text(labels[index], style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: active ? const Color(0xFF160E20) : Colors.white,
+                              )),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        );
+
+    Widget sourceCard(PlaylistProfile profile) {
+      final onlySource = appState.profiles.length == 1;
+      final sourceItems = appState.items
+          .where((item) => item.sourceProfileId == profile.id ||
+              (onlySource && item.sourceProfileId == null))
+          .toList();
+      final sourceSeries = appState.seriesShows
+          .where((show) => show.sourceProfileId == profile.id ||
+              (onlySource && show.sourceProfileId == null))
+          .toList();
+      final sourceChannels = sourceItems
+          .where((item) => item.contentType == MediaContentType.live)
+          .length;
+      final sourceMovies = sourceItems
+          .where((item) => item.contentType == MediaContentType.movie)
+          .length;
+
+      Widget stat(String label, int value) => Padding(
+            padding: const EdgeInsets.only(bottom: 3),
+            child: Text('$value $label', style: const TextStyle(fontSize: 12.5, color: Colors.white70)),
+          );
+
+      return Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: const Color(0xFF09090B),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: const Color(0x33222228)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                Icon(Icons.settings_rounded, size: 170, color: Color(0x1CFFFFFF)),
-                SizedBox(height: 24),
-                Text(
-                  'Ajustes do Nexo TV',
-                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: const Color(0x332B1242),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.apps_rounded, color: Color(0xFFB58BFF)),
                 ),
-                SizedBox(height: 10),
-                Text(
-                  'Configure motor de vídeo 4K/HDR, passthrough de áudio 5.1/7.1/Atmos, armazenamento externo DVR e sincronização em nuvem.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Color(0x88FFFFFF), height: 1.45),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(profile.name, style: const TextStyle(fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 3),
+                      Text('Tipo: ${profile.type.toUpperCase()}',
+                          style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                    ],
+                  ),
+                ),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    _SourceActionButton(
+                      icon: Icons.refresh_rounded,
+                      label: 'Atualizar',
+                      onPressed: () => notifier.reloadSavedPlaylist(profile),
+                    ),
+                    _SourceActionButton(
+                      icon: Icons.tune_rounded,
+                      label: 'Gerenciar',
+                      onPressed: _showManagePlaylistsDialog,
+                    ),
+                    _SourceActionButton(
+                      icon: Icons.filter_alt_off_rounded,
+                      label: 'Exclusões',
+                      onPressed: () => _manageSourceExclusions(profile),
+                    ),
+                    if ((profile.epgUrl ?? '').trim().isNotEmpty)
+                      _SourceActionButton(
+                        icon: Icons.view_timeline_rounded,
+                        label: 'EPG',
+                        onPressed: () => notifier.loadEpgFromUrl(profile.epgUrl!.trim()),
+                      ),
+                    _SourceActionButton(
+                      icon: Icons.delete_outline_rounded,
+                      label: 'Excluir',
+                      destructive: true,
+                      onPressed: () async {
+                        final confirmed = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            backgroundColor: const Color(0xFF18181B),
+                            title: const Text('Excluir fonte?'),
+                            content: Text('A fonte “${profile.name}” será removida deste aparelho.'),
+                            actions: [
+                              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+                              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Excluir')),
+                            ],
+                          ),
+                        );
+                        if (confirmed == true && mounted) {
+                          await notifier.deletePlaylistProfile(profile.id);
+                        }
+                      },
+                    ),
+                  ],
                 ),
               ],
             ),
-          ),
+            const Divider(height: 22, color: Color(0x33222228)),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Biblioteca', style: TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 6),
+                      stat('canais', sourceChannels),
+                      stat('filmes', sourceMovies),
+                      stat('séries', sourceSeries.length),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Fonte', style: TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 6),
+                      Text(profile.lastUpdatedIso == null
+                          ? 'Ainda não atualizada'
+                          : 'Última atualização: ${profile.lastUpdatedIso}',
+                          style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                      const SizedBox(height: 4),
+                      Text(profile.epgUrl?.isNotEmpty == true ? 'EPG configurado' : 'Sem EPG configurado',
+                          style: const TextStyle(fontSize: 12, color: Colors.white54)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
-        // Coluna direita: linhas limpas estilo tvOS
-        Expanded(
-          flex: 6,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(36, 48, 48, 56),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(22, 24, 34, 56),
+      children: [
+        const Text('Ajustes', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: -0.6)),
+        const SizedBox(height: 4),
+        const Text('Conta, reprodução e fontes de mídia.', style: TextStyle(color: Colors.white54)),
+        heading('Conta e perfis'),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: const Color(0xFF111113),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0x22222228)),
+          ),
+          child: Row(
             children: [
-              _AppleSettingRow(
-                title: 'Contas e Perfis',
-                valueText: appState.activeUser.name,
-                onTap: _openProfiles,
+              CircleAvatar(
+                radius: 20,
+                backgroundColor: Color(appState.activeUser.colorValue),
+                child: Text(appState.activeUser.name.isEmpty ? 'N' : appState.activeUser.name[0].toUpperCase()),
               ),
-              _AppleSettingRow(
-                title: 'Gerenciar Listas IPTV (Adicionar / Editar / Excluir / Atualizar)',
-                valueText: '${appState.profiles.length} lista(s)',
-                onTap: _showManagePlaylistsDialog,
-              ),
-              _AppleSettingRow(
-                title: 'Atualização Automática das Listas IPTV',
-                valueText: switch (s.autoUpdateInterval) {
-                  'daily' => 'Diariamente',
-                  'weekly' => 'Semanalmente',
-                  'monthly' => 'Mensalmente',
-                  _ => 'Somente Manual',
-                },
-                onTap: () {
-                  const order = ['manual', 'daily', 'weekly', 'monthly'];
-                  final next = order[(order.indexOf(s.autoUpdateInterval) + 1) % order.length];
-                  notifier.updateAvSettings(s.copyWith(autoUpdateInterval: next));
-                },
-              ),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(6, 22, 6, 10),
-                child: Text(
-                  'ÁUDIO E VÍDEO',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.8,
-                    color: Color(0x80FFFFFF),
-                  ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(appState.activeUser.name, style: const TextStyle(fontWeight: FontWeight.w800)),
+                    Text('${appState.userProfiles.length} perfil(is)', style: const TextStyle(fontSize: 12, color: Colors.white54)),
+                  ],
                 ),
               ),
-              _AppleSettingSwitchRow(
-                title: 'Modo TV / Big Picture (tela cheia, controle prioritário e mouse disponível)',
-                value: ref.watch(consoleInputProvider).bigPictureMode,
-                onChanged: (v) async {
-                  await ref.read(consoleInputProvider.notifier).setBigPictureMode(v);
-                  await notifier.updateAvSettings(s.copyWith(bigPictureMode: v));
-                },
-              ),
-              _AppleSettingSwitchRow(
-                title: 'Gravação Automática ao Vivo (Timeshift — pausar e voltar canais)',
-                value: s.enableLiveTimeshift,
-                onChanged: (v) => notifier.updateAvSettings(s.copyWith(enableLiveTimeshift: v)),
-              ),
-              if (Platform.isWindows)
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  child: Text(
-                    'No Windows, a saída de vídeo usa a GPU e a decodificação D3D11 é automática, com fallback seguro para software quando necessário.',
-                    style: TextStyle(color: Color(0xB3FFFFFF), fontSize: 13),
-                  ),
-                )
-              else
-                _AppleSettingSwitchRow(
-                  title: 'Decodificação por Hardware (GPU 4K/HDR)',
-                  value: s.preferHardwareDecoding,
-                  onChanged: (v) => notifier.updateAvSettings(
-                    s.copyWith(preferHardwareDecoding: v),
-                  ),
-                ),
-              _AppleSettingSwitchRow(
-                title: 'HDMI / SPDIF Audio Passthrough (Atmos / DTS-HD)',
-                value: s.audioPassthrough,
-                onChanged: (v) => notifier.updateAvSettings(s.copyWith(audioPassthrough: v)),
-              ),
-              _AppleSettingSwitchRow(
-                title: 'Match Content Frame Rate (Android TV 14)',
-                value: s.matchContentFrameRate,
-                onChanged: (v) => notifier.updateAvSettings(s.copyWith(matchContentFrameRate: v)),
-              ),
-              _AppleSettingSwitchRow(
-                title: 'Dolby Vision & HDR10+',
-                value: s.enableDolbyVision,
-                onChanged: (v) => notifier.updateAvSettings(s.copyWith(enableDolbyVision: v)),
-              ),
-              _AppleSettingRow(
-                title: 'Pasta para downloads de filmes e séries',
-                valueText: s.videoDownloadDirectory.isEmpty
-                    ? (Platform.isWindows ? 'Downloads do Windows (padrão)' : 'Pasta Nexo TV (padrão)')
-                    : s.videoDownloadDirectory,
-                onTap: () async {
-                  try {
-                    final selected = await FilePicker.platform.getDirectoryPath(
-                      dialogTitle: 'Escolha a pasta para downloads do Nexo TV',
-                    );
-                    if (selected != null && selected.trim().isNotEmpty && mounted) {
-                      await notifier.updateAvSettings(
-                        s.copyWith(videoDownloadDirectory: selected.trim()),
-                      );
-                    }
-                  } catch (error) {
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Não foi possível selecionar a pasta: $error')),
-                      );
-                    }
-                  }
-                },
-              ),
-              StorageAndBackupPanel(
-                onRestored: () => ref.invalidate(appStateProvider),
+              FilledButton.tonalIcon(
+                onPressed: _openProfiles,
+                icon: const Icon(Icons.people_alt_outlined, size: 18),
+                label: const Text('Gerenciar perfis'),
               ),
             ],
           ),
         ),
+        heading('Reprodução', subtitle: 'Ajuste o comportamento de áudio e vídeo neste aparelho.'),
+        _AppleSettingSwitchRow(
+          title: 'Modo TV / Big Picture',
+          value: ref.watch(consoleInputProvider).bigPictureMode,
+          onChanged: (value) async {
+            await ref.read(consoleInputProvider.notifier).setBigPictureMode(value);
+            await notifier.updateAvSettings(settings.copyWith(bigPictureMode: value));
+          },
+        ),
+        _AppleSettingSwitchRow(
+          title: 'Timeshift — pausar e voltar TV ao vivo',
+          value: settings.enableLiveTimeshift,
+          onChanged: (value) => notifier.updateAvSettings(settings.copyWith(enableLiveTimeshift: value)),
+        ),
+        _AppleSettingRow(
+          title: 'Idioma preferido do áudio',
+          valueText: settings.preferredAudioLanguage,
+          onTap: () {
+            const options = ['Automático', 'Português (BR)', 'Inglês (Original)', 'Espanhol'];
+            final index = options.indexOf(settings.preferredAudioLanguage);
+            notifier.updateAvSettings(settings.copyWith(
+              preferredAudioLanguage: options[(index + 1) % options.length],
+            ));
+          },
+        ),
+        _AppleSettingRow(
+          title: 'Idioma preferido das legendas',
+          valueText: settings.preferredSubtitleLanguage,
+          onTap: () {
+            const options = ['Desativadas', 'Português (BR)', 'Inglês', 'Espanhol'];
+            final index = options.indexOf(settings.preferredSubtitleLanguage);
+            notifier.updateAvSettings(settings.copyWith(
+              preferredSubtitleLanguage: options[(index + 1) % options.length],
+            ));
+          },
+        ),
+        Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(color: const Color(0xFF111113), borderRadius: BorderRadius.circular(13)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Esportes favoritos', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 3),
+              const Text('Personalize os canais exibidos na Central esportiva.', style: TextStyle(color: Colors.white54, fontSize: 11.5)),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final sport in const ['Futebol', 'Lutas', 'Basquete', 'Automobilismo'])
+                    TvFocusable(
+                      borderRadius: 18,
+                      onActivate: () {
+                        final selected = [...settings.preferredSports];
+                        if (selected.contains(sport)) {
+                          selected.remove(sport);
+                        } else {
+                          selected.add(sport);
+                        }
+                        notifier.updateAvSettings(settings.copyWith(preferredSports: selected));
+                      },
+                      builder: (_, focused) {
+                        final selected = settings.preferredSports.contains(sport);
+                        return AnimatedContainer(
+                          duration: const Duration(milliseconds: 120),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                          decoration: BoxDecoration(
+                            color: selected || focused ? const Color(0xFFB58BFF) : Colors.black,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(color: selected || focused ? const Color(0xFFB58BFF) : Colors.white12),
+                          ),
+                          child: Text(sport, style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: selected || focused ? const Color(0xFF160E20) : Colors.white,
+                          )),
+                        );
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        integerChoiceRow(
+          title: 'Buffer da TV ao vivo',
+          subtitle: 'Buffer maior reduz interrupções; menor agiliza a troca de canal.',
+          value: settings.bufferDurationMs,
+          values: const [4000, 8000, 16000],
+          labels: const ['Baixo', 'Equilibrado', 'Alto'],
+          onSelected: (value) => notifier.updateAvSettings(settings.copyWith(bufferDurationMs: value)),
+        ),
+        if (Platform.isWindows)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(12, 0, 12, 10),
+            child: Text('No Windows, a decodificação usa a GPU quando suportada e mantém fallback seguro.',
+                style: TextStyle(color: Colors.white54, fontSize: 12)),
+          )
+        else
+          _AppleSettingSwitchRow(
+            title: 'Decodificação por hardware',
+            value: settings.preferHardwareDecoding,
+            onChanged: (value) => notifier.updateAvSettings(settings.copyWith(preferHardwareDecoding: value)),
+          ),
+        _AppleSettingSwitchRow(
+          title: 'Áudio HDMI / SPDIF passthrough',
+          value: settings.audioPassthrough,
+          onChanged: (value) => notifier.updateAvSettings(settings.copyWith(audioPassthrough: value)),
+        ),
+        _AppleSettingSwitchRow(
+          title: 'Ajustar taxa de quadros ao conteúdo',
+          value: settings.matchContentFrameRate,
+          onChanged: (value) => notifier.updateAvSettings(settings.copyWith(matchContentFrameRate: value)),
+        ),
+        _AppleSettingSwitchRow(
+          title: 'Dolby Vision e HDR10+',
+          value: settings.enableDolbyVision,
+          onChanged: (value) => notifier.updateAvSettings(settings.copyWith(enableDolbyVision: value)),
+        ),
+        integerChoiceRow(
+          title: 'Margem antes da gravação',
+          subtitle: 'Inicie a gravação antes do horário previsto para proteger o começo do programa.',
+          value: settings.recordingStartMarginMinutes,
+          values: const [0, 1, 2, 3, 5, 10],
+          labels: const ['0m', '1m', '2m', '3m', '5m', '10m'],
+          onSelected: (value) => notifier.updateAvSettings(settings.copyWith(recordingStartMarginMinutes: value)),
+        ),
+        integerChoiceRow(
+          title: 'Margem após a gravação',
+          subtitle: 'Estenda o fim da gravação para cobrir atrasos da programação.',
+          value: settings.recordingEndMarginMinutes,
+          values: const [0, 1, 2, 3, 5, 10, 15, 30],
+          labels: const ['0m', '1m', '2m', '3m', '5m', '10m', '15m', '30m'],
+          onSelected: (value) => notifier.updateAvSettings(settings.copyWith(recordingEndMarginMinutes: value)),
+        ),
+        _AppleSettingRow(
+          title: 'Pasta de downloads',
+          valueText: settings.videoDownloadDirectory.isEmpty
+              ? (Platform.isWindows ? 'Downloads do Windows (padrão)' : 'Pasta do app (padrão)')
+              : settings.videoDownloadDirectory,
+          onTap: () async {
+            try {
+              final selected = await FilePicker.platform.getDirectoryPath(
+                dialogTitle: 'Escolha a pasta para downloads',
+              );
+              if (selected != null && selected.trim().isNotEmpty && mounted) {
+                await notifier.updateAvSettings(settings.copyWith(videoDownloadDirectory: selected.trim()));
+              }
+            } catch (error) {
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Não foi possível selecionar a pasta: $error')),
+                );
+              }
+            }
+          },
+        ),
+        heading('Fontes de mídia', subtitle: 'Gerencie playlists IPTV e dados de programação.'),
+        _AppleSettingRow(
+          title: 'Intervalo de atualização das listas',
+          valueText: switch (settings.autoUpdateInterval) {
+            'daily' => 'Diariamente',
+            'weekly' => 'Semanalmente',
+            'monthly' => 'Mensalmente',
+            _ => 'Somente manual',
+          },
+          onTap: () {
+            const intervals = ['manual', 'daily', 'weekly', 'monthly'];
+            final currentIndex = intervals.indexOf(settings.autoUpdateInterval);
+            final next = intervals[(currentIndex + 1) % intervals.length];
+            notifier.updateAvSettings(settings.copyWith(autoUpdateInterval: next));
+          },
+        ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: FilledButton.icon(
+            onPressed: _showAddSourceDialog,
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('Adicionar fonte'),
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (appState.profiles.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 18),
+            child: Text('Nenhuma fonte adicionada.', style: TextStyle(color: Colors.white54)),
+          )
+        else
+          for (final profile in appState.profiles) sourceCard(profile),
+        heading('Armazenamento e backup'),
+        StorageAndBackupPanel(onRestored: () => ref.invalidate(appStateProvider)),
       ],
     );
   }
+
+}
+
+class _FavoriteOverlayButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onActivate;
+
+  const _FavoriteOverlayButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onActivate,
+  });
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(left: 5),
+        child: Tooltip(
+          message: tooltip,
+          child: TvFocusable(
+            borderRadius: 99,
+            focusScale: 1.12,
+            onActivate: onActivate,
+            builder: (_, focused) => GestureDetector(
+              onTap: onActivate,
+              child: Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: focused ? Colors.white : Colors.black.withOpacity(0.72),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: focused ? Colors.white : Colors.white38),
+                ),
+                child: Icon(icon, size: 16, color: focused ? Colors.black : Colors.white),
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+class _SourceActionButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onPressed;
+  final bool destructive;
+
+  const _SourceActionButton({
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+    this.destructive = false,
+  });
+
+  @override
+  Widget build(BuildContext context) => TvFocusable(
+        borderRadius: 9,
+        focusScale: 1.04,
+        onActivate: onPressed,
+        builder: (_, focused) => GestureDetector(
+          onTap: onPressed,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: focused ? Colors.white : Colors.transparent,
+              border: Border.all(color: focused ? Colors.white : const Color(0x33222228)),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 15, color: focused
+                    ? const Color(0xFF111114)
+                    : (destructive ? const Color(0xFFFF5C5C) : Colors.white70)),
+                const SizedBox(width: 5),
+                Text(label, style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: focused ? const Color(0xFF111114) : Colors.white,
+                )),
+              ],
+            ),
+          ),
+        ),
+      );
 }
 
 class _ShelfHeader extends StatelessWidget {

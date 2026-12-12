@@ -216,6 +216,7 @@ class PlaylistProfile {
   final String? password;
   final String? epgUrl;
   final String? lastUpdatedIso;
+  final List<String> excludedCategories;
 
   const PlaylistProfile({
     required this.id,
@@ -226,6 +227,7 @@ class PlaylistProfile {
     this.password,
     this.epgUrl,
     this.lastUpdatedIso,
+    this.excludedCategories = const [],
   });
 
   Map<String, dynamic> toJson() => {
@@ -237,6 +239,7 @@ class PlaylistProfile {
         'password': password,
         'epgUrl': epgUrl,
         'lastUpdatedIso': lastUpdatedIso,
+        'excludedCategories': excludedCategories,
       };
 
   factory PlaylistProfile.fromJson(Map<String, dynamic> json) => PlaylistProfile(
@@ -248,6 +251,7 @@ class PlaylistProfile {
         password: json['password'] as String?,
         epgUrl: json['epgUrl'] as String?,
         lastUpdatedIso: json['lastUpdatedIso'] as String?,
+        excludedCategories: (json['excludedCategories'] as List?)?.cast<String>() ?? const [],
       );
 }
 
@@ -336,6 +340,11 @@ class PlayerAudioVideoSettings {
   final bool useLibmpvFallbackOnAndroid;
   final int bufferDurationMs;
   final bool enableLiveTimeshift; // Gravação automática em buffer para pausar/voltar TV ao vivo
+  final int recordingStartMarginMinutes;
+  final int recordingEndMarginMinutes;
+  final String preferredAudioLanguage;
+  final String preferredSubtitleLanguage;
+  final List<String> preferredSports;
   final String autoUpdateInterval; // 'manual', 'daily', 'weekly', 'monthly'
   final bool bigPictureMode; // Tela cheia, controle remoto prioritário e mouse utilizável
   final String videoDownloadDirectory;
@@ -349,6 +358,11 @@ class PlayerAudioVideoSettings {
     this.useLibmpvFallbackOnAndroid = false,
     this.bufferDurationMs = 8000,
     this.enableLiveTimeshift = true,
+    this.recordingStartMarginMinutes = 1,
+    this.recordingEndMarginMinutes = 2,
+    this.preferredAudioLanguage = 'Automático',
+    this.preferredSubtitleLanguage = 'Desativadas',
+    this.preferredSports = const ['Futebol', 'Lutas', 'Basquete', 'Automobilismo'],
     this.autoUpdateInterval = 'manual',
     this.bigPictureMode = false,
     this.videoDownloadDirectory = '',
@@ -363,6 +377,11 @@ class PlayerAudioVideoSettings {
     bool? useLibmpvFallbackOnAndroid,
     int? bufferDurationMs,
     bool? enableLiveTimeshift,
+    int? recordingStartMarginMinutes,
+    int? recordingEndMarginMinutes,
+    String? preferredAudioLanguage,
+    String? preferredSubtitleLanguage,
+    List<String>? preferredSports,
     String? autoUpdateInterval,
     bool? bigPictureMode,
     String? videoDownloadDirectory,
@@ -379,6 +398,11 @@ class PlayerAudioVideoSettings {
             useLibmpvFallbackOnAndroid ?? this.useLibmpvFallbackOnAndroid,
         bufferDurationMs: bufferDurationMs ?? this.bufferDurationMs,
         enableLiveTimeshift: enableLiveTimeshift ?? this.enableLiveTimeshift,
+        recordingStartMarginMinutes: recordingStartMarginMinutes ?? this.recordingStartMarginMinutes,
+        recordingEndMarginMinutes: recordingEndMarginMinutes ?? this.recordingEndMarginMinutes,
+        preferredAudioLanguage: preferredAudioLanguage ?? this.preferredAudioLanguage,
+        preferredSubtitleLanguage: preferredSubtitleLanguage ?? this.preferredSubtitleLanguage,
+        preferredSports: preferredSports ?? this.preferredSports,
         autoUpdateInterval: autoUpdateInterval ?? this.autoUpdateInterval,
         bigPictureMode: bigPictureMode ?? this.bigPictureMode,
         videoDownloadDirectory: videoDownloadDirectory ?? this.videoDownloadDirectory,
@@ -393,6 +417,11 @@ class PlayerAudioVideoSettings {
         'useLibmpvFallbackOnAndroid': useLibmpvFallbackOnAndroid,
         'bufferDurationMs': bufferDurationMs,
         'enableLiveTimeshift': enableLiveTimeshift,
+        'recordingStartMarginMinutes': recordingStartMarginMinutes,
+        'recordingEndMarginMinutes': recordingEndMarginMinutes,
+        'preferredAudioLanguage': preferredAudioLanguage,
+        'preferredSubtitleLanguage': preferredSubtitleLanguage,
+        'preferredSports': preferredSports,
         'autoUpdateInterval': autoUpdateInterval,
         'bigPictureMode': bigPictureMode,
         'videoDownloadDirectory': videoDownloadDirectory,
@@ -409,6 +438,12 @@ class PlayerAudioVideoSettings {
             json['useLibmpvFallbackOnAndroid'] as bool? ?? false,
         bufferDurationMs: json['bufferDurationMs'] as int? ?? 8000,
         enableLiveTimeshift: json['enableLiveTimeshift'] as bool? ?? true,
+        recordingStartMarginMinutes: json['recordingStartMarginMinutes'] as int? ?? 1,
+        recordingEndMarginMinutes: json['recordingEndMarginMinutes'] as int? ?? 2,
+        preferredAudioLanguage: json['preferredAudioLanguage'] as String? ?? 'Automático',
+        preferredSubtitleLanguage: json['preferredSubtitleLanguage'] as String? ?? 'Desativadas',
+        preferredSports: (json['preferredSports'] as List?)?.cast<String>() ??
+            const ['Futebol', 'Lutas', 'Basquete', 'Automobilismo'],
         autoUpdateInterval: json['autoUpdateInterval'] as String? ?? 'manual',
         bigPictureMode: json['bigPictureMode'] as bool? ?? false,
         videoDownloadDirectory: json['videoDownloadDirectory'] as String? ?? '',

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/iptv_models.dart';
 import '../../core/storage/playlist_repository.dart';
 import '../../core/theme/apple_tv_theme.dart';
+import '../widgets/apple_tv_focus_card.dart';
 import '../widgets/cast_carousel.dart';
 import '../widgets/tv_focusable.dart';
 import 'cinema_player_screen.dart';
@@ -143,6 +144,37 @@ class _MovieDetailScreenState extends ConsumerState<MovieDetailScreen> {
     final isFav = appState.activeUser.favoriteIds.contains(_selectedVariant.id);
     final progress = appState.activeUser.watchHistory[_selectedVariant.id];
     final bgUrl = _selectedVariant.backdropUrl ?? _selectedVariant.logoUrl;
+    final variantIds = variants.map((item) => item.id).toSet();
+    final similarTitles = appState.visibleItems
+        .where((item) =>
+            item.contentType == MediaContentType.movie &&
+            !variantIds.contains(item.id) &&
+            item.groupTitle.trim().toLowerCase() ==
+                _selectedVariant.groupTitle.trim().toLowerCase())
+        .toList()
+      ..sort((a, b) {
+        final ratingOrder = b.rating.compareTo(a.rating);
+        return ratingOrder != 0
+            ? ratingOrder
+            : b.addedTimestamp.compareTo(a.addedTimestamp);
+      });
+    final selectedCredits = {
+      ..._selectedVariant.castNames.map((name) => name.trim().toLowerCase()),
+      if (_selectedVariant.director?.trim().isNotEmpty == true)
+        _selectedVariant.director!.trim().toLowerCase(),
+    };
+    final recommendations = appState.visibleItems
+        .where((item) =>
+            item.contentType == MediaContentType.movie &&
+            !variantIds.contains(item.id) &&
+            !similarTitles.any((similar) => similar.id == item.id) &&
+            selectedCredits.isNotEmpty &&
+            (item.director?.trim().isNotEmpty == true &&
+                selectedCredits.contains(item.director!.trim().toLowerCase()) ||
+                item.castNames.any((name) =>
+                    selectedCredits.contains(name.trim().toLowerCase()))))
+        .toList()
+      ..sort((a, b) => b.rating.compareTo(a.rating));
 
     return CallbackShortcuts(
       bindings: {
@@ -314,6 +346,30 @@ class _MovieDetailScreenState extends ConsumerState<MovieDetailScreen> {
                                   ],
                                 ),
                               ),
+                              if (_selectedVariant.director?.trim().isNotEmpty == true) ...[
+                                const SizedBox(height: 14),
+                                Text.rich(
+                                  TextSpan(
+                                    children: [
+                                      const TextSpan(
+                                        text: 'Diretor: ',
+                                        style: TextStyle(
+                                          color: Colors.white60,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      TextSpan(
+                                        text: _selectedVariant.director!.trim(),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  style: const TextStyle(fontSize: 13),
+                                ),
+                              ],
                               if (progress != null && (progress.isResumable || progress.isCompleted)) ...[
                                 const SizedBox(height: 16),
                                 Container(
@@ -562,6 +618,68 @@ class _MovieDetailScreenState extends ConsumerState<MovieDetailScreen> {
                     if (_selectedVariant.castNames.isNotEmpty) ...[
                       const SizedBox(height: 36),
                       CastCarousel(castNames: _selectedVariant.castNames),
+                    ],
+                    if (similarTitles.isNotEmpty) ...[
+                      const SizedBox(height: 36),
+                      const Text(
+                        'Títulos parecidos',
+                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        height: 248,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: similarTitles.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 16),
+                          itemBuilder: (_, index) {
+                            final item = similarTitles[index];
+                            return AppleTvFocusCard(
+                              item: item,
+                              width: 148,
+                              height: 218,
+                              isPortraitPoster: true,
+                              isFavorite: appState.activeUser.favoriteIds.contains(item.id),
+                              onSelect: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => MovieDetailScreen(movie: item),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                    if (recommendations.isNotEmpty) ...[
+                      const SizedBox(height: 28),
+                      const Text(
+                        'Recomendações',
+                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        height: 248,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: recommendations.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 16),
+                          itemBuilder: (_, index) {
+                            final item = recommendations[index];
+                            return AppleTvFocusCard(
+                              item: item,
+                              width: 148,
+                              height: 218,
+                              isPortraitPoster: true,
+                              isFavorite: appState.activeUser.favoriteIds.contains(item.id),
+                              onSelect: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => MovieDetailScreen(movie: item),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
                     ],
                   ],
                 ),

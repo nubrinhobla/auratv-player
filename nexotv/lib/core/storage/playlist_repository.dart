@@ -51,15 +51,19 @@ class AppState {
       );
 
   /// Aplica filtro parental automaticamente quando o perfil ativo é Kids.
-  List<IptvItem> get visibleItems {
-    if (!activeUser.isKids) return items;
-    return items.where((item) => !_isRestrictedForKids(item.title, item.groupTitle)).toList();
-  }
+  List<IptvItem> get visibleItems => items.where((item) {
+        if (activeUser.isKids && _isRestrictedForKids(item.title, item.groupTitle)) return false;
+        final sourceId = item.sourceProfileId ?? (profiles.length == 1 ? profiles.first.id : null);
+        final source = profiles.where((profile) => profile.id == sourceId).firstOrNull;
+        return source == null || !source.excludedCategories.contains(item.groupTitle);
+      }).toList();
 
-  List<SeriesShow> get visibleSeries {
-    if (!activeUser.isKids) return seriesShows;
-    return seriesShows.where((s) => !_isRestrictedForKids(s.title, s.groupTitle)).toList();
-  }
+  List<SeriesShow> get visibleSeries => seriesShows.where((show) {
+        if (activeUser.isKids && _isRestrictedForKids(show.title, show.groupTitle)) return false;
+        final sourceId = show.sourceProfileId ?? (profiles.length == 1 ? profiles.first.id : null);
+        final source = profiles.where((profile) => profile.id == sourceId).firstOrNull;
+        return source == null || !source.excludedCategories.contains(show.groupTitle);
+      }).toList();
 
   List<IptvItem> get favoriteItems {
     final favs = activeUser.favoriteIds.toSet();
@@ -336,6 +340,9 @@ class AppStateNotifier extends StateNotifier<AppState> {
       password: incoming.password,
       epgUrl: incoming.epgUrl,
       lastUpdatedIso: DateTime.now().toIso8601String(),
+      excludedCategories: idx >= 0
+          ? existing[idx].excludedCategories
+          : incoming.excludedCategories,
     );
     final out = <PlaylistProfile>[];
     final seen = <String>{};
@@ -624,6 +631,42 @@ class AppStateNotifier extends StateNotifier<AppState> {
       favs.insert(0, itemId);
     }
     await _updateActiveUser(current.copyWith(favoriteIds: favs));
+  }
+
+  Future<void> createFavoriteCollection(String rawName) async {
+    final name = rawName.trim();
+    if (name.isEmpty || const {'todos', 'filmes', 'séries'}.contains(name.toLowerCase())) return;
+    final current = state.activeUser;
+    if (current.favoriteCollections.keys.any(
+      (existing) => existing.toLowerCase() == name.toLowerCase(),
+    )) return;
+    final collections = Map<String, List<String>>.from(current.favoriteCollections)
+      ..[name] = <String>[];
+    await _updateActiveUser(current.copyWith(favoriteCollections: collections));
+  }
+
+  Future<void> deleteFavoriteCollection(String name) async {
+    final current = state.activeUser;
+    final collections = Map<String, List<String>>.from(current.favoriteCollections)
+      ..remove(name);
+    await _updateActiveUser(current.copyWith(favoriteCollections: collections));
+  }
+
+  Future<void> setFavoriteCollectionMembership({
+    required String collection,
+    required String itemId,
+    required bool included,
+  }) async {
+    final current = state.activeUser;
+    final collections = Map<String, List<String>>.from(current.favoriteCollections);
+    final ids = [...(collections[collection] ?? const <String>[])];
+    if (included && !ids.contains(itemId)) {
+      ids.add(itemId);
+    } else if (!included) {
+      ids.remove(itemId);
+    }
+    collections[collection] = ids;
+    await _updateActiveUser(current.copyWith(favoriteCollections: collections));
   }
 
   Future<void> recordWatchProgress({

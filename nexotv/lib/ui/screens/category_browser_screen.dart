@@ -10,13 +10,19 @@ import '../../core/input/spatial_focus_helper.dart';
 import '../widgets/tv_focusable.dart';
 
 enum _CatalogSortMode {
-  addedDesc('Mais novos primeiro'),
-  addedAsc('Mais antigos primeiro'),
-  alphaAsc('Alfabética (A → Z)'),
-  alphaDesc('Alfabética (Z → A)');
+  addedDesc('Adicionados recentemente'),
+  addedAsc('Adicionados há mais tempo'),
+  releaseDesc('Lançamentos mais recentes'),
+  releaseAsc('Lançamentos mais antigos'),
+  alphaAsc('Nome (A–Z)');
 
   final String label;
   const _CatalogSortMode(this.label);
+}
+
+int _yearIn(String? value) {
+  final match = RegExp(r'\b(?:19|20)\d{2}\b').firstMatch(value ?? '');
+  return int.tryParse(match?.group(0) ?? '') ?? 0;
 }
 
 class _CategoryGroupEntry {
@@ -71,6 +77,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
   String _selectedGroupKey = _kAll;
   String _searchText = '';
   _CatalogSortMode _sortMode = _CatalogSortMode.addedDesc;
+  bool _listLayout = false;
   final TextEditingController _searchCtrl = TextEditingController();
 
   final FocusNode _activeGroupFocusNode = FocusNode(debugLabel: 'cat_active_group');
@@ -142,10 +149,18 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
         copy.sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
       case _CatalogSortMode.addedAsc:
         copy.sort((a, b) => a.addedTimestamp.compareTo(b.addedTimestamp));
+      case _CatalogSortMode.releaseDesc:
+        copy.sort((a, b) {
+          final yearOrder = _yearIn(a.title).compareTo(_yearIn(b.title));
+          return yearOrder != 0 ? -yearOrder : b.addedTimestamp.compareTo(a.addedTimestamp);
+        });
+      case _CatalogSortMode.releaseAsc:
+        copy.sort((a, b) {
+          final yearOrder = _yearIn(a.title).compareTo(_yearIn(b.title));
+          return yearOrder != 0 ? yearOrder : a.addedTimestamp.compareTo(b.addedTimestamp);
+        });
       case _CatalogSortMode.alphaAsc:
         copy.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
-      case _CatalogSortMode.alphaDesc:
-        copy.sort((a, b) => b.title.toLowerCase().compareTo(a.title.toLowerCase()));
     }
     return copy;
   }
@@ -157,10 +172,18 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
         copy.sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
       case _CatalogSortMode.addedAsc:
         copy.sort((a, b) => a.addedTimestamp.compareTo(b.addedTimestamp));
+      case _CatalogSortMode.releaseDesc:
+        copy.sort((a, b) {
+          final yearOrder = _yearIn(a.year ?? a.title).compareTo(_yearIn(b.year ?? b.title));
+          return yearOrder != 0 ? -yearOrder : b.addedTimestamp.compareTo(a.addedTimestamp);
+        });
+      case _CatalogSortMode.releaseAsc:
+        copy.sort((a, b) {
+          final yearOrder = _yearIn(a.year ?? a.title).compareTo(_yearIn(b.year ?? b.title));
+          return yearOrder != 0 ? yearOrder : a.addedTimestamp.compareTo(b.addedTimestamp);
+        });
       case _CatalogSortMode.alphaAsc:
         copy.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
-      case _CatalogSortMode.alphaDesc:
-        copy.sort((a, b) => b.title.toLowerCase().compareTo(a.title.toLowerCase()));
     }
     return copy;
   }
@@ -453,6 +476,30 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                             final usable = (box.maxWidth - padH).clamp(220.0, 4000.0);
                             final cols = ((usable + spacing) / (maxExtent + spacing)).ceil().clamp(1, 12);
 
+                            if (_listLayout) {
+                              return ListView.separated(
+                                padding: const EdgeInsets.fromLTRB(28, 8, 36, 48),
+                                itemCount: activeList.length,
+                                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                                itemBuilder: (_, idx) {
+                                  final item = activeList[idx];
+                                  final itemProgress = hist[item.id];
+                                  return _buildCatalogListTile(
+                                    title: item.title,
+                                    subtitle: item.groupTitle,
+                                    imageUrl: item.backdropUrl ?? item.logoUrl,
+                                    progress: itemProgress == null
+                                        ? null
+                                        : itemProgress.isCompleted ? 1.0 : itemProgress.ratio,
+                                    autofocus: idx == 0,
+                                    onMoveLeft: _focusActiveGroup,
+                                    onMoveUp: idx == 0 ? () => _searchFocusNode.requestFocus() : null,
+                                    onSelect: () => widget.onSelectItem(item),
+                                  );
+                                },
+                              );
+                            }
+
                             return GridView.builder(
                               padding: const EdgeInsets.fromLTRB(28, 8, 36, 48),
                               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -654,6 +701,30 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                           const spacing = 20.0;
                           final usable = (box.maxWidth - padH).clamp(220.0, 4000.0);
                           final cols = ((usable + spacing) / (168.0 + spacing)).ceil().clamp(1, 12);
+
+                          if (_listLayout) {
+                            return ListView.separated(
+                              padding: const EdgeInsets.fromLTRB(28, 8, 36, 48),
+                              itemCount: activeList.length,
+                              separatorBuilder: (_, __) => const SizedBox(height: 10),
+                              itemBuilder: (_, idx) {
+                                final show = activeList[idx];
+                                final latestProg = appState.latestProgressForSeries(show);
+                                return _buildCatalogListTile(
+                                  title: show.title,
+                                  subtitle: '${show.year == null || show.year!.isEmpty ? '' : '${show.year} • '}${show.groupTitle}',
+                                  imageUrl: show.backdropUrl ?? show.posterUrl,
+                                  progress: latestProg == null
+                                      ? null
+                                      : latestProg.isCompleted ? 1.0 : latestProg.ratio,
+                                  autofocus: idx == 0,
+                                  onMoveLeft: _focusActiveGroup,
+                                  onMoveUp: idx == 0 ? () => _searchFocusNode.requestFocus() : null,
+                                  onSelect: () => widget.onSelectSeries(show),
+                                );
+                              },
+                            );
+                          }
 
                           return GridView.builder(
                             padding: const EdgeInsets.fromLTRB(28, 8, 36, 48),
@@ -861,6 +932,125 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
     );
   }
 
+  Widget _buildCatalogListTile({
+    required String title,
+    required String subtitle,
+    required String? imageUrl,
+    required VoidCallback onSelect,
+    required VoidCallback? onMoveLeft,
+    required VoidCallback? onMoveUp,
+    required bool autofocus,
+    double? progress,
+  }) {
+    return TvFocusable(
+      autofocus: autofocus,
+      borderRadius: 14,
+      focusScale: 1.01,
+      onActivate: onSelect,
+      onMoveLeft: onMoveLeft,
+      onMoveUp: onMoveUp,
+      builder: (_, focused) => AnimatedContainer(
+        duration: const Duration(milliseconds: 130),
+        height: 96,
+        padding: const EdgeInsets.all(9),
+        decoration: BoxDecoration(
+          color: focused ? const Color(0xFF28222F) : const Color(0xFF141416),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: focused ? Colors.white : const Color(0x25FFFFFF),
+            width: focused ? 2 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(9),
+              child: SizedBox(
+                width: 124,
+                height: 76,
+                child: imageUrl != null && imageUrl.isNotEmpty
+                    ? Image.network(
+                        imageUrl,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const ColoredBox(
+                          color: Color(0xFF24232A),
+                          child: Icon(Icons.movie_outlined, color: Colors.white38),
+                        ),
+                      )
+                    : const ColoredBox(
+                        color: Color(0xFF24232A),
+                        child: Icon(Icons.movie_outlined, color: Colors.white38),
+                      ),
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 5),
+                  Text(subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, color: Colors.white60)),
+                  if (progress != null && progress > 0) ...[
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(99),
+                      child: LinearProgressIndicator(
+                        value: progress.clamp(0.0, 1.0).toDouble(),
+                        minHeight: 3,
+                        backgroundColor: Colors.white12,
+                        valueColor: const AlwaysStoppedAnimation(AppleTvColors.atmosPurple),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Icon(Icons.chevron_right_rounded,
+                color: focused ? Colors.white : Colors.white38, size: 22),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLayoutButton({required bool listMode}) {
+    final selected = _listLayout == listMode;
+    return TvFocusable(
+      borderRadius: 10,
+      focusScale: 1.06,
+      onActivate: () => setState(() => _listLayout = listMode),
+      builder: (_, focused) => AnimatedContainer(
+        duration: const Duration(milliseconds: 130),
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          color: focused || selected
+              ? const Color(0xFF30233F)
+              : const Color(0x1EFFFFFF),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: focused ? Colors.white : (selected ? AppleTvColors.atmosPurple : const Color(0x26FFFFFF)),
+            width: selected || focused ? 1.5 : 1,
+          ),
+        ),
+        child: Icon(
+          listMode ? Icons.view_list_rounded : Icons.grid_view_rounded,
+          size: 18,
+          color: focused || selected ? AppleTvColors.atmosPurple : Colors.white70,
+        ),
+      ),
+    );
+  }
+
   Widget _buildRightHeader({
     required String title,
     required String countText,
@@ -906,7 +1096,10 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
             ),
           ),
           if (widget.contentType != MediaContentType.live) ...[
-            const SizedBox(width: 12),
+            _buildLayoutButton(listMode: false),
+            const SizedBox(width: 6),
+            _buildLayoutButton(listMode: true),
+            const SizedBox(width: 10),
             TvFocusable(
               borderRadius: 12,
               focusScale: 1.04,

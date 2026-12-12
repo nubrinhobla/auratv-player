@@ -119,6 +119,7 @@ class UserProfile {
   final bool isKids;
   final String? pinCode; // PIN opcional de 4 dígitos
   final List<String> favoriteIds;
+  final Map<String, List<String>> favoriteCollections;
   final Map<String, WatchProgress> watchHistory;
 
   const UserProfile({
@@ -128,6 +129,7 @@ class UserProfile {
     this.isKids = false,
     this.pinCode,
     this.favoriteIds = const [],
+    this.favoriteCollections = const {},
     this.watchHistory = const {},
   });
 
@@ -139,6 +141,7 @@ class UserProfile {
     bool? isKids,
     String? pinCode,
     List<String>? favoriteIds,
+    Map<String, List<String>>? favoriteCollections,
     Map<String, WatchProgress>? watchHistory,
   }) =>
       UserProfile(
@@ -148,6 +151,7 @@ class UserProfile {
         isKids: isKids ?? this.isKids,
         pinCode: pinCode ?? this.pinCode,
         favoriteIds: favoriteIds ?? this.favoriteIds,
+        favoriteCollections: favoriteCollections ?? this.favoriteCollections,
         watchHistory: watchHistory ?? this.watchHistory,
       );
 
@@ -158,6 +162,7 @@ class UserProfile {
         'isKids': isKids,
         'pinCode': pinCode,
         'favoriteIds': favoriteIds,
+        'favoriteCollections': favoriteCollections,
         'watchHistory': watchHistory.map((k, v) => MapEntry(k, v.toJson())),
       };
 
@@ -176,6 +181,13 @@ class UserProfile {
       isKids: json['isKids'] == true,
       pinCode: json['pinCode'] as String?,
       favoriteIds: (json['favoriteIds'] as List?)?.cast<String>() ?? const [],
+      favoriteCollections: (json['favoriteCollections'] as Map?)?.map(
+            (key, value) => MapEntry(
+              '$key',
+              (value as List?)?.cast<String>() ?? const <String>[],
+            ),
+          ) ??
+          const {},
       watchHistory: hist,
     );
   }

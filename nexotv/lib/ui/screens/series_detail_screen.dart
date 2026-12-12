@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/download/download_manager.dart';
+import '../../core/download/video_download_service.dart';
 import '../../core/models/iptv_models.dart';
 import '../../core/models/user_profile_models.dart';
 import '../../core/storage/playlist_repository.dart';
@@ -122,6 +124,46 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _downloadEpisodes(Iterable<SeriesEpisode> episodes) async {
+    final episodeList = episodes.toList();
+    if (episodeList.isEmpty) return;
+    try {
+      final settings = ref.read(appStateProvider).avSettings;
+      final directory = await VideoDownloadService.resolveDirectory(
+        settings.videoDownloadDirectory,
+      );
+      final manager = ref.read(downloadManagerProvider.notifier);
+      for (final episode in episodeList) {
+        await manager.enqueue(
+          episode.toPlayableItem(
+            _show.title,
+            _show.groupTitle,
+            seriesId: _show.id,
+            seriesPosterUrl: _show.posterUrl ?? _show.backdropUrl,
+          ),
+          directory: directory.path,
+        );
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              episodeList.length == 1
+                  ? 'Episódio adicionado à fila de downloads.'
+                  : '${episodeList.length} episódios adicionados à fila de downloads.',
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Não foi possível iniciar o download: $error')),
+        );
+      }
+    }
   }
 
   /// Resolve qual episódio deve aparecer no botão principal (Retomar, Próximo ou T1 E1).
@@ -597,42 +639,65 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(44, 4, 44, 16),
-                  child: Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (int i = 0; i < seasons.length; i++)
-                        TvFocusable(
-                          borderRadius: 12,
-                          focusScale: 1.05,
-                          onActivate: () => setState(() => _selectedSeasonIdx = i),
-                          builder: (_, focused) {
-                            final active = i == _selectedSeasonIdx || focused;
-                            return AnimatedContainer(
-                              duration: const Duration(milliseconds: 140),
-                              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
-                              decoration: BoxDecoration(
-                                color: active
-                                    ? const Color(0xFFF5F5F7)
-                                    : AppleTvColors.elevatedCard,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: active ? Colors.white : AppleTvColors.glassBorder,
-                                ),
-                              ),
-                              child: Text(
-                                '${seasons[i].title} (${seasons[i].episodes.length})',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                  color: active
-                                      ? const Color(0xFF111114)
-                                      : AppleTvColors.textSecondary,
-                                ),
-                              ),
-                            );
-                          },
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          for (int i = 0; i < seasons.length; i++)
+                            TvFocusable(
+                              borderRadius: 12,
+                              focusScale: 1.05,
+                              onActivate: () => setState(() => _selectedSeasonIdx = i),
+                              builder: (_, focused) {
+                                final active = i == _selectedSeasonIdx || focused;
+                                return AnimatedContainer(
+                                  duration: const Duration(milliseconds: 140),
+                                  padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
+                                  decoration: BoxDecoration(
+                                    color: active
+                                        ? const Color(0xFFF5F5F7)
+                                        : AppleTvColors.elevatedCard,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: active ? Colors.white : AppleTvColors.glassBorder,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '${seasons[i].title} (${seasons[i].episodes.length})',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: active
+                                          ? const Color(0xFF111114)
+                                          : AppleTvColors.textSecondary,
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: activeSeason == null
+                            ? null
+                            : () => _downloadEpisodes(activeSeason.episodes),
+                        icon: const Icon(Icons.download_for_offline_outlined, size: 18),
+                        label: Text(
+                          activeSeason == null
+                              ? 'Baixar temporada completa'
+                              : 'Baixar temporada completa • ${activeSeason.episodes.length} episódios',
                         ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Colors.white30),
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -653,6 +718,7 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                           fallbackThumbUrl: _show.backdropUrl ?? _show.posterUrl,
                           fallbackSynopsis: _show.synopsis,
                           onTap: () => _playEpisode(activeSeason, idx),
+                          onDownload: () => _downloadEpisodes([ep]),
                         ),
                       );
                     },
@@ -684,10 +750,12 @@ class _EpisodeListTile extends StatelessWidget {
   final String? fallbackThumbUrl;
   final String? fallbackSynopsis;
   final VoidCallback onTap;
+  final VoidCallback onDownload;
 
   const _EpisodeListTile({
     required this.episode,
     required this.onTap,
+    required this.onDownload,
     this.progress,
     this.fallbackThumbUrl,
     this.fallbackSynopsis,
@@ -918,6 +986,27 @@ class _EpisodeListTile extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
+            TvFocusable(
+              borderRadius: 10,
+              focusScale: 1.08,
+              onActivate: onDownload,
+              builder: (_, downloadFocused) => Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  color: downloadFocused ? Colors.white : Colors.white10,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: downloadFocused ? Colors.white : Colors.white24,
+                  ),
+                ),
+                child: Icon(
+                  Icons.download_for_offline_outlined,
+                  size: 21,
+                  color: downloadFocused ? const Color(0xFF111114) : Colors.white70,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
             Icon(
               Icons.play_circle_fill_rounded,
               size: 32,

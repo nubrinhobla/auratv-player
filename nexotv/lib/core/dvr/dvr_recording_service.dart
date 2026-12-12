@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/iptv_models.dart';
+import '../storage/playlist_repository.dart';
 import 'dvr_models.dart';
 import 'dvr_storage_manager.dart';
 
@@ -22,12 +23,22 @@ class DvrController extends StateNotifier<List<DvrRecording>> {
   static const _storageKey = 'nexotv_dvr_recordings_v1';
   static const _androidServiceChannel = MethodChannel('auratv/dvr_service');
 
+  final int Function() _getStartMarginMinutes;
+  final int Function() _getEndMarginMinutes;
   final Map<String, _ActiveRecorderJob> _activeJobs = {};
   final Set<String> _launchingIds = <String>{};
   Timer? _schedulerTimer;
   DateTime _lastProgressPersistAt = DateTime.fromMillisecondsSinceEpoch(0);
 
-  DvrController() : super(const []) {
+  static int _defaultStartMargin() => 1;
+  static int _defaultEndMargin() => 2;
+
+  DvrController({
+    int Function()? getStartMarginMinutes,
+    int Function()? getEndMarginMinutes,
+  })  : _getStartMarginMinutes = getStartMarginMinutes ?? _defaultStartMargin,
+        _getEndMarginMinutes = getEndMarginMinutes ?? _defaultEndMargin,
+        super(const []) {
     _loadSaved();
     _schedulerTimer = Timer.periodic(
       const Duration(seconds: 15),
@@ -89,9 +100,10 @@ class DvrController extends StateNotifier<List<DvrRecording>> {
     IptvItem channel,
     EpgProgram program,
   ) async {
-    // Margem de segurança: inicia 1 min antes e encerra 2 min depois
-    final start = program.start.subtract(const Duration(minutes: 1));
-    final end = program.end.add(const Duration(minutes: 2));
+    final startMargin = _getStartMarginMinutes().clamp(0, 10).toInt();
+    final endMargin = _getEndMarginMinutes().clamp(0, 30).toInt();
+    final start = program.start.subtract(Duration(minutes: startMargin));
+    final end = program.end.add(Duration(minutes: endMargin));
     final now = DateTime.now();
     final startImmediately = !start.isAfter(now);
 
@@ -434,4 +446,7 @@ class _ActiveRecorderJob {
 }
 
 final dvrControllerProvider =
-    StateNotifierProvider<DvrController, List<DvrRecording>>((ref) => DvrController());
+    StateNotifierProvider<DvrController, List<DvrRecording>>((ref) => DvrController(
+          getStartMarginMinutes: () => ref.read(appStateProvider).avSettings.recordingStartMarginMinutes,
+          getEndMarginMinutes: () => ref.read(appStateProvider).avSettings.recordingEndMarginMinutes,
+        ));

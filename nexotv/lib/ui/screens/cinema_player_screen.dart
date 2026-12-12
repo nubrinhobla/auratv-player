@@ -62,6 +62,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   bool _muted = false;
   double _speed = 1.0;
   bool _appliedLangPrefs = false;
+  bool _appliedSubtitlePref = false;
   late MediaContentType _zappingType;
   String? _selectedZappingGroup;
 
@@ -183,9 +184,8 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
       if (mounted) setState(() => _audioTracks = a);
       if (!_appliedLangPrefs &&
           a.isNotEmpty &&
-          widget.preferredAudioLang != null &&
-          widget.preferredAudioLang != 'Automático') {
-        final target = widget.preferredAudioLang!.toLowerCase();
+          (widget.preferredAudioLang ?? ref.read(appStateProvider).avSettings.preferredAudioLanguage) != 'Automático') {
+        final target = (widget.preferredAudioLang ?? ref.read(appStateProvider).avSettings.preferredAudioLanguage).toLowerCase();
         final match = a.where((t) {
           final hay = '${t.label} ${t.language ?? ''}'.toLowerCase();
           if (target.contains('portugu')) {
@@ -203,6 +203,26 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     }));
     _subs.add(_engine.subtitleTracksStream.listen((s) {
       if (mounted) setState(() => _subTracks = s);
+      final preference = widget.preferredSubtitleLang ??
+          ref.read(appStateProvider).avSettings.preferredSubtitleLanguage;
+      if (!_appliedSubtitlePref && s.isNotEmpty) {
+        _appliedSubtitlePref = true;
+        MediaTrackOption? match;
+        if (preference == 'Desativadas') {
+          match = s.where((track) => track.id == 'no' ||
+              track.label.toLowerCase().contains('desativ')).firstOrNull;
+        } else {
+          final target = preference.toLowerCase();
+          match = s.where((track) {
+            final hay = '${track.label} ${track.language ?? ''}'.toLowerCase();
+            if (target.contains('portugu')) return hay.contains('por') || hay.contains('pt') || hay.contains('bra');
+            if (target.contains('ingl')) return hay.contains('eng') || hay.contains('en');
+            if (target.contains('espanh')) return hay.contains('spa') || hay.contains('es');
+            return false;
+          }).firstOrNull;
+        }
+        if (match != null) _engine.selectSubtitleTrack(match.id);
+      }
     }));
     _prepareResumeForCurrentItem(ignoreSaved: widget.startFromBeginning);
     if (_currentItem.contentType == MediaContentType.live) {
