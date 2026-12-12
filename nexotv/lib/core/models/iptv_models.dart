@@ -344,7 +344,6 @@ class PlayerAudioVideoSettings {
   final int recordingEndMarginMinutes;
   final String preferredAudioLanguage;
   final String preferredSubtitleLanguage;
-  final List<String> preferredSports;
   final String autoUpdateInterval; // 'manual', 'daily', 'weekly', 'monthly'
   final bool bigPictureMode; // Tela cheia, controle remoto prioritário e mouse utilizável
   final String videoDownloadDirectory;
@@ -362,7 +361,6 @@ class PlayerAudioVideoSettings {
     this.recordingEndMarginMinutes = 2,
     this.preferredAudioLanguage = 'Automático',
     this.preferredSubtitleLanguage = 'Desativadas',
-    this.preferredSports = const ['Futebol', 'Lutas', 'Basquete', 'Automobilismo'],
     this.autoUpdateInterval = 'manual',
     this.bigPictureMode = false,
     this.videoDownloadDirectory = '',
@@ -381,7 +379,6 @@ class PlayerAudioVideoSettings {
     int? recordingEndMarginMinutes,
     String? preferredAudioLanguage,
     String? preferredSubtitleLanguage,
-    List<String>? preferredSports,
     String? autoUpdateInterval,
     bool? bigPictureMode,
     String? videoDownloadDirectory,
@@ -402,7 +399,6 @@ class PlayerAudioVideoSettings {
         recordingEndMarginMinutes: recordingEndMarginMinutes ?? this.recordingEndMarginMinutes,
         preferredAudioLanguage: preferredAudioLanguage ?? this.preferredAudioLanguage,
         preferredSubtitleLanguage: preferredSubtitleLanguage ?? this.preferredSubtitleLanguage,
-        preferredSports: preferredSports ?? this.preferredSports,
         autoUpdateInterval: autoUpdateInterval ?? this.autoUpdateInterval,
         bigPictureMode: bigPictureMode ?? this.bigPictureMode,
         videoDownloadDirectory: videoDownloadDirectory ?? this.videoDownloadDirectory,
@@ -421,7 +417,6 @@ class PlayerAudioVideoSettings {
         'recordingEndMarginMinutes': recordingEndMarginMinutes,
         'preferredAudioLanguage': preferredAudioLanguage,
         'preferredSubtitleLanguage': preferredSubtitleLanguage,
-        'preferredSports': preferredSports,
         'autoUpdateInterval': autoUpdateInterval,
         'bigPictureMode': bigPictureMode,
         'videoDownloadDirectory': videoDownloadDirectory,
@@ -442,8 +437,6 @@ class PlayerAudioVideoSettings {
         recordingEndMarginMinutes: json['recordingEndMarginMinutes'] as int? ?? 2,
         preferredAudioLanguage: json['preferredAudioLanguage'] as String? ?? 'Automático',
         preferredSubtitleLanguage: json['preferredSubtitleLanguage'] as String? ?? 'Desativadas',
-        preferredSports: (json['preferredSports'] as List?)?.cast<String>() ??
-            const ['Futebol', 'Lutas', 'Basquete', 'Automobilismo'],
         autoUpdateInterval: json['autoUpdateInterval'] as String? ?? 'manual',
         bigPictureMode: json['bigPictureMode'] as bool? ?? false,
         videoDownloadDirectory: json['videoDownloadDirectory'] as String? ?? '',

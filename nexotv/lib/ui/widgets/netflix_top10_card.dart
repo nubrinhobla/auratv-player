@@ -73,9 +73,9 @@ class _NetflixTop10CardState extends ConsumerState<NetflixTop10Card> {
     final pointerHovered = _hovered && !bigPictureMode;
     final active = _focused || pointerHovered;
     final isDoubleDigit = widget.rank >= 10;
-    final totalWidth = isDoubleDigit ? 228.0 : 210.0;
-    const posterWidth = 152.0;
-    const posterHeight = 222.0;
+    final totalWidth = isDoubleDigit ? 306.0 : 286.0;
+    const posterWidth = 222.0;
+    const posterHeight = 326.0;
 
     return Focus(
       focusNode: widget.focusNode,

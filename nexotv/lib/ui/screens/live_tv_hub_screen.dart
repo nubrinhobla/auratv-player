@@ -56,15 +56,21 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
   static const _kReplay = '__replay__';
   static const _kAll = '__all__';
 
-  String? _selectedGroupKey; // null = só Barra 1; ao clicar em um grupo, abre Barra 2 + Preview!
+  String? _selectedGroupKey;
 
   IptvItem? _previewChannel;
   String _searchText = '';
+  String _groupSearchText = '';
+  bool _groupsAlphabetical = false;
+  bool _channelsAlphabetical = false;
+  bool _favoritesOnly = false;
   final TextEditingController _searchCtrl = TextEditingController();
+  final TextEditingController _groupSearchCtrl = TextEditingController();
 
   AuraPlayerEngine? _previewEngine;
   bool _previewMuted = false;
   bool _previewLoading = false;
+  bool _previewStartupQueued = false;
   bool _disposed = false;
   Timer? _previewDebounce;
 
@@ -77,9 +83,7 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.initialGroupKey != null) {
-      _selectedGroupKey = widget.initialGroupKey;
-    }
+    _selectedGroupKey = widget.initialGroupKey ?? _kAll;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         SpatialFocusHelper.focusSidebar(_activeGroupFocusNode, _groupsScopeNode);
@@ -185,16 +189,45 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
     }
   }
 
+  Future<void> _askToSearchChannels() async {
+    final controller = TextEditingController(text: _searchText);
+    final query = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF171719),
+        title: const Text('Perguntar'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'Ex.: SporTV ou notícias'),
+          onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, controller.text.trim()), child: const Text('Buscar')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (query == null || !mounted) return;
+    _searchCtrl.text = query;
+    setState(() => _searchText = query);
+  }
+
   void _selectGroup(String key, List<IptvItem> groupChannels) {
     final changed = _selectedGroupKey != key;
     if (changed) {
       setState(() {
         _selectedGroupKey = key;
         _searchText = '';
+        _favoritesOnly = false;
         _searchCtrl.clear();
       });
       if (groupChannels.isNotEmpty) {
         _tunePreviewChannel(groupChannels.first);
+      } else {
+        _previewChannel = null;
+        _stopAndDisposePreview();
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -236,6 +269,7 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
     _disposed = true;
     _previewDebounce?.cancel();
     _searchCtrl.dispose();
+    _groupSearchCtrl.dispose();
     _activeGroupFocusNode.dispose();
     _groupsScopeNode.dispose();
     _channelsScopeNode.dispose();
@@ -295,6 +329,9 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
     final allLive = appState.visibleItems
         .where((i) => i.contentType == MediaContentType.live)
         .toList();
+    final providerChannelNumbers = <String, int>{
+      for (var index = 0; index < allLive.length; index++) allLive[index].id: index + 1,
+    };
     final favLive = allLive.where((i) => favSet.contains(i.id)).toList();
     final recentLive = allLive.where((i) => hist.containsKey(i.id)).toList()
       ..sort((a, b) => hist[b.id]!.updatedAt.compareTo(hist[a.id]!.updatedAt));
@@ -317,15 +354,15 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
       ),
       _LiveGroupEntry(
         key: _kRecent,
-        label: 'Canais Recentes',
-        icon: Icons.play_circle_outline_rounded,
+        label: 'Assistidos recentemente',
+        icon: Icons.history_rounded,
         count: recentLive.take(15).length,
       ),
       _LiveGroupEntry(
-        key: _kHistory,
-        label: 'Histórico de Canais',
-        icon: Icons.history_rounded,
-        count: recentLive.length,
+        key: _kAll,
+        label: 'Todos os canais',
+        icon: Icons.live_tv_rounded,
+        count: allLive.length,
       ),
       if (replayLive.isNotEmpty)
         _LiveGroupEntry(
@@ -334,12 +371,6 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
           icon: Icons.replay_rounded,
           count: replayLive.length,
         ),
-      _LiveGroupEntry(
-        key: _kAll,
-        label: 'Todos os Canais',
-        icon: Icons.live_tv_rounded,
-        count: allLive.length,
-      ),
       for (final g in orderedGroups)
         _LiveGroupEntry(
           key: g,
@@ -348,6 +379,17 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
           count: countsByGroup[g] ?? 0,
         ),
     ];
+    final groupQuery = _groupSearchText.trim().toLowerCase();
+    final pinnedGroupKeys = {_kFavorites, _kRecent, _kAll};
+    final pinnedGroups = groupEntries.where((entry) => pinnedGroupKeys.contains(entry.key));
+    final channelGroups = groupEntries.where((entry) => !pinnedGroupKeys.contains(entry.key)).toList();
+    if (_groupsAlphabetical) {
+      channelGroups.sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
+    }
+    final visibleGroupEntries = [
+      ...pinnedGroups,
+      ...channelGroups,
+    ].where((entry) => groupQuery.isEmpty || entry.label.toLowerCase().contains(groupQuery)).toList();
 
     List<IptvItem> channelsForGroupKey(String key) {
       if (key == _kFavorites) return favLive;
@@ -362,11 +404,14 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
         ? channelsForGroupKey(_selectedGroupKey!)
         : const <IptvItem>[];
 
-    final filteredChannels = q.isEmpty
-        ? activeGroupChannels
-        : activeGroupChannels
-            .where((c) => c.title.toLowerCase().contains(q))
-            .toList();
+    final filteredChannels = activeGroupChannels.where((channel) {
+      final matchesSearch = q.isEmpty || channel.title.toLowerCase().contains(q);
+      final matchesFavoriteFilter = !_favoritesOnly || favSet.contains(channel.id);
+      return matchesSearch && matchesFavoriteFilter;
+    }).toList();
+    if (_channelsAlphabetical) {
+      filteredChannels.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+    }
 
     final activeGroupLabel = _selectedGroupKey != null
         ? groupEntries
@@ -379,6 +424,15 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
 
     final currentPreview = _previewChannel ??
         (filteredChannels.isNotEmpty ? filteredChannels.first : null);
+    if (!_previewStartupQueued && filteredChannels.isNotEmpty) {
+      _previewStartupQueued = true;
+      final initialPreview = filteredChannels.first;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_disposed && _previewChannel == null) {
+          _tunePreviewChannel(initialPreview);
+        }
+      });
+    }
 
     return Focus(
       onKeyEvent: _handleBackKey,
@@ -391,91 +445,92 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
             focusNode: _groupsScopeNode,
             skipTraversal: true,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 18, 0, 18),
+              padding: const EdgeInsets.fromLTRB(14, 12, 0, 12),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(26),
+                  borderRadius: BorderRadius.circular(12),
                 child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 34, sigmaY: 34),
+                  filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
                   child: Container(
                     width: 262,
                     decoration: BoxDecoration(
-                      color: const Color(0xC81A1A1E),
-                      borderRadius: BorderRadius.circular(26),
-                      border: Border.all(color: const Color(0x26FFFFFF)),
+                      color: const Color(0xF0141415),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFF242426)),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 14, 12, 8),
-                          child: TvFocusable(
-                            borderRadius: 14,
-                            focusScale: 1.03,
-                            onActivate: () async {
-                              await _stopAndDisposePreview();
-                              widget.onBackToMainMenu();
-                            },
-                            onMoveRight: _selectedGroupKey != null
-                                ? () => SpatialFocusHelper.focusBestVisibleInNode(
-                                      _channelsScopeNode,
-                                      context,
-                                      minRightX: 250.0,
-                                    )
-                                : null,
-                            builder: (_, focused) => Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                              decoration: BoxDecoration(
-                                color: focused
-                                    ? const Color(0xFFF5F5F7)
-                                    : const Color(0x1EFFFFFF),
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.arrow_back_ios_new_rounded,
-                                    size: 15,
-                                    color: focused ? const Color(0xFF111114) : Colors.white,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      'Menu • TV ao Vivo',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w700,
-                                        color: focused ? const Color(0xFF111114) : Colors.white,
+                          padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: SizedBox(
+                                  height: 36,
+                                  child: TextField(
+                                    controller: _groupSearchCtrl,
+                                    onChanged: (value) => setState(() => _groupSearchText = value),
+                                    style: const TextStyle(fontSize: 12, color: Colors.white),
+                                    decoration: InputDecoration(
+                                      isDense: true,
+                                      prefixIcon: const Icon(Icons.search_rounded, size: 16, color: Colors.white60),
+                                      hintText: 'Buscar categorias',
+                                      hintStyle: const TextStyle(fontSize: 12, color: Colors.white54),
+                                      filled: true,
+                                      fillColor: const Color(0xFF202022),
+                                      contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(9),
+                                        borderSide: BorderSide.none,
+                                      ),
+                                      enabledBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(9),
+                                        borderSide: BorderSide.none,
+                                      ),
+                                      focusedBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(9),
+                                        borderSide: const BorderSide(color: Color(0xFF8B5CF6)),
                                       ),
                                     ),
                                   ),
-                                ],
+                                ),
                               ),
-                            ),
-                          ),
-                        ),
-                        const Padding(
-                          padding: EdgeInsets.fromLTRB(18, 4, 18, 8),
-                          child: Text(
-                            'GRUPOS  (OK ou ▶ abrir canais)',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.7,
-                              color: Color(0x80FFFFFF),
-                            ),
+                              const SizedBox(width: 6),
+                              SizedBox(
+                                width: 36,
+                                height: 36,
+                                child: IconButton(
+                                  tooltip: _groupsAlphabetical ? 'Ordem do provedor' : 'Ordem alfabética',
+                                  onPressed: () => setState(() => _groupsAlphabetical = !_groupsAlphabetical),
+                                  icon: Icon(
+                                    _groupsAlphabetical ? Icons.sort_by_alpha_rounded : Icons.swap_vert_rounded,
+                                    size: 17,
+                                    color: Colors.white,
+                                  ),
+                                  style: IconButton.styleFrom(
+                                    side: const BorderSide(color: Color(0xFF37373A)),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+                                    padding: EdgeInsets.zero,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                         Expanded(
                           child: ListView.separated(
                             padding: const EdgeInsets.fromLTRB(10, 0, 10, 14),
-                            itemCount: groupEntries.length,
-                            separatorBuilder: (_, __) => const SizedBox(height: 3),
+                            itemCount: visibleGroupEntries.length,
+                            separatorBuilder: (_, idx) => idx == 2
+                                ? const Padding(
+                                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                    child: Divider(height: 1, color: Color(0xFF303033)),
+                                  )
+                                : const SizedBox(height: 3),
                             itemBuilder: (_, idx) {
-                              final entry = groupEntries[idx];
+                              final entry = visibleGroupEntries[idx];
                               final isSelected = entry.key == _selectedGroupKey;
-                              final isAnchor = isSelected || (_selectedGroupKey == null && idx == 2);
+                              final isAnchor = isSelected;
                               return TvFocusable(
                                 focusNode: isAnchor ? _activeGroupFocusNode : null,
                                 autofocus: isAnchor,
@@ -601,84 +656,141 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
               focusNode: _channelsScopeNode,
               skipTraversal: true,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 18, 0, 18),
+                padding: const EdgeInsets.fromLTRB(16, 12, 0, 12),
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(26),
+                  borderRadius: BorderRadius.circular(10),
                   child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+                    filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
                     child: Container(
-                      width: 344,
+                      width: MediaQuery.sizeOf(context).width * 0.44,
                       decoration: BoxDecoration(
-                        color: const Color(0xD214151B),
-                        borderRadius: BorderRadius.circular(26),
-                        border: Border.all(color: const Color(0x26FFFFFF)),
+                        color: Colors.transparent,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.transparent),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 16, 14, 10),
+                            padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
                             child: Row(
                               children: [
                                 Expanded(
-                                  child: Text(
-                                    activeGroupLabel,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 17,
-                                      fontWeight: FontWeight.w800,
-                                      color: Colors.white,
+                                  child: TextField(
+                                    controller: _searchCtrl,
+                                    onChanged: (value) => setState(() {
+                                      _searchText = value;
+                                      _previewChannel = null;
+                                      _previewStartupQueued = false;
+                                    }),
+                                    onSubmitted: (_) => FocusScope.of(context).unfocus(),
+                                    style: const TextStyle(fontSize: 12, color: Colors.white),
+                                    decoration: InputDecoration(
+                                      isDense: true,
+                                      prefixIcon: const Icon(Icons.search_rounded, size: 17, color: Colors.white60),
+                                      hintText: 'Buscar canais',
+                                      hintStyle: const TextStyle(fontSize: 12, color: Colors.white60),
+                                      filled: true,
+                                      fillColor: const Color(0xFF171719),
+                                      contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(9),
+                                        borderSide: const BorderSide(color: Color(0xFF252528)),
+                                      ),
+                                      enabledBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(9),
+                                        borderSide: const BorderSide(color: Color(0xFF252528)),
+                                      ),
                                     ),
                                   ),
                                 ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0x1EFFFFFF),
-                                    borderRadius: BorderRadius.circular(99),
-                                  ),
-                                  child: Text(
-                                    '${filteredChannels.length}',
-                                    style: const TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.white70,
+                                const SizedBox(width: 8),
+                                SizedBox(
+                                  height: 36,
+                                  child: FilledButton.icon(
+                                    onPressed: _askToSearchChannels,
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: const Color(0xFF251832),
+                                      foregroundColor: const Color(0xFFD7AEFF),
+                                      side: const BorderSide(color: Color(0xFF573B6C)),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+                                      padding: const EdgeInsets.symmetric(horizontal: 12),
                                     ),
+                                    icon: const Icon(Icons.auto_awesome_rounded, size: 14),
+                                    label: const Text('Perguntar', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
                                   ),
                                 ),
                               ],
                             ),
                           ),
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-                            child: TextField(
-                              controller: _searchCtrl,
-                              onChanged: (v) => setState(() => _searchText = v),
-                              style: const TextStyle(fontSize: 13, color: Colors.white),
-                              decoration: InputDecoration(
-                                isDense: true,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 9,
+                            padding: const EdgeInsets.fromLTRB(14, 0, 10, 8),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Canais | $activeGroupLabel',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Colors.white),
+                                  ),
                                 ),
-                                prefixIcon: const Icon(
-                                  Icons.search_rounded,
-                                  size: 17,
-                                  color: Colors.white54,
+                                Text(
+                                  '${filteredChannels.length} canais',
+                                  style: const TextStyle(fontSize: 10, color: Color(0xFF9A9A9E)),
                                 ),
-                                hintText: 'Filtrar canal...',
-                                hintStyle: const TextStyle(
-                                  fontSize: 12.5,
-                                  color: Colors.white38,
+                              ],
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                            child: Row(
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: () => setState(() => _channelsAlphabetical = !_channelsAlphabetical),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: Colors.white,
+                                    side: const BorderSide(color: Color(0xFF39393C)),
+                                    minimumSize: const Size(0, 32),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                  ),
+                                  icon: const Icon(Icons.swap_vert_rounded, size: 15),
+                                  label: Text(_channelsAlphabetical ? 'Ordem alfabética' : 'Ordem do provedor', style: const TextStyle(fontSize: 10)),
                                 ),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12),
+                                const Spacer(),
+                                IconButton(
+                                  tooltip: _favoritesOnly ? 'Mostrar todos' : 'Filtrar favoritos',
+                                  onPressed: () {
+                                    final enabled = !_favoritesOnly;
+                                    setState(() => _favoritesOnly = enabled);
+                                    if (enabled) {
+                                      final favorites = activeGroupChannels.where((channel) => favSet.contains(channel.id)).toList();
+                                      if (favorites.isNotEmpty) _tunePreviewChannel(favorites.first);
+                                    }
+                                  },
+                                  icon: Icon(_favoritesOnly ? Icons.favorite_rounded : Icons.favorite_border_rounded, size: 17),
+                                  color: _favoritesOnly ? const Color(0xFFB58BFF) : Colors.white,
+                                  visualDensity: VisualDensity.compact,
                                 ),
-                              ),
+                                IconButton(
+                                  tooltip: 'Exibição em lista',
+                                  onPressed: () {},
+                                  icon: const Icon(Icons.view_list_rounded, size: 18),
+                                  color: const Color(0xFFB58BFF),
+                                  style: IconButton.styleFrom(backgroundColor: const Color(0xFF21182B)),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                IconButton(
+                                  tooltip: 'Exibição em grade',
+                                  onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('A visualização em grade ainda não está disponível.')),
+                                  ),
+                                  icon: const Icon(Icons.grid_view_rounded, size: 16),
+                                  color: Colors.white,
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              ],
                             ),
                           ),
                           Expanded(
@@ -690,9 +802,9 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
                                     ),
                                   )
                                 : ListView.separated(
-                                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 14),
+                                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 14),
                                     itemCount: filteredChannels.length,
-                                    separatorBuilder: (_, __) => const SizedBox(height: 5),
+                                    separatorBuilder: (_, __) => const SizedBox(height: 6),
                                     itemBuilder: (_, idx) {
                                       final ch = filteredChannels[idx];
                                       final isCurrent = currentPreview?.id == ch.id;
@@ -717,19 +829,17 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
                                         builder: (_, focused) => AnimatedContainer(
                                           duration: const Duration(milliseconds: 140),
                                           padding: const EdgeInsets.symmetric(
-                                            horizontal: 11,
-                                            vertical: 10,
+                                            horizontal: 12,
+                                            vertical: 8,
                                           ),
                                           decoration: BoxDecoration(
-                                            color: focused
-                                                ? const Color(0xFFF5F5F7)
-                                                : (isCurrent
-                                                    ? const Color(0x330A84FF)
-                                                    : const Color(0x14FFFFFF)),
-                                            borderRadius: BorderRadius.circular(13),
+                                            color: focused || isCurrent
+                                                ? const Color(0xFFF5F4F7)
+                                                : Colors.transparent,
+                                            borderRadius: BorderRadius.circular(10),
                                             border: Border.all(
-                                              color: isCurrent && !focused
-                                                  ? AppleTvColors.accentBlue
+                                              color: focused || isCurrent
+                                                  ? const Color(0xFFB58BFF)
                                                   : Colors.transparent,
                                             ),
                                           ),
@@ -738,7 +848,7 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
                                               SizedBox(
                                                 width: 28,
                                                 child: Text(
-                                                  '${idx + 1}'.padLeft(2, '0'),
+                                                  '${providerChannelNumbers[ch.id] ?? idx + 1}',
                                                   style: TextStyle(
                                                     fontSize: 11.5,
                                                     fontWeight: FontWeight.w800,
@@ -751,11 +861,9 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
                                               ClipRRect(
                                                 borderRadius: BorderRadius.circular(8),
                                                 child: Container(
-                                                  width: 40,
-                                                  height: 30,
-                                                  color: focused
-                                                      ? Colors.black12
-                                                      : const Color(0x22FFFFFF),
+                                                  width: 72,
+                                                  height: 40,
+                                                  color: const Color(0xFFF0F0F2),
                                                   child: ch.logoUrl != null &&
                                                           ch.logoUrl!.isNotEmpty
                                                       ? Image.network(
@@ -793,8 +901,8 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
                                                             style: TextStyle(
                                                               fontSize: 13.5,
                                                               fontWeight: FontWeight.w700,
-                                                              color: focused
-                                                                  ? const Color(0xFF111114)
+                                                              color: focused || isCurrent
+                                                                  ? const Color(0xFF805AA0)
                                                                   : Colors.white,
                                                             ),
                                                           ),
@@ -810,34 +918,18 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
                                                           ),
                                                       ],
                                                     ),
-                                                    if (nowProg != null) ...[
-                                                      const SizedBox(height: 2),
-                                                      Text(
-                                                        nowProg.title,
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow.ellipsis,
-                                                        style: TextStyle(
-                                                          fontSize: 11.5,
-                                                          color: focused
-                                                              ? const Color(0x99111114)
-                                                              : Colors.white60,
-                                                        ),
+                                                    const SizedBox(height: 3),
+                                                    Text(
+                                                      nowProg?.title ?? 'Programação ${ch.groupTitle}',
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 11,
+                                                        color: focused || isCurrent
+                                                            ? const Color(0xFF8A64A7)
+                                                            : const Color(0xFF858589),
                                                       ),
-                                                      const SizedBox(height: 4),
-                                                      ClipRRect(
-                                                        borderRadius: BorderRadius.circular(99),
-                                                        child: LinearProgressIndicator(
-                                                          value: nowProg.progressAt(now),
-                                                          minHeight: 2.5,
-                                                          backgroundColor: focused
-                                                              ? Colors.black12
-                                                              : Colors.white12,
-                                                          color: focused
-                                                              ? AppleTvColors.accentBlue
-                                                              : AppleTvColors.hdrCyan,
-                                                        ),
-                                                      ),
-                                                    ],
+                                                    ),
                                                   ],
                                                 ),
                                               ),
@@ -864,22 +956,30 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
                 focusNode: _rightScopeNode,
                 skipTraversal: true,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 18, 22, 18),
-                  child: currentPreview == null
-                      ? const Center(
-                          child: Text(
-                            'Selecione um canal para visualizar.',
-                            style: TextStyle(color: Colors.white54),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF111112),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFF252528)),
+                    ),
+                    child: currentPreview == null
+                        ? const Center(
+                            child: Text(
+                              'Selecione um canal para visualizar.',
+                              style: TextStyle(color: Colors.white54),
+                            ),
+                          )
+                        : _buildRightPreviewAndEpg(
+                            channel: currentPreview,
+                            groupChannels: filteredChannels,
+                            epg: epg,
+                            now: now,
+                            timeFmt: timeFmt,
+                            isFavorite: favSet.contains(currentPreview.id),
                           ),
-                        )
-                      : _buildRightPreviewAndEpg(
-                          channel: currentPreview,
-                          groupChannels: filteredChannels,
-                          epg: epg,
-                          now: now,
-                          timeFmt: timeFmt,
-                          isFavorite: favSet.contains(currentPreview.id),
-                        ),
+                  ),
                 ),
               ),
             ),
@@ -922,7 +1022,7 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
                 builder: (_, focused) => AspectRatio(
                   aspectRatio: 16 / 9,
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(20),
+                    borderRadius: BorderRadius.circular(10),
                     child: Container(
                       color: Colors.black,
                       child: Stack(
@@ -946,96 +1046,48 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
                               ),
                             ),
                           Positioned(
-                            top: 12,
-                            left: 12,
+                            top: 10,
+                            right: 10,
                             child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                               decoration: BoxDecoration(
-                                color: AppleTvColors.liveRed.withOpacity(0.92),
-                                borderRadius: BorderRadius.circular(7),
+                                color: Colors.black.withOpacity(0.72),
+                                borderRadius: BorderRadius.circular(5),
                               ),
-                              child: const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.circle, size: 7, color: Colors.white),
-                                  SizedBox(width: 5),
-                                  Text(
-                                    'AO VIVO',
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ],
+                              child: Text(
+                                channel.qualityBadges.isNotEmpty
+                                    ? channel.qualityBadges.first
+                                    : 'AO VIVO',
+                                style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: Colors.white),
                               ),
                             ),
                           ),
                           Positioned(
-                            left: 12,
-                            right: 12,
-                            bottom: 12,
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 7,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: Colors.black54,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Text(
-                                      channel.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w800,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ),
+                            left: 10,
+                            bottom: 10,
+                            child: GestureDetector(
+                              onTap: () {
+                                setState(() => _previewMuted = !_previewMuted);
+                                _previewEngine?.setVolume(_previewMuted ? 0 : 100);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withOpacity(0.72),
+                                  borderRadius: BorderRadius.circular(5),
                                 ),
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 7,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: focused
-                                        ? const Color(0xFFF5F5F7)
-                                        : const Color(0xCC0A84FF),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.fullscreen_rounded,
-                                        size: 18,
-                                        color: focused
-                                            ? const Color(0xFF111114)
-                                            : Colors.white,
-                                      ),
-                                      const SizedBox(width: 5),
-                                      Text(
-                                        'Tela Cheia',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w800,
-                                          color: focused
-                                              ? const Color(0xFF111114)
-                                              : Colors.white,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(_previewMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded, size: 13, color: Colors.white),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      _previewMuted ? 'Prévia sem áudio' : 'Áudio da pré-visualização',
+                                      style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: Colors.white),
+                                    ),
+                                  ],
                                 ),
-                              ],
+                              ),
                             ),
                           ),
                         ],
@@ -1050,145 +1102,42 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
 
         const SizedBox(height: 10),
 
-        // Barra rápida de ações do preview (Tela Cheia / Mudo / Favoritar)
-        Row(
-          children: [
-            TvFocusable(
-              borderRadius: 11,
-              focusScale: 1.04,
-              onMoveLeft: () => SpatialFocusHelper.focusBestVisibleInNode(
-                _channelsScopeNode,
-                context,
-                minRightX: 250.0,
-              ),
-              onActivate: () => _openFullscreenNow(channel, groupChannels),
-              builder: (_, focused) => Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                decoration: BoxDecoration(
-                  color: focused ? const Color(0xFFF5F5F7) : const Color(0x22FFFFFF),
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.play_arrow_rounded,
-                      size: 18,
-                      color: focused ? const Color(0xFF111114) : Colors.white,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Assistir em Tela Cheia',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: focused ? const Color(0xFF111114) : Colors.white,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            TvFocusable(
-              borderRadius: 11,
-              focusScale: 1.04,
-              onActivate: () {
-                setState(() => _previewMuted = !_previewMuted);
-                _previewEngine?.setVolume(_previewMuted ? 0 : 100);
-              },
-              builder: (_, focused) => Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: focused ? const Color(0xFFF5F5F7) : const Color(0x22FFFFFF),
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      _previewMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                      size: 17,
-                      color: focused
-                          ? const Color(0xFF111114)
-                          : (_previewMuted ? AppleTvColors.liveRed : Colors.white),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      _previewMuted ? 'Sem Áudio' : 'Áudio Preview',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: focused ? const Color(0xFF111114) : Colors.white,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            TvFocusable(
-              borderRadius: 11,
-              focusScale: 1.04,
-              onActivate: () =>
-                  ref.read(appStateProvider.notifier).toggleFavorite(channel.id),
-              builder: (_, focused) => Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: focused ? const Color(0xFFF5F5F7) : const Color(0x22FFFFFF),
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                      size: 17,
-                      color: isFavorite
-                          ? AppleTvColors.liveRed
-                          : (focused ? const Color(0xFF111114) : Colors.white),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      isFavorite ? 'Favorito' : 'Favoritar',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: focused ? const Color(0xFF111114) : Colors.white,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-
-        const SizedBox(height: 14),
-
         // ABAIXO: PROGRAMAÇÃO AO VIVO + LISTA EPG DE PROGRAMAS FUTUROS
         Expanded(
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(22),
+            borderRadius: BorderRadius.circular(0),
             child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: const Color(0xCC12141B),
-                borderRadius: BorderRadius.circular(22),
-                border: Border.all(color: const Color(0x24FFFFFF)),
-              ),
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              decoration: const BoxDecoration(color: Colors.transparent),
               child: ListView(
                 children: [
-                  const Text(
-                    'PASSANDO AGORA',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.9,
-                      color: AppleTvColors.liveRed,
-                    ),
+                  Row(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(5),
+                        child: Container(
+                          width: 38,
+                          height: 30,
+                          color: const Color(0xFFF1F1F3),
+                          child: channel.logoUrl != null && channel.logoUrl!.isNotEmpty
+                              ? Image.network(channel.logoUrl!, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.tv_rounded, size: 16, color: Colors.black54))
+                              : const Icon(Icons.tv_rounded, size: 16, color: Colors.black54),
+                        ),
+                      ),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(channel.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Colors.white)),
+                            const SizedBox(height: 2),
+                            Text('Canais | ${channel.groupTitle}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10, color: Color(0xFF96969B))),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 14),
                   if (nowProg != null) ...[
                     Row(
                       children: [
@@ -1218,34 +1167,34 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
                     Text(
                       nowProg.title,
                       style: const TextStyle(
-                        fontSize: 18,
+                        fontSize: 15,
                         fontWeight: FontWeight.w800,
                         color: Colors.white,
                       ),
                     ),
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(99),
+                      child: LinearProgressIndicator(
+                        value: nowProg.progressAt(now),
+                        minHeight: 3,
+                        backgroundColor: Colors.white12,
+                        color: const Color(0xFFB58BFF),
+                      ),
+                    ),
                     if (nowProg.description != null && nowProg.description!.trim().isNotEmpty) ...[
-                      const SizedBox(height: 5),
+                      const SizedBox(height: 8),
                       Text(
                         nowProg.description!,
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 13,
-                          height: 1.4,
+                          fontSize: 12,
+                          height: 1.35,
                           color: Colors.white70,
                         ),
                       ),
                     ],
-                    const SizedBox(height: 10),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(99),
-                      child: LinearProgressIndicator(
-                        value: nowProg.progressAt(now),
-                        minHeight: 4.5,
-                        backgroundColor: Colors.white12,
-                        color: AppleTvColors.accentBlue,
-                      ),
-                    ),
                   ] else ...[
                     Text(
                       channel.title,
@@ -1406,7 +1355,7 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
 
                   const SizedBox(height: 18),
                   const Text(
-                    'PRÓXIMOS PROGRAMAS (EPG — OK para agendar gravação DVR)',
+                    'A seguir',
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
@@ -1521,6 +1470,68 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
               ),
             ),
           ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            TvFocusable(
+              borderRadius: 9,
+              focusScale: 1.03,
+              onMoveLeft: () => SpatialFocusHelper.focusBestVisibleInNode(_channelsScopeNode, context, minRightX: 250.0),
+              onActivate: () => _openFullscreenNow(channel, groupChannels),
+              builder: (_, focused) => Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                decoration: BoxDecoration(
+                  color: focused ? const Color(0xFFF5F5F7) : Colors.white,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.play_arrow_rounded, size: 18, color: focused ? const Color(0xFF111114) : const Color(0xFF6F4C8C)),
+                    const SizedBox(width: 5),
+                    Text('Assistir agora', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: focused ? const Color(0xFF111114) : const Color(0xFF151515))),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            TvFocusable(
+              borderRadius: 9,
+              focusScale: 1.04,
+              onActivate: () => ref.read(appStateProvider.notifier).toggleFavorite(channel.id),
+              builder: (_, focused) => Container(
+                width: 38,
+                height: 36,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: focused ? const Color(0xFFF5F5F7) : Colors.transparent,
+                  border: Border.all(color: const Color(0xFF353538)),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded, size: 17, color: isFavorite ? const Color(0xFFE85865) : (focused ? const Color(0xFF111114) : Colors.white)),
+              ),
+            ),
+            const SizedBox(width: 8),
+            TvFocusable(
+              borderRadius: 9,
+              focusScale: 1.04,
+              onActivate: () => ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Lembretes de programas ainda não estão configurados neste player.')),
+              ),
+              builder: (_, focused) => Container(
+                width: 38,
+                height: 36,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: focused ? const Color(0xFFF5F5F7) : Colors.transparent,
+                  border: Border.all(color: const Color(0xFF353538)),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(Icons.notifications_none_rounded, size: 17, color: focused ? const Color(0xFF111114) : Colors.white),
+              ),
+            ),
+          ],
         ),
       ],
     );

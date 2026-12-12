@@ -142,15 +142,21 @@ class XtreamClient {
 
   Future<List<IptvItem>> fetchLiveStreams({String preferredExt = 'ts'}) async {
     final catMap = <String, String>{};
+    final categoryOrder = <String, int>{};
     try {
       final catsRaw = await IptvHttpLoader.loadTextSource(_apiUri('get_live_categories').toString());
       final cats = jsonDecode(catsRaw);
-      if (cats is List) {
-        for (final c in cats) {
-          if (c is Map) {
-            catMap['${c['category_id'] ?? ''}'.trim()] = _safeStr(c['category_name']) ?? 'TV ao Vivo';
-          }
-        }
+      final categories = cats is List
+          ? cats.whereType<Map>().toList()
+          : cats is Map
+              ? cats.values.whereType<Map>().toList()
+              : const <Map>[];
+      for (var index = 0; index < categories.length; index++) {
+        final category = categories[index];
+        final id = '${category['category_id'] ?? ''}'.trim();
+        if (id.isEmpty) continue;
+        catMap[id] = _safeStr(category['category_name']) ?? 'TV ao Vivo';
+        categoryOrder.putIfAbsent(id, () => index);
       }
     } catch (_) {}
 
@@ -158,7 +164,30 @@ class XtreamClient {
     final list = jsonDecode(streamsRaw);
     if (list is! List) return [];
 
-    return list.whereType<Map>().map((raw) {
+    final indexedStreams = <({Map raw, int index})>[];
+    for (var index = 0; index < list.length; index++) {
+      final raw = list[index];
+      if (raw is Map) indexedStreams.add((raw: raw, index: index));
+    }
+    if (categoryOrder.isNotEmpty) {
+      int rank(Map raw) {
+        final ids = <String>[
+          '${raw['category_id'] ?? ''}'.trim(),
+          if (raw['category_ids'] is List)
+            ...(raw['category_ids'] as List).map((id) => '${id ?? ''}'.trim()),
+        ].where((id) => id.isNotEmpty).toList();
+        final ranks = ids.map((id) => categoryOrder[id]).whereType<int>().toList();
+        return ranks.isEmpty ? 1 << 30 : ranks.reduce((a, b) => a < b ? a : b);
+      }
+
+      indexedStreams.sort((a, b) {
+        final categoryCompare = rank(a.raw).compareTo(rank(b.raw));
+        return categoryCompare != 0 ? categoryCompare : a.index.compareTo(b.index);
+      });
+    }
+
+    return indexedStreams.map((entry) {
+      final raw = entry.raw;
       final streamId = '${raw['stream_id'] ?? ''}';
       final name = _safeStr(raw['name']) ?? 'Canal $streamId';
       final catName = _resolveCategory(raw, catMap, 'TV ao Vivo');

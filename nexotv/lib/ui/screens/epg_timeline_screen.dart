@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +7,7 @@ import '../../core/dvr/dvr_recording_service.dart';
 import '../../core/iptv/catchup_url_builder.dart';
 import '../../core/iptv/epg_service.dart';
 import '../../core/models/iptv_models.dart';
+import '../../core/player/aura_player_engine.dart';
 import '../../core/storage/playlist_repository.dart';
 import '../../core/theme/apple_tv_theme.dart';
 
@@ -27,8 +27,8 @@ class EpgTimelineScreen extends ConsumerStatefulWidget {
 
 class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
   static const double _pixelsPerMinute = 4.6;
-  static const double _channelColumnWidth = 224;
-  static const double _rowHeight = 76;
+  static const double _channelColumnWidth = 88;
+  static const double _rowHeight = 68;
   static const int _hoursBefore = 2;
   static const int _hoursAfter = 12;
 
@@ -36,6 +36,14 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
   late DateTime _timelineStart;
   late DateTime _timelineEnd;
   Timer? _clockTimer;
+  Timer? _previewDebounce;
+  final TextEditingController _channelSearchController = TextEditingController();
+  String _channelSearch = '';
+  AuraPlayerEngine? _previewEngine;
+  IptvItem? _previewChannel;
+  bool _previewLoading = false;
+  String? _previewError;
+  int _previewGeneration = 0;
 
   final ScrollController _headerHorizontalCtrl = ScrollController();
   final ScrollController _gridHorizontalCtrl = ScrollController();
@@ -143,6 +151,70 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
     }
   }
 
+  void _queueChannelPreview(IptvItem? channel) {
+    if (!mounted) return;
+    if (_previewChannel?.id == channel?.id &&
+        (_previewEngine != null || _previewLoading)) return;
+
+    _previewDebounce?.cancel();
+    final generation = ++_previewGeneration;
+    final oldEngine = _previewEngine;
+    _previewEngine = null;
+    setState(() {
+      _previewChannel = channel;
+      _previewLoading = channel != null;
+      _previewError = null;
+    });
+    if (oldEngine != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(oldEngine.dispose());
+      });
+    }
+    if (channel == null) return;
+    _previewDebounce = Timer(const Duration(milliseconds: 350), () {
+      unawaited(_loadChannelPreview(channel, generation));
+    });
+  }
+
+  Future<void> _loadChannelPreview(IptvItem channel, int generation) async {
+    if (!mounted || generation != _previewGeneration) return;
+    if (channel.streamUrl.trim().isEmpty) {
+      setState(() {
+        _previewLoading = false;
+        _previewError = 'Este canal não possui um endereço de transmissão.';
+      });
+      return;
+    }
+
+    final engine = AuraPlayerEngine.createForCurrentPlatform(
+      ref.read(appStateProvider).avSettings,
+    );
+    try {
+      await engine.initialize(ref.read(appStateProvider).avSettings);
+      if (!mounted || generation != _previewGeneration) {
+        await engine.dispose();
+        return;
+      }
+      _previewEngine = engine;
+      setState(() => _previewLoading = true);
+      await engine.setVolume(0);
+      await engine.open(channel);
+      await engine.play();
+      if (mounted && generation == _previewGeneration) {
+        setState(() => _previewLoading = false);
+      }
+    } catch (error) {
+      if (identical(_previewEngine, engine)) _previewEngine = null;
+      await engine.dispose();
+      if (mounted && generation == _previewGeneration) {
+        setState(() {
+          _previewLoading = false;
+          _previewError = 'Prévia indisponível';
+        });
+      }
+    }
+  }
+
   void _showEpgUrlDialog() {
     final currentUrl = ref.read(appStateProvider).activeEpgUrl ?? '';
     final ctrl = TextEditingController(text: currentUrl);
@@ -184,6 +256,11 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
   @override
   void dispose() {
     _clockTimer?.cancel();
+    _previewDebounce?.cancel();
+    _channelSearchController.dispose();
+    final previewEngine = _previewEngine;
+    _previewEngine = null;
+    if (previewEngine != null) unawaited(previewEngine.dispose());
     _headerHorizontalCtrl.dispose();
     _gridHorizontalCtrl.dispose();
     _channelVerticalCtrl.dispose();
@@ -203,17 +280,33 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
         .toList();
 
     final groups = <String>{'Todos', ...liveChannels.map((c) => c.groupTitle)}.toList();
-    final visibleChannels = _selectedGroup == 'Todos'
+    final groupChannels = _selectedGroup == 'Todos'
         ? liveChannels
         : liveChannels.where((c) => c.groupTitle == _selectedGroup).toList();
+    final searchTerm = _channelSearch.trim().toLowerCase();
+    final visibleChannels = searchTerm.isEmpty
+        ? groupChannels
+        : groupChannels.where((channel) {
+            final channelMatches = '${channel.title} ${channel.groupTitle}'
+                .toLowerCase()
+                .contains(searchTerm);
+            final programMatches = EpgService.programsForChannel(channel, appState.epgByChannel)
+                .any((program) => '${program.title} ${program.description}'.toLowerCase().contains(searchTerm));
+            return channelMatches || programMatches;
+          }).toList();
 
     // Inicializa foco padrão no primeiro canal/programa atual
-    if (_focusedChannel == null && visibleChannels.isNotEmpty) {
+    if (visibleChannels.isNotEmpty &&
+        (_focusedChannel == null || !visibleChannels.any((channel) => channel.id == _focusedChannel!.id))) {
       final first = visibleChannels.first;
+      _focusedRowIdx = 0;
       final progs = EpgService.programsForChannel(first, appState.epgByChannel);
       _focusedChannel = first;
       _focusedProgram = EpgService.currentProgram(progs, _now) ??
           (progs.isNotEmpty ? progs.first : null);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _queueChannelPreview(first);
+      });
     }
 
     return Focus(
@@ -275,6 +368,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _buildProgramPreviewHeader(),
+                const SizedBox(height: 12),
                 Focus(
                   onKeyEvent: (_, event) {
                     if (event is KeyDownEvent &&
@@ -309,297 +403,675 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
   }
 
   Widget _buildProgramPreviewHeader() {
-    final ch = _focusedChannel;
-    final prog = _focusedProgram;
-    final isLive = prog != null && prog.isAiringAt(_now);
-    final isPast = prog != null && prog.end.isBefore(_now);
-    final hasCatchup = isPast && (ch?.catchupDays ?? 0) > 0;
+    final channel = _focusedChannel;
+    final program = _focusedProgram;
+    final isLive = program != null && program.isAiringAt(_now);
+    final isPast = program != null && program.end.isBefore(_now);
+    final hasCatchup = isPast && (channel?.catchupDays ?? 0) > 0;
+    final appState = ref.watch(appStateProvider);
+    final favorite = channel != null && appState.activeUser.favoriteIds.contains(channel.id);
+    final programs = channel == null
+        ? const <EpgProgram>[]
+        : EpgService.programsForChannel(channel, appState.epgByChannel);
+    EpgProgram? nextProgram;
+    final nextAfter = program?.end ?? _now;
+    for (final candidate in programs) {
+      if (candidate.start.isAfter(nextAfter)) {
+        nextProgram = candidate;
+        break;
+      }
+    }
+
+    final timeLabel = program == null
+        ? ''
+        : '${_timeFmt.format(program.start)} - ${_timeFmt.format(program.end)}';
+    final programStatus = program == null
+        ? 'Guia de programação'
+        : isLive
+            ? 'No ar agora'
+            : isPast
+                ? 'Programa encerrado'
+                : 'Começa em ${program.start.difference(_now).inMinutes.clamp(0, 999)} min';
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(40, 6, 40, 14),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(22),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 20),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xCC161C2E), Color(0xCC0C0E16)],
-              ),
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: AppleTvColors.glassBorder),
-            ),
-            child: Row(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      child: SizedBox(
+        height: 240,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final previewWidth =
+                (constraints.maxWidth * 0.30).clamp(280.0, 405.0).toDouble();
+            final showUpNext = constraints.maxWidth >= 1120;
+            final upNextWidth = showUpNext ? 292.0 : 0.0;
+            const gap = 18.0;
+            return Row(
               children: [
+                SizedBox(
+                  width: previewWidth,
+                  child: _buildLivePreviewPanel(channel),
+                ),
+                const SizedBox(width: gap),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          if (isLive)
-                            _StatusPill('AO VIVO', AppleTvColors.liveRed)
-                          else if (hasCatchup)
-                            _StatusPill('CATCH-UP DISPONÍVEL', AppleTvColors.accentBlue)
-                          else if (prog != null)
-                            _StatusPill('EM BREVE', AppleTvColors.glassFillFocused),
-                          if (ch != null) ...[
-                            const SizedBox(width: 10),
-                            Text(
-                              ch.title,
-                              style: const TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w700,
-                                color: AppleTvColors.textSecondary,
-                              ),
-                            ),
-                            ...ch.qualityBadges.take(3).map(
-                                  (b) => Padding(
-                                    padding: const EdgeInsets.only(left: 8),
-                                    child: _StatusPill(
-                                      b,
-                                      b.contains('Vision')
-                                          ? AppleTvColors.dolbyGold
-                                          : b.contains('Atmos')
-                                              ? AppleTvColors.atmosPurple
-                                              : AppleTvColors.glassFill,
-                                    ),
-                                  ),
-                                ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        prog?.title ?? ch?.title ?? 'Selecione um programa na grade',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.headlineMedium,
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        prog?.description ??
-                            ch?.synopsis ??
-                            'Use as setas (D-Pad) ou o mouse para navegar pela programação.',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
-                      if (prog != null) ...[
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Text(
-                              '${_timeFmt.format(prog.start)} – ${_timeFmt.format(prog.end)}',
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: AppleTvColors.textPrimary,
-                              ),
-                            ),
-                            if (isLive) ...[
-                              const SizedBox(width: 14),
-                              SizedBox(
-                                width: 180,
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(99),
-                                  child: LinearProgressIndicator(
-                                    value: prog.progressAt(_now),
-                                    minHeight: 5,
-                                    backgroundColor: Colors.white12,
-                                    color: AppleTvColors.accentBlue,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ],
+                  child: _buildCurrentProgramPanel(
+                    channel: channel,
+                    program: program,
+                    isLive: isLive,
+                    isPast: isPast,
+                    hasCatchup: hasCatchup,
+                    favorite: favorite,
+                    status: programStatus,
+                    timeLabel: timeLabel,
                   ),
                 ),
-                const SizedBox(width: 24),
-                if (ch != null)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (prog != null && !isPast)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 10),
-                          child: OutlinedButton.icon(
-                            onPressed: () async {
-                              await ref.read(dvrControllerProvider.notifier).scheduleFromEpg(ch, prog);
-                              if (mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('Gravação DVR agendada: ${prog.title}')),
-                                );
-                              }
-                            },
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: AppleTvColors.liveRed,
-                              side: const BorderSide(color: AppleTvColors.liveRed),
-                              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                            ),
-                            icon: const Icon(Icons.fiber_manual_record_rounded, size: 18),
-                            label: const Text('Gravar DVR'),
+                if (showUpNext) ...[
+                  const SizedBox(width: gap),
+                  SizedBox(
+                    width: upNextWidth,
+                    child: _buildUpNextPanel(channel, nextProgram),
+                  ),
+                ],
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLivePreviewPanel(IptvItem? channel) => ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          decoration: BoxDecoration(
+            color: const Color(0xFF090909),
+            border: Border.all(color: const Color(0xFF2C2C2F)),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (_previewEngine != null)
+                _previewEngine!.buildVideoSurface(context)
+              else
+                Container(
+                  color: const Color(0xFF050505),
+                  alignment: Alignment.center,
+                  child: _previewLoading
+                      ? const SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70),
+                        )
+                      : Icon(
+                          channel == null ? Icons.live_tv_rounded : Icons.signal_wifi_connected_no_internet_4_rounded,
+                          size: 38,
+                          color: Colors.white38,
+                        ),
+                ),
+              if (channel == null || _previewError != null)
+                Positioned.fill(
+                  child: Container(
+                    color: const Color(0x66000000),
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.all(18),
+                    child: Text(
+                      _previewError ?? 'Selecione um canal na grade para ver a prévia ao vivo.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 12, color: Colors.white70),
+                    ),
+                  ),
+                ),
+              if (channel != null)
+                Positioned(
+                  top: 10,
+                  right: 10,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE04443),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: const Text('VIVO', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900)),
+                  ),
+                ),
+              if (_previewLoading && _previewEngine != null)
+                const Positioned(
+                  top: 10,
+                  left: 10,
+                  child: SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70),
+                  ),
+                ),
+              if (channel != null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(12, 20, 12, 10),
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.transparent, Color(0xD9000000)],
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.volume_off_rounded, size: 14, color: Colors.white70),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Prévia ao vivo · ${channel.title}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.white),
                           ),
                         ),
-                      FilledButton.icon(
-                        onPressed: () {
-                          if (hasCatchup && prog != null) {
-                            final profiles = ref.read(appStateProvider).profiles;
-                            final prof = profiles.where((p) => p.id == ch.sourceProfileId).firstOrNull;
-                            final replayUrl = CatchupUrlBuilder.buildReplayUrl(
-                              channel: ch,
-                              program: prog,
-                              profile: prof,
-                            );
-                            if (replayUrl != null) {
-                              widget.onPlayChannel(IptvItem(
-                                id: '${ch.id}_replay_${prog.start.millisecondsSinceEpoch}',
-                                title: '[Replay] ${prog.title} • ${ch.title}',
-                                streamUrl: replayUrl,
-                                groupTitle: ch.groupTitle,
-                                contentType: MediaContentType.movie,
-                                userAgent: ch.userAgent,
-                                referrer: ch.referrer,
-                                qualityBadges: [...ch.qualityBadges, 'Catch-Up 7d'],
-                              ));
-                              return;
-                            }
-                          }
-                          widget.onPlayChannel(ch);
-                        },
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppleTvColors.textPrimary,
-                      foregroundColor: AppleTvColors.obsidian,
-                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
+                        if (channel.qualityBadges.isNotEmpty)
+                          Text(channel.qualityBadges.first, style: const TextStyle(fontSize: 9, color: Colors.white70)),
+                      ],
                     ),
-                    icon: Icon(
-                      hasCatchup ? Icons.history_rounded : Icons.play_arrow_rounded,
+                  ),
+                ),
+              if (channel != null)
+                Positioned.fill(
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(onTap: () => widget.onPlayChannel(channel)),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+
+  Widget _buildCurrentProgramPanel({
+    required IptvItem? channel,
+    required EpgProgram? program,
+    required bool isLive,
+    required bool isPast,
+    required bool hasCatchup,
+    required bool favorite,
+    required String status,
+    required String timeLabel,
+  }) {
+    final badges = <String>[
+      if (channel != null) ...channel.qualityBadges.take(2),
+    ];
+    final detailLine = [
+      if (channel != null) channel.title,
+      ...badges,
+      if (timeLabel.isNotEmpty) timeLabel,
+      if (status.isNotEmpty) status,
+    ].join(' · ');
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 13, 14, 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1A1A1B),
+        border: Border.all(color: const Color(0xFF29292C)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 20,
+                height: 16,
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(4)),
+                child: Icon(Icons.live_tv_rounded, size: 12, color: Colors.black.withOpacity(0.8)),
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  detailLine.isEmpty ? 'Selecione um programa na grade' : detailLine,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFFB6B6BA)),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          Text(
+            program?.title ?? channel?.title ?? 'Guia de programação',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 23, height: 1.1, fontWeight: FontWeight.w800, color: Colors.white),
+          ),
+          const SizedBox(height: 8),
+          Container(height: 2, color: const Color(0xFF8C8C90)),
+          const SizedBox(height: 9),
+          Expanded(
+            child: Text(
+              program?.description ?? channel?.synopsis ?? 'Selecione um canal para acompanhar a programação.',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 11.5, height: 1.3, color: Color(0xFFB6B6BA)),
+            ),
+          ),
+          Row(
+            children: [
+              FilledButton.icon(
+                onPressed: channel == null ? null : () => _playProgramChannel(channel, program, hasCatchup),
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: const Color(0xFF151515),
+                  minimumSize: const Size(122, 36),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+                icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                label: const Text('Assistir agora', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+              ),
+              const SizedBox(width: 7),
+              _epgIconButton(
+                icon: favorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                tooltip: favorite ? 'Remover dos favoritos' : 'Favoritar canal',
+                color: favorite ? const Color(0xFFE85865) : Colors.white,
+                onPressed: channel == null ? null : () => ref.read(appStateProvider.notifier).toggleFavorite(channel.id),
+              ),
+              const SizedBox(width: 6),
+              _epgIconButton(
+                icon: Icons.playlist_add_rounded,
+                tooltip: 'Adicionar a uma lista',
+                onPressed: channel == null ? null : () => _showChannelCollectionDialog(channel),
+              ),
+              const SizedBox(width: 6),
+              _epgIconButton(
+                icon: Icons.notifications_none_rounded,
+                tooltip: 'Criar lembrete',
+                onPressed: () => _showReminderNotConfigured(),
+              ),
+              const SizedBox(width: 6),
+              _epgIconButton(
+                icon: Icons.fiber_manual_record_rounded,
+                tooltip: 'Gravar programa',
+                color: AppleTvColors.liveRed,
+                onPressed: channel == null || program == null || isPast
+                    ? null
+                    : () async {
+                        await ref.read(dvrControllerProvider.notifier).scheduleFromEpg(channel, program);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Gravação DVR agendada: ${program.title}')),
+                          );
+                        }
+                      },
+              ),
+              const SizedBox(width: 6),
+              _epgIconButton(
+                icon: Icons.info_outline_rounded,
+                tooltip: 'Informações do programa',
+                onPressed: program == null ? null : () => _showProgramInformation(program),
+              ),
+              if (isLive && program != null) ...[
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: LinearProgressIndicator(
+                      value: program.progressAt(_now),
+                      minHeight: 4,
+                      backgroundColor: Colors.white12,
+                      color: const Color(0xFFB58BFF),
                     ),
-                    label: Text(
-                          hasCatchup ? 'Assistir Replay (${ch?.catchupDays ?? 3}d)' : 'Assistir Canal',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _epgIconButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback? onPressed,
+    Color color = Colors.white,
+  }) => SizedBox(
+        width: 38,
+        height: 36,
+        child: Tooltip(
+          message: tooltip,
+          child: IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            onPressed: onPressed,
+            icon: Icon(icon, size: 16, color: color),
+            style: IconButton.styleFrom(
+              foregroundColor: color,
+              side: const BorderSide(color: Color(0xFF38383B)),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+          ),
+        ),
+      );
+
+  Widget _buildUpNextPanel(IptvItem? channel, EpgProgram? nextProgram) => Container(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFF101011),
+          border: Border.all(color: const Color(0xFF242427)),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              const Icon(Icons.skip_next_rounded, size: 14, color: Color(0xFFBBBBBF)),
+              const SizedBox(width: 5),
+              const Text('A seguir', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFFBBBBBF))),
+            ]),
+            const SizedBox(height: 10),
+            Text(
+              nextProgram?.title ?? 'Sem próximos programas',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 14, height: 1.2, fontWeight: FontWeight.w800, color: Colors.white),
+            ),
+            if (nextProgram != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                '${_timeFmt.format(nextProgram.start)} - ${_timeFmt.format(nextProgram.end)}',
+                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF9F9FA3)),
+              ),
+              const SizedBox(height: 9),
+              Expanded(
+                child: Text(
+                  nextProgram.description.isNotEmpty
+                      ? nextProgram.description
+                      : 'Na sequência em ${channel?.title ?? 'este canal'}.',
+                  maxLines: 4,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, height: 1.35, color: Color(0xFFB3B3B7)),
+                ),
+              ),
+            ] else
+              const Expanded(
+                child: Text('A programação futura deste canal aparecerá aqui.', style: TextStyle(fontSize: 11, color: Color(0xFF858589), height: 1.35)),
+              ),
+          ],
+        ),
+      );
+
+  void _playProgramChannel(IptvItem channel, EpgProgram? program, bool hasCatchup) {
+    final isPast = program != null && program.end.isBefore(_now);
+    if (hasCatchup && isPast && program != null) {
+      final profiles = ref.read(appStateProvider).profiles;
+      final profile = profiles.where((item) => item.id == channel.sourceProfileId).firstOrNull;
+      final replayUrl = CatchupUrlBuilder.buildReplayUrl(
+        channel: channel,
+        program: program,
+        profile: profile,
+      );
+      if (replayUrl != null) {
+        widget.onPlayChannel(IptvItem(
+          id: '${channel.id}_replay_${program.start.millisecondsSinceEpoch}',
+          title: '[Replay] ${program.title} • ${channel.title}',
+          streamUrl: replayUrl,
+          groupTitle: channel.groupTitle,
+          contentType: MediaContentType.movie,
+          userAgent: channel.userAgent,
+          referrer: channel.referrer,
+          qualityBadges: [...channel.qualityBadges, 'Catch-Up ${channel.catchupDays}d'],
+        ));
+        return;
+      }
+    }
+    widget.onPlayChannel(channel);
+  }
+
+  Future<void> _showChannelCollectionDialog(IptvItem channel) async {
+    final collections = ref.read(appStateProvider).activeUser.favoriteCollections;
+    if (collections.isEmpty) {
+      _showReminderNotConfigured('Crie uma lista em Favoritos antes de adicionar canais.');
+      return;
+    }
+    final selected = <String>{
+      for (final entry in collections.entries)
+        if (entry.value.contains(channel.id)) entry.key,
+    };
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, refresh) => AlertDialog(
+          backgroundColor: AppleTvColors.cinemaSurface,
+          title: Text('Adicionar ${channel.title} a uma lista'),
+          content: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final name in collections.keys)
+                  CheckboxListTile(
+                    dense: true,
+                    value: selected.contains(name),
+                    title: Text(name),
+                    onChanged: (value) => refresh(() {
+                      if (value == true) {
+                        selected.add(name);
+                      } else {
+                        selected.remove(name);
+                      }
+                    }),
                   ),
               ],
             ),
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
+            FilledButton(
+              onPressed: () async {
+                for (final name in collections.keys) {
+                  await ref.read(appStateProvider.notifier).setFavoriteCollectionMembership(
+                        collection: name,
+                        itemId: channel.id,
+                        included: selected.contains(name),
+                      );
+                }
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
+              },
+              child: const Text('Salvar'),
+            ),
+          ],
         ),
+      ),
+    );
+  }
+
+  void _showReminderNotConfigured([String message = 'Lembretes de programas ainda não estão configurados neste player.']) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _showProgramInformation(EpgProgram program) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppleTvColors.cinemaSurface,
+        title: Text(program.title),
+        content: Text(program.description.isNotEmpty ? program.description : 'Sem descrição do programa.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Fechar')),
+        ],
       ),
     );
   }
 
   Widget _buildCategoryAndActionBar(List<String> groups) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 40),
-      child: Row(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final g in groups)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        focusNode: g == groups.first ? _epgFirstGroupFocusNode : null,
-                        label: Text(g),
-                        selected: g == _selectedGroup,
-                        onSelected: (_) {
-                          setState(() {
-                            _selectedGroup = g;
-                            _focusedRowIdx = 0;
-                            _focusedChannel = null;
-                            _focusedProgram = null;
-                          });
-                          // A seleção do grupo apenas filtra a grade e leva o foco
-                          // ao primeiro canal/programa, sem ativar reprodução.
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            if (mounted) _epgTimelineFocusNode.requestFocus();
-                          });
-                        },
-                        selectedColor: AppleTvColors.textPrimary,
-                        backgroundColor: AppleTvColors.elevatedCard,
-                        labelStyle: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          color: g == _selectedGroup
-                              ? AppleTvColors.obsidian
-                              : AppleTvColors.textSecondary,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final categoryWidth = (constraints.maxWidth * 0.37).clamp(260.0, 500.0).toDouble();
+          return Row(
+            children: [
+              SizedBox(
+                width: categoryWidth,
+                child: PopupMenuButton<String>(
+                  initialValue: _selectedGroup,
+                  tooltip: 'Selecionar categoria de canais',
+                  color: const Color(0xFF171719),
+                  onSelected: (group) {
+                    setState(() {
+                      _selectedGroup = group;
+                      _focusedRowIdx = 0;
+                      _focusedChannel = null;
+                      _focusedProgram = null;
+                    });
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted) _epgTimelineFocusNode.requestFocus();
+                    });
+                  },
+                  itemBuilder: (_) => [
+                    for (final group in groups)
+                      PopupMenuItem<String>(value: group, child: Text(group)),
+                  ],
+                  child: Container(
+                    height: 40,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF151516),
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.folder_open_rounded, size: 17, color: Color(0xFFB5B5B9)),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _selectedGroup == 'Todos' ? 'Canais' : _selectedGroup,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.white),
+                          ),
                         ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(999),
-                          side: const BorderSide(color: AppleTvColors.glassBorder),
+                        const Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: Color(0xFFB58BFF)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Container(
+                  height: 40,
+                  padding: const EdgeInsets.only(left: 11, right: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF151516),
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.search_rounded, size: 18, color: Color(0xFFB5B5B9)),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: TextField(
+                          controller: _channelSearchController,
+                          onChanged: (value) => setState(() => _channelSearch = value),
+                          style: const TextStyle(fontSize: 12, color: Colors.white),
+                          cursorColor: const Color(0xFFB58BFF),
+                          decoration: const InputDecoration(
+                            border: InputBorder.none,
+                            isDense: true,
+                            hintText: 'Buscar canais ou programas',
+                            hintStyle: TextStyle(fontSize: 12, color: Color(0xFF99999D)),
+                          ),
                         ),
                       ),
-                    ),
-                ],
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Buscar',
+                        onPressed: () => FocusScope.of(context).unfocus(),
+                        icon: const Icon(Icons.arrow_forward_rounded, size: 17, color: Colors.white70),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-            ),
+              const SizedBox(width: 9),
+              SizedBox(
+                height: 40,
+                child: FilledButton.icon(
+                  onPressed: _showAskSearchDialog,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF261733),
+                    foregroundColor: const Color(0xFFD4A8FF),
+                    side: const BorderSide(color: Color(0xFF573B6C)),
+                    padding: const EdgeInsets.symmetric(horizontal: 13),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+                  ),
+                  icon: const Icon(Icons.auto_awesome_rounded, size: 15),
+                  label: const Text('Perguntar', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              _toolbarIcon(Icons.refresh_rounded, 'Atualizar guia', _refreshGuide),
+              const SizedBox(width: 7),
+              _toolbarIcon(Icons.notifications_none_rounded, 'Lembretes', _showReminderNotConfigured),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _toolbarIcon(IconData icon, String tooltip, VoidCallback onPressed) => SizedBox(
+        width: 40,
+        height: 40,
+        child: IconButton(
+          tooltip: tooltip,
+          onPressed: onPressed,
+          icon: Icon(icon, size: 17, color: Colors.white),
+          style: IconButton.styleFrom(
+            side: const BorderSide(color: Color(0xFF363639)),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
           ),
-          const SizedBox(width: 12),
-          DropdownButtonHideUnderline(
-            child: DropdownButton<int>(
-              value: _dayOffset,
-              dropdownColor: AppleTvColors.elevatedCard,
-              items: [
-                const DropdownMenuItem(value: 0, child: Text('Hoje')),
-                const DropdownMenuItem(value: -1, child: Text('Ontem (-1d)')),
-                for (int d = -2; d >= -7; d--)
-                  DropdownMenuItem(value: d, child: Text('Há ${-d} dias')),
-              ],
-              onChanged: (v) {
-                if (v == null) return;
-                setState(() {
-                  _dayOffset = v;
-                  _recomputeWindow();
-                });
-                if (v == 0) _jumpToNow(animate: true);
-              },
-            ),
-          ),
-          const SizedBox(width: 10),
-          OutlinedButton.icon(
-            onPressed: () {
-              setState(() {
-                _dayOffset = 0;
-                _recomputeWindow();
-              });
-              _jumpToNow(animate: true);
-            },
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppleTvColors.textPrimary,
-              side: const BorderSide(color: AppleTvColors.glassBorder),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
-            ),
-            icon: const Icon(Icons.schedule_rounded, size: 17),
-            label: const Text('Agora'),
-          ),
-          const SizedBox(width: 8),
-          OutlinedButton.icon(
-            onPressed: _showEpgUrlDialog,
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppleTvColors.textPrimary,
-              side: const BorderSide(color: AppleTvColors.glassBorder),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
-            ),
-            icon: const Icon(Icons.sync_rounded, size: 17),
-            label: const Text('XMLTV'),
-          ),
+        ),
+      );
+
+  Future<void> _refreshGuide() async {
+    final appState = ref.read(appStateProvider);
+    final url = appState.activeEpgUrl ??
+        appState.profiles.map((profile) => profile.epgUrl).whereType<String>().firstWhere(
+              (value) => value.trim().isNotEmpty,
+              orElse: () => '',
+            );
+    if (url.trim().isEmpty) {
+      _showEpgUrlDialog();
+      return;
+    }
+    await ref.read(appStateProvider.notifier).loadEpgFromUrl(url);
+  }
+
+  Future<void> _showAskSearchDialog() async {
+    final controller = TextEditingController(text: _channelSearch);
+    final query = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF18181A),
+        title: const Text('Perguntar'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'Ex.: canais de notícias ao vivo'),
+          onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, controller.text.trim()), child: const Text('Buscar')),
         ],
       ),
     );
+    controller.dispose();
+    if (query == null || !mounted) return;
+    _channelSearchController.text = query;
+    setState(() => _channelSearch = query);
   }
 
   void _moveEpgSelection({
@@ -637,6 +1109,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
       _focusedChannel = ch;
       _focusedProgram = nextProg;
     });
+    _queueChannelPreview(ch);
 
     // Auto-scroll vertical suave para o canal focado
     if (_gridVerticalCtrl.hasClients) {
@@ -674,14 +1147,10 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
     final slotWidth = 30 * _pixelsPerMinute;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(40, 4, 40, 20),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: Container(
-          decoration: BoxDecoration(
-            color: AppleTvColors.cinemaSurface,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: AppleTvColors.glassBorder),
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
+      child: Container(
+          decoration: const BoxDecoration(
+            color: Colors.black,
           ),
           child: Column(
             children: [
@@ -702,12 +1171,11 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
                         ),
                       ),
                       child: Text(
-                        'CANAIS (${channels.length})',
+                        _dayOffset == 0 ? 'Hoje' : _timeFmt.format(_timelineStart),
                         style: const TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
-                          letterSpacing: 1.0,
-                          color: AppleTvColors.textMuted,
+                          color: AppleTvColors.textPrimary,
                         ),
                       ),
                     ),
@@ -796,7 +1264,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
                             onTap: () => widget.onPlayChannel(ch),
                             child: AnimatedContainer(
                               duration: const Duration(milliseconds: 160),
-                              padding: const EdgeInsets.symmetric(horizontal: 14),
+                              padding: const EdgeInsets.symmetric(horizontal: 5),
                               decoration: BoxDecoration(
                                 color: isSelected
                                     ? const Color(0x280A84FF)
@@ -806,54 +1274,23 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
                                   bottom: BorderSide(color: Color(0x14FFFFFF)),
                                 ),
                               ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 36,
-                                    height: 36,
-                                    decoration: BoxDecoration(
-                                      color: AppleTvColors.glassFill,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
+                              child: Center(
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Container(
+                                    width: 68,
+                                    height: 54,
+                                    color: const Color(0xFFF2F2F4),
                                     alignment: Alignment.center,
-                                    child: Text(
-                                      '${idx + 1}',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color: AppleTvColors.textPrimary,
-                                      ),
-                                    ),
+                                    child: ch.logoUrl != null && ch.logoUrl!.trim().isNotEmpty
+                                        ? Image.network(
+                                            ch.logoUrl!,
+                                            fit: BoxFit.contain,
+                                            errorBuilder: (_, __, ___) => _channelLogoFallback(ch),
+                                          )
+                                        : _channelLogoFallback(ch),
                                   ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          ch.title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: AppleTvColors.textPrimary,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          ch.groupTitle,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 11,
-                                            color: AppleTvColors.textMuted,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
+                                ),
                               ),
                             ),
                           );
@@ -876,7 +1313,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
                                 itemBuilder: (_, idx) {
                                   final ch = channels[idx];
                                   final programs = EpgService.programsForChannel(ch, epgMap);
-                                  return _buildChannelTimelineRow(ch, programs);
+                                  return _buildChannelTimelineRow(ch, programs, rowIndex: idx);
                                 },
                               ),
                               // Vertical Red Playhead Line ("Agora")
@@ -910,11 +1347,32 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
             ],
           ),
         ),
-      ),
     );
   }
 
-  Widget _buildChannelTimelineRow(IptvItem channel, List<EpgProgram> programs) {
+  Widget _channelLogoFallback(IptvItem channel) => Padding(
+        padding: const EdgeInsets.all(5),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.live_tv_rounded, size: 19, color: Color(0xFF333338)),
+            const SizedBox(height: 3),
+            Text(
+              channel.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 7, height: 1, fontWeight: FontWeight.w800, color: Color(0xFF333338)),
+            ),
+          ],
+        ),
+      );
+
+  Widget _buildChannelTimelineRow(
+    IptvItem channel,
+    List<EpgProgram> programs, {
+    required int rowIndex,
+  }) {
     final visible = programs.where((p) {
       return p.end.isAfter(_timelineStart) && p.start.isBefore(_timelineEnd);
     }).toList();
@@ -941,13 +1399,13 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
       ),
       child: Stack(
         children: [
-          for (final prog in visible) _buildProgramCell(channel, prog),
+          for (final prog in visible) _buildProgramCell(channel, prog, rowIndex),
         ],
       ),
     );
   }
 
-  Widget _buildProgramCell(IptvItem channel, EpgProgram prog) {
+  Widget _buildProgramCell(IptvItem channel, EpgProgram prog, int rowIndex) {
     final clampedStart = prog.start.isBefore(_timelineStart) ? _timelineStart : prog.start;
     final clampedEnd = prog.end.isAfter(_timelineEnd) ? _timelineEnd : prog.end;
     final left = clampedStart.difference(_timelineStart).inMinutes * _pixelsPerMinute;
@@ -969,13 +1427,14 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
         isLive: isLive,
         isPast: isPast,
         hasCatchup: hasCatchup,
-        progress: isLive ? prog.progressAt(_now) : 0,
         timeLabel: '${_timeFmt.format(prog.start)} – ${_timeFmt.format(prog.end)}',
         onFocused: () {
           setState(() {
             _focusedChannel = channel;
             _focusedProgram = prog;
+            _focusedRowIdx = rowIndex;
           });
+          _queueChannelPreview(channel);
         },
         onActivate: () => widget.onPlayChannel(channel),
       ),
@@ -989,7 +1448,6 @@ class _EpgProgramTile extends StatefulWidget {
   final bool isLive;
   final bool isPast;
   final bool hasCatchup;
-  final double progress;
   final String timeLabel;
   final VoidCallback onFocused;
   final VoidCallback onActivate;
@@ -1000,7 +1458,6 @@ class _EpgProgramTile extends StatefulWidget {
     required this.isLive,
     required this.isPast,
     required this.hasCatchup,
-    required this.progress,
     required this.timeLabel,
     required this.onFocused,
     required this.onActivate,
@@ -1055,30 +1512,27 @@ class _EpgProgramTileState extends State<_EpgProgramTile> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          padding: const EdgeInsets.fromLTRB(9, 6, 9, 6),
           decoration: BoxDecoration(
             color: _active
-                ? AppleTvColors.glassFillFocused
+                ? const Color(0xFF171419)
                 : widget.isLive
-                    ? const Color(0x2E0A84FF)
+                    ? const Color(0xFF211C24)
                     : widget.isPast
-                        ? const Color(0x14FFFFFF)
-                        : AppleTvColors.elevatedCard,
-            borderRadius: BorderRadius.circular(12),
+                        ? const Color(0xFF101011)
+                        : const Color(0xFF1A1A1C),
+            borderRadius: BorderRadius.circular(9),
             border: Border.all(
               color: _active
-                  ? AppleTvColors.glassBorderFocused
-                  : widget.isLive
-                      ? AppleTvColors.accentBlue.withOpacity(0.7)
-                      : AppleTvColors.glassBorder,
-              width: _active ? 2.0 : 1.0,
+                  ? const Color(0xFFB58BFF)
+                  : const Color(0xFF252528),
+              width: _active ? 1.5 : 1.0,
             ),
             boxShadow: _active
                 ? [
                     BoxShadow(
-                      color: AppleTvColors.accentBlue.withOpacity(0.32),
-                      blurRadius: 16,
-                      offset: const Offset(0, 4),
+                      color: const Color(0xFFB58BFF).withOpacity(0.16),
+                      blurRadius: 8,
                     ),
                   ]
                 : null,
@@ -1087,6 +1541,17 @@ class _EpgProgramTileState extends State<_EpgProgramTile> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
+              Text(
+                widget.timeLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF96969B),
+                ),
+              ),
+              const SizedBox(height: 4),
               Row(
                 children: [
                   Expanded(
@@ -1095,76 +1560,27 @@ class _EpgProgramTileState extends State<_EpgProgramTile> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
                         color: widget.isPast && !_active
-                            ? AppleTvColors.textMuted
-                            : AppleTvColors.textPrimary,
+                            ? const Color(0xFF68686D)
+                            : Colors.white,
                       ),
                     ),
                   ),
                   if (widget.hasCatchup)
                     const Padding(
-                      padding: EdgeInsets.only(left: 6),
+                      padding: EdgeInsets.only(left: 5),
                       child: Icon(
                         Icons.history_rounded,
-                        size: 14,
-                        color: AppleTvColors.hdrCyan,
+                        size: 12,
+                        color: Color(0xFFB58BFF),
                       ),
                     ),
                 ],
               ),
-              const SizedBox(height: 3),
-              Text(
-                widget.timeLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 11,
-                  color: AppleTvColors.textMuted,
-                ),
-              ),
-              if (widget.isLive) ...[
-                const SizedBox(height: 5),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(99),
-                  child: LinearProgressIndicator(
-                    value: widget.progress,
-                    minHeight: 3,
-                    backgroundColor: Colors.white12,
-                    color: AppleTvColors.accentBlue,
-                  ),
-                ),
-              ],
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _StatusPill extends StatelessWidget {
-  final String text;
-  final Color color;
-
-  const _StatusPill(this.text, this.color);
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.85),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        text,
-        style: const TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.4,
-          color: Colors.white,
         ),
       ),
     );

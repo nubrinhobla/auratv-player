@@ -12,10 +12,40 @@ import '../storage/playlist_repository.dart';
 import 'dvr_models.dart';
 import 'dvr_storage_manager.dart';
 
+/// Seleciona uma variante HLS de menor impacto para reduzir a disputa de banda
+/// com o player quando o canal está sendo assistido durante a gravação.
+String? selectDvrHlsVariant(
+  List<String> lines, {
+  int maxBandwidth = 4500000,
+}) {
+  String? bestUnderLimit;
+  var bestUnderLimitBandwidth = -1;
+  String? lowestBandwidthVariant;
+  var lowestBandwidth = 1 << 62;
+
+  for (var index = 0; index < lines.length; index++) {
+    final line = lines[index];
+    if (!line.startsWith('#EXT-X-STREAM-INF') || index + 1 >= lines.length) continue;
+    final variant = lines[index + 1].trim();
+    if (variant.isEmpty || variant.startsWith('#')) continue;
+    final match = RegExp(r'BANDWIDTH=(\d+)').firstMatch(line);
+    final bandwidth = int.tryParse(match?.group(1) ?? '') ?? 0;
+
+    if (bandwidth < lowestBandwidth) {
+      lowestBandwidth = bandwidth;
+      lowestBandwidthVariant = variant;
+    }
+    if (bandwidth <= maxBandwidth && bandwidth > bestUnderLimitBandwidth) {
+      bestUnderLimitBandwidth = bandwidth;
+      bestUnderLimit = variant;
+    }
+  }
+  return bestUnderLimit ?? lowestBandwidthVariant;
+}
+
 /// Motor de gravação DVR robusto para Windows e Android TV 14:
-/// - Preserva 100% da qualidade original (remux/dump sem recodificação: 4K, HDR, Dolby Vision, 5.1/7.1/Atmos).
-/// - Suporta nativamente streams HLS (.m3u8) com resolução de Master Playlist + deduplicação de segmentos .ts
-///   e streams MPEG-TS diretos com reconexão automática.
+/// - Grava sem recodificação; em HLS seleciona perfil compatível com o limite de banda do DVR.
+/// - Suporta Master Playlist HLS (.m3u8), deduplicação de segmentos e streams MPEG-TS diretos com reconexão.
 /// - No Android TV 14, ativa um Foreground Service (`dataSync`) nativo para o sistema operacional nunca
 ///   interromper gravações em segundo plano.
 /// - Agendador automático integrado ao Guia EPG com margem de segurança (pre/post padding).
@@ -28,7 +58,9 @@ class DvrController extends StateNotifier<List<DvrRecording>> {
   final Map<String, _ActiveRecorderJob> _activeJobs = {};
   final Set<String> _launchingIds = <String>{};
   Timer? _schedulerTimer;
-  DateTime _lastProgressPersistAt = DateTime.fromMillisecondsSinceEpoch(0);
+  final Map<String, DateTime> _lastProgressStateAt = {};
+  final Map<String, DateTime> _lastProgressPersistAt = {};
+  final Map<String, int> _latestProgressBytes = {};
 
   static int _defaultStartMargin() => 1;
   static int _defaultEndMargin() => 2;
@@ -76,6 +108,10 @@ class DvrController extends StateNotifier<List<DvrRecording>> {
     String? programTitle,
     Duration maxDuration = const Duration(hours: 3),
   }) async {
+    final active = state.where((recording) =>
+        recording.channelId == channel.id && recording.status == DvrStatus.recording).firstOrNull;
+    if (active != null) return active;
+
     final now = DateTime.now();
     final rec = DvrRecording(
       id: 'dvr_${now.millisecondsSinceEpoch}',
@@ -187,10 +223,17 @@ class DvrController extends StateNotifier<List<DvrRecording>> {
       final job = _ActiveRecorderJob(
         recording: rec.copyWith(filePath: filePath),
         onProgress: (bytes) {
+          _latestProgressBytes[rec.id] = bytes;
           final now = DateTime.now();
-          final persistProgress = now.difference(_lastProgressPersistAt) >=
-              const Duration(seconds: 30);
-          if (persistProgress) _lastProgressPersistAt = now;
+          // Evita rebuilds de toda a tela a cada bloco de poucas centenas de KB.
+          // Gravação em alta taxa atualizava o provider várias vezes por segundo
+          // e competia com o decode/render do vídeo ao vivo.
+          final lastUiUpdate = _lastProgressStateAt[rec.id] ?? DateTime.fromMillisecondsSinceEpoch(0);
+          if (now.difference(lastUiUpdate) < const Duration(seconds: 2)) return;
+          _lastProgressStateAt[rec.id] = now;
+          final lastPersist = _lastProgressPersistAt[rec.id] ?? DateTime.fromMillisecondsSinceEpoch(0);
+          final persistProgress = now.difference(lastPersist) >= const Duration(seconds: 30);
+          if (persistProgress) _lastProgressPersistAt[rec.id] = now;
           _updateRecord(
             rec.id,
             (r) => r.copyWith(bytesWritten: bytes),
@@ -199,11 +242,15 @@ class DvrController extends StateNotifier<List<DvrRecording>> {
         },
         onFinished: (error) {
           _activeJobs.remove(rec.id);
+          final finalBytes = _latestProgressBytes.remove(rec.id);
+          _lastProgressStateAt.remove(rec.id);
+          _lastProgressPersistAt.remove(rec.id);
           _updateRecord(
             rec.id,
             (r) => r.copyWith(
               status: error == null ? DvrStatus.completed : DvrStatus.failed,
               errorMessage: error,
+              bytesWritten: finalBytes ?? r.bytesWritten,
             ),
           );
           _syncAndroidForegroundService();
@@ -342,26 +389,14 @@ class _ActiveRecorderJob {
 
       final lines = res.body.split(RegExp(r'\r?\n')).map((l) => l.trim()).toList();
 
-      // Se for Master Playlist, escolhe a variante de maior BANDWIDTH
-      if (lines.any((l) => l.startsWith('#EXT-X-STREAM-INF'))) {
-        int bestBw = -1;
-        String? bestVariant;
-        for (int i = 0; i < lines.length; i++) {
-          if (lines[i].startsWith('#EXT-X-STREAM-INF')) {
-            final bwMatch = RegExp(r'BANDWIDTH=(\d+)').firstMatch(lines[i]);
-            final bw = int.tryParse(bwMatch?.group(1) ?? '0') ?? 0;
-            if (i + 1 < lines.length && !lines[i + 1].startsWith('#')) {
-              if (bw >= bestBw) {
-                bestBw = bw;
-                bestVariant = lines[i + 1];
-              }
-            }
-          }
-        }
-        if (bestVariant != null) {
-          playlistUri = playlistUri.resolve(bestVariant);
-          continue;
-        }
+      // Em gravação simultânea com reprodução, evite a variante mais pesada:
+      // baixar a qualidade máxima duplicava a banda e podia derrubar o buffer
+      // do player em conexões IPTV limitadas. Usa a maior variante até 4,5 Mb/s;
+      // se todas forem maiores, usa a menor disponível.
+      final selectedVariant = selectDvrHlsVariant(lines);
+      if (selectedVariant != null) {
+        playlistUri = playlistUri.resolve(selectedVariant);
+        continue;
       }
 
       int targetDurationSec = 4;
@@ -379,13 +414,13 @@ class _ActiveRecorderJob {
       for (final segUrl in segments) {
         if (_cancelled || DateTime.now().isAfter(recording.endTime)) break;
         if (seenSegments.contains(segUrl)) continue;
-        seenSegments.add(segUrl);
 
         try {
           final segRes = await _http!
               .get(Uri.parse(segUrl), headers: _headers)
               .timeout(const Duration(seconds: 15));
           if (segRes.statusCode == 200 && segRes.bodyBytes.isNotEmpty) {
+            seenSegments.add(segUrl);
             sink.add(segRes.bodyBytes);
             _bytesWritten += segRes.bodyBytes.length;
             if (_bytesWritten - lastProgressReport >= 256 * 1024) {

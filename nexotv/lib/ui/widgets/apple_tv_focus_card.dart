@@ -18,6 +18,8 @@ class AppleTvFocusCard extends ConsumerStatefulWidget {
   final bool isFavorite;
   final int? rankNumber;
   final bool isPortraitPoster;
+  final bool showBadge;
+  final bool showPortraitTitle;
   final FocusNode? focusNode;
   final bool autofocus;
   final VoidCallback? onMoveLeft;
@@ -35,6 +37,8 @@ class AppleTvFocusCard extends ConsumerStatefulWidget {
     this.isFavorite = false,
     this.rankNumber,
     this.isPortraitPoster = false,
+    this.showBadge = true,
+    this.showPortraitTitle = true,
     this.focusNode,
     this.autofocus = false,
     this.onMoveLeft,
@@ -221,32 +225,33 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
                                 ),
                               ),
                             ),
-                          Positioned(
-                            top: 10,
-                            right: 10,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: widget.item.contentType == MediaContentType.live
-                                    ? AppleTvColors.liveRed.withOpacity(0.92)
-                                    : Colors.black54,
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                widget.item.contentType == MediaContentType.live
-                                    ? 'AO VIVO'
-                                    : (widget.item.qualityBadges.isNotEmpty
-                                        ? widget.item.qualityBadges.first
-                                        : 'Nexo TV'),
-                                style: const TextStyle(
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 0.4,
-                                  color: Colors.white,
+                          if (widget.showBadge)
+                            Positioned(
+                              top: 10,
+                              right: 10,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: widget.item.contentType == MediaContentType.live
+                                      ? AppleTvColors.liveRed.withOpacity(0.92)
+                                      : Colors.black54,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  widget.item.contentType == MediaContentType.live
+                                      ? 'AO VIVO'
+                                      : (widget.item.qualityBadges.isNotEmpty
+                                          ? widget.item.qualityBadges.first
+                                          : 'Nexo TV'),
+                                  style: const TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.4,
+                                    color: Colors.white,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
                           if (widget.watchProgressRatio != null && widget.watchProgressRatio! > 0)
                             Positioned(
                               left: 10,
@@ -262,7 +267,7 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
                                 ),
                               ),
                             ),
-                          if (widget.isPortraitPoster)
+                          if (widget.isPortraitPoster && widget.showPortraitTitle)
                             Positioned(
                               left: 10,
                               right: 10,

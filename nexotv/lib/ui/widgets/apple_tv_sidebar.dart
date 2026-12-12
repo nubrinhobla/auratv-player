@@ -19,6 +19,7 @@ class SidebarNavItem {
 class AppleTvSidebar extends StatefulWidget {
   final List<SidebarNavItem> items;
   final int selectedIndex;
+  final Map<int, FocusNode> itemFocusNodes;
   final ValueChanged<int> onSelected;
   final UserProfile activeUser;
   final List<PlaylistProfile> playlists;
@@ -35,6 +36,7 @@ class AppleTvSidebar extends StatefulWidget {
     super.key,
     required this.items,
     required this.selectedIndex,
+    required this.itemFocusNodes,
     required this.onSelected,
     required this.activeUser,
     required this.playlists,
@@ -148,9 +150,9 @@ class _AppleTvSidebarState extends State<AppleTvSidebar> {
                           label: item.label,
                           selected: widget.selectedIndex == item.index,
                           autofocus: widget.selectedIndex == item.index,
-                          focusNode: widget.selectedIndex == item.index
-                              ? widget.activeItemFocusNode
-                              : null,
+                          key: ValueKey('sidebar_nav_${item.index}'),
+                          focusNode: widget.itemFocusNodes[item.index] ??
+                              (widget.selectedIndex == item.index ? widget.activeItemFocusNode : null),
                           onTap: () => widget.onSelected(item.index),
                           onMoveRight: widget.onMoveRightToContent,
                         ),
@@ -314,6 +316,7 @@ class _SidebarTile extends StatelessWidget {
   final VoidCallback? onMoveRight;
 
   const _SidebarTile({
+    super.key,
     required this.icon,
     required this.label,
     required this.selected,
@@ -341,12 +344,13 @@ class _SidebarTile extends StatelessWidget {
             curve: Curves.easeOutCubic,
             padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
             decoration: BoxDecoration(
-              color: isFocused
-                  ? const Color(0xFFF5F5F7)
-                  : (selected ? const Color(0xFF35214E) : Colors.transparent),
+              color: selected ? const Color(0xFF35214E) : Colors.transparent,
               borderRadius: BorderRadius.circular(11),
               border: Border.all(
-                color: selected && !isFocused ? const Color(0x557F55C8) : Colors.transparent,
+                color: isFocused
+                    ? const Color(0xFFB58BFF)
+                    : (selected ? const Color(0x557F55C8) : Colors.transparent),
+                width: isFocused ? 1.5 : 1,
               ),
             ),
             child: Row(
@@ -354,7 +358,7 @@ class _SidebarTile extends StatelessWidget {
                 Icon(
                   icon,
                   size: 17,
-                  color: isFocused ? const Color(0xFF111114) : const Color(0xFFD7B7FF),
+                  color: selected || isFocused ? const Color(0xFFD7B7FF) : const Color(0xFFAFAFB7),
                 ),
                 const SizedBox(width: 13),
                 Expanded(
@@ -365,7 +369,7 @@ class _SidebarTile extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                      color: isFocused ? const Color(0xFF111114) : const Color(0xEBFFFFFF),
+                      color: const Color(0xEBFFFFFF),
                     ),
                   ),
                 ),

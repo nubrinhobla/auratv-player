@@ -43,9 +43,15 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   String? _lastScheduledStatus;
   int _heroIndex = 0;
   String _favoriteFilter = 'Todos';
+  String? _hoveredFavoriteId;
   bool _sidebarOpen = true;
   final FocusNode _homeFocusNode = FocusNode();
-  final FocusNode _sidebarActiveFocusNode = FocusNode(debugLabel: 'sidebar_active');
+  final Map<int, FocusNode> _sidebarItemFocusNodes = {
+    for (final item in _navItems)
+      item.index: FocusNode(debugLabel: 'sidebar_${item.index}'),
+  };
+  FocusNode get _sidebarActiveFocusNode =>
+      _sidebarItemFocusNodes[_tabIndex] ?? _sidebarItemFocusNodes[0]!;
   final FocusNode _homeFirstContentFocusNode = FocusNode(debugLabel: 'home_first_content');
   final FocusNode _contentPanelNode = FocusNode(debugLabel: 'main_content_panel');
   StreamSubscription<GamepadCommand>? _gpSub;
@@ -77,7 +83,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   static const _navItems = [
     SidebarNavItem('Início', Icons.home_rounded, 0),
     SidebarNavItem('Favoritos', Icons.favorite_rounded, 9),
-    SidebarNavItem('Central esportiva', Icons.sports_soccer_rounded, 10),
     SidebarNavItem('Guia', Icons.view_timeline_rounded, 4),
     SidebarNavItem('TV ao vivo', Icons.live_tv_rounded, 1),
     SidebarNavItem('Reprises', Icons.history_rounded, 5),
@@ -86,13 +91,15 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     SidebarNavItem('Downloads', Icons.download_for_offline_outlined, 6),
     SidebarNavItem('Multi-View', Icons.grid_view_rounded, 7),
     SidebarNavItem('Ajustes', Icons.settings_outlined, 8),
-    SidebarNavItem('Gravações DVR', Icons.fiber_manual_record_outlined, 11),
+    SidebarNavItem('Gravações DVR', Icons.fiber_manual_record_outlined, 10),
   ];
 
   @override
   void dispose() {
     _homeFocusNode.dispose();
-    _sidebarActiveFocusNode.dispose();
+    for (final node in _sidebarItemFocusNodes.values) {
+      node.dispose();
+    }
     _homeFirstContentFocusNode.dispose();
     _gpSub?.cancel();
     _statusDismissTimer?.cancel();
@@ -109,6 +116,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       _heroIndex = 0;
       _selectedCategory = 'Todas';
       _initialCategoryGroup = initialGroup;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _sidebarOpen) _sidebarActiveFocusNode.requestFocus();
     });
   }
 
@@ -711,8 +721,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   7 => const MultiViewScreen(),
                   8 => _buildAppleTvSettingsView(appState),
                   9 => _buildFavoritesView(appState),
-                  10 => _buildSportsCenterView(appState),
-                  11 => DvrLibraryScreen(onPlayRecording: _openPlayer),
+                  10 => DvrLibraryScreen(onPlayRecording: _openPlayer),
                   _ => _buildAppleTvHomeView(appState),
                 },
                   ),
@@ -774,6 +783,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 child: AppleTvSidebar(
                   items: _navItems,
                   selectedIndex: _tabIndex,
+                  itemFocusNodes: _sidebarItemFocusNodes,
                   onSelected: (i) => _navigateToTab(i),
                   activeUser: appState.activeUser,
                   playlists: appState.profiles,
@@ -885,698 +895,556 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         hay.contains('2025');
   }
 
-  String? _findReleaseGroupKey(Iterable<String> groupNames) {
-    final candidates = groupNames
-        .toSet()
-        .where((group) => _isReleaseLabel(group, ''))
-        .toList();
-    // If several existing playlist groups match the release heuristic, prefer
-    // an explicit releases label over a year-only group (e.g. Oscar 2025).
-    int priority(String group) {
-      final label = group.toLowerCase();
-      if (label.contains('lançamento') ||
-          label.contains('lancamento') ||
-          label.contains('novidade') ||
-          label.contains('estreia') ||
-          label.contains('releases')) {
-        return 0;
-      }
-      return 1;
-    }
-
-    candidates.sort((a, b) => priority(a).compareTo(priority(b)));
-    return candidates.firstOrNull;
-  }
-
   Widget _buildAppleTvHomeView(AppState appState) {
     final leftPad = _sidebarOpen ? 206.0 : 38.0;
-
     final allMovies = appState.visibleItems
-        .where((i) =>
-            i.contentType == MediaContentType.movie &&
-            !_isOscar2025Group(i.groupTitle))
+        .where((item) => item.contentType == MediaContentType.movie)
         .toList();
-    final allSeries = appState.visibleSeries
-        .where((s) => !_isOscar2025Group(s.groupTitle))
+    final allSeries = appState.visibleSeries;
+    final allLive = appState.visibleItems
+        .where((item) => item.contentType == MediaContentType.live)
         .toList();
+
+    _HomeShelfEntry movieEntry(IptvItem movie) => _HomeShelfEntry(
+          id: movie.id,
+          movie: movie,
+        );
+    _HomeShelfEntry seriesEntry(SeriesShow show) => _HomeShelfEntry(
+          id: show.id,
+          series: show,
+        );
+
+    final recentlyAddedMovies = [...allMovies]
+      ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
+    final recentlyAddedSeries = [...allSeries]
+      ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
+    final featuredMovies = allMovies
+        .where((movie) => _isReleaseLabel(movie.groupTitle, movie.title))
+        .toList()
+      ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
+    if (featuredMovies.isEmpty) featuredMovies.addAll(recentlyAddedMovies);
+    final featuredSeries = allSeries
+        .where((show) => _isReleaseLabel(show.groupTitle, '${show.title} ${show.year ?? ''}'))
+        .toList()
+      ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
+    if (featuredSeries.isEmpty) featuredSeries.addAll(recentlyAddedSeries);
+
+    bool isTopGroup(String group) {
+      final value = group.toLowerCase();
+      return value.contains('top 10') || value.contains('top10') ||
+          value.contains('mais visto') || value.contains('mais assist') ||
+          value.contains('em alta') || value.contains('popular') ||
+          value.contains('ranking') || value.contains('trending');
+    }
+
+    final topMovies = allMovies.where((item) => isTopGroup(item.groupTitle)).toList();
+    if (topMovies.isEmpty) {
+      topMovies.addAll([...allMovies]
+        ..sort((a, b) {
+          final rating = b.rating.compareTo(a.rating);
+          return rating != 0 ? rating : b.addedTimestamp.compareTo(a.addedTimestamp);
+        }));
+    }
+    final topSeries = allSeries.where((show) => isTopGroup(show.groupTitle)).toList();
+    if (topSeries.isEmpty) {
+      topSeries.addAll([...allSeries]
+        ..sort((a, b) {
+          final rating = b.rating.compareTo(a.rating);
+          return rating != 0 ? rating : b.addedTimestamp.compareTo(a.addedTimestamp);
+        }));
+    }
+
+    final favoriteIds = appState.activeUser.favoriteIds.toSet();
+    final favorites = <_HomeShelfEntry>[
+      ...allMovies.where((item) => favoriteIds.contains(item.id)).map(movieEntry),
+      ...allSeries.where((show) => favoriteIds.contains(show.id)).map(seriesEntry),
+      ...allLive.where((item) => favoriteIds.contains(item.id)).map(movieEntry),
+    ];
+    final favoriteOrder = <String, int>{
+      for (var index = 0; index < appState.activeUser.favoriteIds.length; index++)
+        appState.activeUser.favoriteIds[index]: index,
+    };
+    favorites.sort((a, b) =>
+        (favoriteOrder[a.id] ?? 1 << 30).compareTo(favoriteOrder[b.id] ?? 1 << 30));
+
+    final continueCards = <({
+      IptvItem item,
+      DateTime updatedAt,
+      double progress,
+      VoidCallback onSelect,
+    })>[];
+    for (final entry in appState.continueWatchingMovies) {
+      continueCards.add((
+        item: entry.movie,
+        updatedAt: entry.progress.updatedAt,
+        progress: entry.progress.ratio,
+        onSelect: () => _openItemSmart(entry.movie),
+      ));
+    }
+    for (final entry in appState.continueWatchingSeries) {
+      final show = entry.series;
+      continueCards.add((
+        item: IptvItem(
+          id: show.id,
+          title: show.title,
+          streamUrl: '',
+          groupTitle: show.groupTitle,
+          contentType: MediaContentType.series,
+          logoUrl: show.backdropUrl ?? show.posterUrl,
+          backdropUrl: show.backdropUrl,
+          qualityBadges: show.qualityBadges,
+        ),
+        updatedAt: entry.progress.updatedAt,
+        progress: entry.progress.ratio,
+        onSelect: () => _openSeries(show),
+      ));
+    }
+    continueCards.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+
     final sportsPattern = RegExp(
       r'\b(esporte|sports?|futebol|sportv|espn|premiere|combate|ufc|nba|nfl|formula ?1|luta)\b',
       caseSensitive: false,
     );
-    final sportsChannels = appState.visibleItems.where((item) =>
-        item.contentType == MediaContentType.live &&
-        sportsPattern.hasMatch('${item.title} ${item.groupTitle}')).take(10).toList();
+    final sportsChannels = allLive
+        .where((item) => sportsPattern.hasMatch('${item.title} ${item.groupTitle}'))
+        .take(10)
+        .toList();
+    final tvChannelsWithArt = allLive
+        .where((item) => (item.logoUrl ?? item.backdropUrl ?? '').trim().isNotEmpty)
+        .take(24)
+        .toList();
 
-    // 1. Filtra Lançamentos de Filmes e Séries e ordena pelos MAIS NOVOS adicionados na lista IPTV!
-    final releaseMovies = allMovies
-        .where((m) => _isReleaseLabel(m.groupTitle, m.title))
-        .toList()
-      ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
-    final sortedAllMovies = [...allMovies]
-      ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
-    final featuredMovies = releaseMovies.isNotEmpty ? releaseMovies : sortedAllMovies;
-
-    final releaseSeries = allSeries
-        .where((s) => _isReleaseLabel(s.groupTitle, '${s.title} ${s.year ?? ''}'))
-        .toList()
-      ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
-    final sortedAllSeries = [...allSeries]
-      ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
-    final featuredSeries = releaseSeries.isNotEmpty ? releaseSeries : sortedAllSeries;
-
-    bool isTopGroup(String g) {
-      final l = g.toLowerCase();
-      return l.contains('top 10') ||
-          l.contains('top10') ||
-          l.contains('mais visto') ||
-          l.contains('mais assist') ||
-          l.contains('em alta') ||
-          l.contains('popular') ||
-          l.contains('ranking') ||
-          l.contains('trending');
-    }
-
-    // Coleções adicionais vêm somente de grupos realmente presentes na fonte IPTV.
-    // Isso permite reproduzir as prateleiras temáticas das referências sem inventar
-    // provedores, gêneros ou títulos que a playlist não forneceu.
-    final collectionShelves = <String, List<IptvItem>>{};
-    for (final item in allMovies) {
-      final label = item.groupTitle.trim();
-      if (label.isEmpty || _isReleaseLabel(label, item.title) || isTopGroup(label)) continue;
-      (collectionShelves[label] ??= <IptvItem>[]).add(item);
-    }
-    final collectionSeries = <String, List<SeriesShow>>{};
-    for (final show in allSeries) {
-      final label = show.groupTitle.trim();
-      if (label.isEmpty || _isReleaseLabel(label, show.title) || isTopGroup(label)) continue;
-      (collectionSeries[label] ??= <SeriesShow>[]).add(show);
-    }
-    final collectionLabels = <String>{...collectionShelves.keys, ...collectionSeries.keys}
-        .where((label) => (collectionShelves[label]?.length ?? 0) + (collectionSeries[label]?.length ?? 0) >= 4)
-        .toList()
-      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-
-    // Os atalhos da Home apontam para grupos reais da playlist, não para uma
-    // categoria sintética de Lançamentos.
-    final movieReleasesGroupKey =
-        _findReleaseGroupKey(allMovies.map((movie) => movie.groupTitle));
-    final seriesReleasesGroupKey =
-        _findReleaseGroupKey(allSeries.map((series) => series.groupTitle));
-
-    // 2. TOP 10 REAL: procura grupo de ranking/mais vistos na lista IPTV (ex: Top 10, Mais Assistidos, Em Alta);
-    //    se não houver grupo dedicado, ranqueia pela maior nota (rating) + mais recentes!
-    final rankedMoviesGroup = allMovies.where((m) => isTopGroup(m.groupTitle)).toList();
-    final top10Movies = rankedMoviesGroup.isNotEmpty
-        ? rankedMoviesGroup.take(10).toList()
-        : ([...featuredMovies]
-              ..sort((a, b) {
-                final r = b.rating.compareTo(a.rating);
-                return r != 0 ? r : b.addedTimestamp.compareTo(a.addedTimestamp);
-              }))
-            .take(10)
-            .toList();
-
-    final rankedSeriesGroup = allSeries.where((s) => isTopGroup(s.groupTitle)).toList();
-    final top10Series = rankedSeriesGroup.isNotEmpty
-        ? rankedSeriesGroup.take(10).toList()
-        : ([...featuredSeries]
-              ..sort((a, b) {
-                final r = b.rating.compareTo(a.rating);
-                return r != 0 ? r : b.addedTimestamp.compareTo(a.addedTimestamp);
-              }))
-            .take(10)
-            .toList();
-
-    // 2. Monta o Carrossel Hero SUPERIOR APENAS com Lançamentos de Filmes e Séries (nunca canais ao vivo!)
     final heroPool = <_HeroShowcaseEntry>[];
-    final heroMoviesWithArt = featuredMovies
-        .where((m) => (m.backdropUrl ?? m.logoUrl ?? '').isNotEmpty)
-        .take(4)
-        .toList();
-    final heroSeriesWithArt = featuredSeries
-        .where((s) => (s.backdropUrl ?? s.posterUrl ?? '').isNotEmpty)
-        .take(4)
-        .toList();
-
-    final maxPairs = heroMoviesWithArt.length > heroSeriesWithArt.length
-        ? heroMoviesWithArt.length
-        : heroSeriesWithArt.length;
-    for (int i = 0; i < maxPairs && heroPool.length < 7; i++) {
-      if (i < heroMoviesWithArt.length) {
-        final m = heroMoviesWithArt[i];
+    final heroMovies = featuredMovies
+        .where((movie) => (movie.backdropUrl ?? movie.logoUrl ?? '').isNotEmpty)
+        .take(4);
+    final heroSeries = featuredSeries
+        .where((show) => (show.backdropUrl ?? show.posterUrl ?? '').isNotEmpty)
+        .take(4);
+    final maxHeroPairs = heroMovies.length > heroSeries.length
+        ? heroMovies.length
+        : heroSeries.length;
+    final movieList = heroMovies.toList();
+    final seriesList = heroSeries.toList();
+    for (var index = 0; index < maxHeroPairs && heroPool.length < 8; index++) {
+      if (index < seriesList.length) {
+        final show = seriesList[index];
         heroPool.add(_HeroShowcaseEntry(
-          id: m.id,
-          title: m.title,
-          groupTitle: m.groupTitle,
-          backdropUrl: m.backdropUrl ?? m.logoUrl,
-          synopsis: m.synopsis,
-          qualityBadges: ['FILME • LANÇAMENTO', ...m.qualityBadges.take(3)],
-          isSeries: false,
-          movieItem: m,
+          id: show.id,
+          title: show.title,
+          groupTitle: show.groupTitle,
+          backdropUrl: show.backdropUrl ?? show.posterUrl,
+          posterUrl: show.posterUrl,
+          synopsis: show.synopsis,
+          rating: show.rating,
+          qualityBadges: show.qualityBadges,
+          isSeries: true,
+          seriesShow: show,
         ));
       }
-      if (i < heroSeriesWithArt.length && heroPool.length < 7) {
-        final s = heroSeriesWithArt[i];
+      if (index < movieList.length) {
+        final movie = movieList[index];
         heroPool.add(_HeroShowcaseEntry(
-          id: s.id,
-          title: s.title,
-          groupTitle: s.groupTitle,
-          backdropUrl: s.backdropUrl ?? s.posterUrl,
-          synopsis: s.synopsis,
-          qualityBadges: [
-            'SÉRIE • LANÇAMENTO',
-            if (s.year != null && s.year!.isNotEmpty) s.year!,
-            ...s.qualityBadges.take(2),
-          ],
-          isSeries: true,
-          seriesShow: s,
+          id: movie.id,
+          title: movie.title,
+          groupTitle: movie.groupTitle,
+          backdropUrl: movie.backdropUrl ?? movie.logoUrl,
+          posterUrl: movie.logoUrl,
+          synopsis: movie.synopsis,
+          rating: movie.rating,
+          qualityBadges: movie.qualityBadges,
+          isSeries: false,
+          movieItem: movie,
         ));
       }
     }
+    final activeHero = heroPool.isEmpty
+        ? null
+        : heroPool[_heroIndex % heroPool.length];
 
-    final activeHero =
-        heroPool.isNotEmpty ? heroPool[_heroIndex % heroPool.length] : null;
+    final providerPatterns = <(String, String)>[
+      ('Netflix', r'\bnetflix\b'),
+      ('HBO Max', r'\b(hbo|max)\b'),
+      ('Disney+', r'\b(disney|disneyplus)\b|\bdisney\s*\+'),
+      ('Prime Video', r'\b(prime\s*video|amazon\s*prime|prime)\b'),
+      ('Paramount+', r'\b(paramount|paramountplus)\b|\bparamount\s*\+'),
+      ('Apple TV+', r'\b(appletvplus|apple\s*tv)\b|\bapple\s*tv\s*\+'),
+      ('Hulu', r'\bhulu\b'),
+      ('Peacock', r'\bpeacock\b'),
+      ('Globoplay', r'\b(globoplay|globo\s*play)\b'),
+      ('Crunchyroll', r'\b(crunchyroll)\b'),
+      ('Star+', r'\bstar\s*\+'),
+    ];
+    bool matches(String value, String pattern) =>
+        RegExp(pattern, caseSensitive: false).hasMatch(value);
+    final providerShelves = <String, List<_HomeShelfEntry>>{};
+    for (final provider in providerPatterns) {
+      final entries = <_HomeShelfEntry>[
+        ...allMovies
+            .where((item) => matches('${item.groupTitle} ${item.title}', provider.$2))
+            .map(movieEntry),
+        ...allSeries
+            .where((show) => matches('${show.groupTitle} ${show.title}', provider.$2))
+            .map(seriesEntry),
+      ];
+      final ids = <String>{};
+      final uniqueEntries = entries.where((entry) => ids.add(entry.id)).toList();
+      if (uniqueEntries.isNotEmpty) providerShelves[provider.$1] = uniqueEntries;
+    }
+
+    final franchiseRules = <(String, String)>[
+      ('Vingadores', r'\b(avengers?|vingadores?)\b'),
+      ('Homem-Aranha', r'\b(spider[ -]?man|homem[ -]?aranha)\b'),
+      ('Todo Mundo em Pânico', r'\b(scary movie|todo mundo em panico|todo mundo em pânico)\b'),
+      ('Velozes e Furiosos', r'\b(fast\s*(and|&)\s*furious|velozes\s*e\s*furiosos)\b'),
+      ('Harry Potter', r'\bharry\s*potter\b'),
+      ('Star Wars', r'\bstar\s*wars\b'),
+      ('Jurassic Park', r'\b(jurassic\s*(park|world)|parque\s*dos\s*dinossauros)\b'),
+      ('Toy Story', r'\btoy\s*story\b'),
+      ('Shrek', r'\bshrek\b'),
+      ('John Wick', r'\bjohn\s*wick\b'),
+      ('Missão Impossível', r'\b(mission\s*impossible|missao\s*impossivel|missão\s*impossível)\b'),
+      ('Matrix', r'\bthe\s*matrix\b'),
+      ('Batman', r'\bbatman\b'),
+      ('Superman', r'\bsuperman\b'),
+    ];
+    final franchiseShelves = <String, List<_HomeShelfEntry>>{};
+    for (final rule in franchiseRules) {
+      final pattern = RegExp(rule.$2, caseSensitive: false);
+      final entries = allMovies
+          .where((item) => pattern.hasMatch('${item.title} ${item.groupTitle}'))
+          .map(movieEntry)
+          .toList();
+      if (entries.length >= 2) franchiseShelves[rule.$1] = entries;
+    }
+
+    final doramas = allSeries.where((show) => matches(
+        '${show.title} ${show.groupTitle}',
+        r'\b(dorama|k[ -]?drama|korean|corean[oa]?|j[ -]?drama|c[ -]?drama|asian drama|novela asiatica|novela asiática)\b')).map(seriesEntry).toList();
+    final familyMovies = allMovies.where((movie) => matches(
+        '${movie.title} ${movie.groupTitle}',
+        r'\b(familia|family|infantil|kids|animation|animacao|animação)\b')).map(movieEntry).toList();
+    final oscarEntries = <_HomeShelfEntry>[
+      ...allMovies.where((item) => matches('${item.title} ${item.groupTitle}', r'\boscar\b')).map(movieEntry),
+      ...allSeries.where((show) => matches('${show.title} ${show.groupTitle}', r'\boscar\b')).map(seriesEntry),
+    ];
+    final emmyEntries = <_HomeShelfEntry>[
+      ...allMovies.where((item) => matches('${item.title} ${item.groupTitle}', r'\bemmy\b')).map(movieEntry),
+      ...allSeries.where((show) => matches('${show.title} ${show.groupTitle}', r'\bemmy\b')).map(seriesEntry),
+    ];
+
+    final groupShelves = <String, List<_HomeShelfEntry>>{};
+    for (final movie in allMovies) {
+      final group = movie.groupTitle.trim();
+      if (group.isNotEmpty && !isTopGroup(group) && !_isReleaseLabel(group, movie.title)) {
+        (groupShelves[group] ??= <_HomeShelfEntry>[]).add(movieEntry(movie));
+      }
+    }
+    for (final show in allSeries) {
+      final group = show.groupTitle.trim();
+      if (group.isNotEmpty && !isTopGroup(group) && !_isReleaseLabel(group, show.title)) {
+        (groupShelves[group] ??= <_HomeShelfEntry>[]).add(seriesEntry(show));
+      }
+    }
+    final providerNames = providerPatterns.map((entry) => entry.$1.toLowerCase()).toSet();
+    final genericGroups = groupShelves.entries
+        .where((entry) => entry.value.length >= 4 &&
+            !providerNames.contains(entry.key.toLowerCase()) &&
+            !matches(entry.key, r'\b(oscar|emmy)\b'))
+        .toList();
+
+    final bingeSeries = allSeries
+        .where((show) => show.seasons.length > 1 ||
+            show.seasons.fold<int>(0, (total, season) => total + season.episodes.length) >= 8)
+        .toList()
+      ..sort((a, b) {
+        final seasons = b.seasons.length.compareTo(a.seasons.length);
+        return seasons != 0 ? seasons : b.addedTimestamp.compareTo(a.addedTimestamp);
+      });
+    final genreRules = <(String, String, List<Color>)>[
+      ('Ação', r'\b(acao|ação|action)\b', const [Color(0xFFB74B11), Color(0xFF54240D)]),
+      ('Comédia', r'\b(comedia|comédia|comedy)\b', const [Color(0xFF927112), Color(0xFF49390A)]),
+      ('Drama', r'\b(drama)\b', const [Color(0xFF8A40A8), Color(0xFF321744)]),
+      ('Thriller', r'\b(thriller|suspense)\b', const [Color(0xFF52617D), Color(0xFF202834)]),
+      ('Ficção científica', r'\b(ficcao|ficção|sci[ -]?fi|science fiction)\b', const [Color(0xFF0C778B), Color(0xFF123643)]),
+      ('Animação', r'\b(animacao|animação|animation|anime)\b', const [Color(0xFFB04C7B), Color(0xFF47233B)]),
+      ('Terror', r'\b(terror|horror)\b', const [Color(0xFF8D302D), Color(0xFF351516)]),
+      ('Dorama', r'\b(dorama|k[ -]?drama|corean[oa]?)\b', const [Color(0xFF9A638C), Color(0xFF44283F)]),
+    ];
+    final availableGenres = genreRules.where((genre) => groupShelves.keys.any((group) =>
+        matches(group, genre.$2))).toList();
 
     return ListView(
       padding: const EdgeInsets.only(bottom: 72),
       children: [
-        // HERO SUPERIOR: Somente Lançamentos de Filmes e Séries
         if (activeHero != null)
           _buildFullBleedHeroCarousel(activeHero, heroPool, leftPad, appState),
 
-        // CONTINUE ASSISTINDO — FILMES
-        if (appState.continueWatchingMovies.isNotEmpty) ...[
-          _ShelfHeader(
-            'Continue Assistindo — Filmes',
-            leftPad,
-            onTap: () => setState(() {
-              _initialCategoryGroup = '__continue__';
-              _tabIndex = 2;
-            }),
-            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
-          ),
+        if (continueCards.isNotEmpty) ...[
+          _ShelfHeader('Continuar assistindo', leftPad),
           SizedBox(
-            height: 210,
+            height: 176,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
-              itemCount: appState.continueWatchingMovies.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 16),
-              itemBuilder: (_, idx) {
-                final entry = appState.continueWatchingMovies[idx];
-                final mov = entry.movie;
-                final prog = entry.progress;
-                return AppleTvFocusCard(
-                  onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
-                  item: IptvItem(
-                    id: mov.id,
-                    title: mov.title,
-                    streamUrl: mov.streamUrl,
-                    groupTitle: 'Parou em ${prog.formattedPosition} • ${prog.remainingLabel}',
-                    contentType: mov.contentType,
-                    logoUrl: mov.backdropUrl ?? mov.logoUrl,
-                    backdropUrl: mov.backdropUrl,
-                    qualityBadges: mov.qualityBadges,
-                  ),
-                  watchProgressRatio: prog.ratio,
-                  isFavorite: appState.activeUser.favoriteIds.contains(mov.id),
-                  onSelect: () => _openItemSmart(mov),
-                );
-              },
-            ),
-          ),
-        ],
-
-        // CONTINUE ASSISTINDO — SÉRIES
-        if (appState.continueWatchingSeries.isNotEmpty) ...[
-          _ShelfHeader(
-            'Continue Assistindo — Séries',
-            leftPad,
-            onTap: () => setState(() {
-              _initialCategoryGroup = '__continue__';
-              _tabIndex = 3;
-            }),
-            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
-          ),
-          SizedBox(
-            height: 210,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
-              itemCount: appState.continueWatchingSeries.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 16),
-              itemBuilder: (_, idx) {
-                final entry = appState.continueWatchingSeries[idx];
-                final show = entry.series;
-                final prog = entry.progress;
-                final subtitle = prog.episodeTag.isNotEmpty
-                    ? '${prog.episodeTag} • Parou em ${prog.formattedPosition}'
-                    : 'Parou em ${prog.formattedPosition}';
-                return AppleTvFocusCard(
-                  onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
-                  item: IptvItem(
-                    id: show.id,
-                    title: show.title,
-                    streamUrl: '',
-                    groupTitle: subtitle,
-                    contentType: MediaContentType.series,
-                    logoUrl: show.backdropUrl ?? show.posterUrl ?? prog.posterUrl,
-                    backdropUrl: show.backdropUrl ?? show.posterUrl,
-                    qualityBadges: show.qualityBadges,
-                  ),
-                  watchProgressRatio: prog.ratio,
-                  isFavorite: appState.activeUser.favoriteIds.contains(show.id),
-                  onSelect: () => _openSeries(show),
-                );
-              },
-            ),
-          ),
-        ],
-
-        // CANAIS ASSISTIDOS RECENTEMENTE (TV AO VIVO)
-        if (appState.watchedLiveChannelsHistory.isNotEmpty) ...[
-          _ShelfHeader(
-            'Canais Assistidos Recentemente',
-            leftPad,
-            onTap: () => setState(() {
-              _initialCategoryGroup = '__recent__';
-              _tabIndex = 1;
-            }),
-            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
-          ),
-          SizedBox(
-            height: 204,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
-              itemCount: appState.watchedLiveChannelsHistory.take(20).length,
-              separatorBuilder: (_, __) => const SizedBox(width: 16),
-              itemBuilder: (_, idx) {
-                final ch = appState.watchedLiveChannelsHistory[idx].channel;
-                return AppleTvFocusCard(
-                  onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
-                  item: ch,
-                  isFavorite: appState.activeUser.favoriteIds.contains(ch.id),
-                  onSelect: () => _openItemSmart(ch),
-                );
-              },
-            ),
-          ),
-        ],
-
-        // HISTÓRICO DE FILMES
-        if (appState.watchedMoviesHistory.isNotEmpty) ...[
-          _ShelfHeader(
-            'Histórico — Filmes',
-            leftPad,
-            onTap: () => setState(() {
-              _initialCategoryGroup = '__recent__';
-              _tabIndex = 2;
-            }),
-            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
-          ),
-          SizedBox(
-            height: 236,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
-              itemCount: appState.watchedMoviesHistory.take(25).length,
-              separatorBuilder: (_, __) => const SizedBox(width: 16),
-              itemBuilder: (_, idx) {
-                final entry = appState.watchedMoviesHistory[idx];
-                final mov = entry.movie;
-                final prog = entry.progress;
-                return AppleTvFocusCard(
-                  onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
-                  item: IptvItem(
-                    id: mov.id,
-                    title: mov.title,
-                    streamUrl: mov.streamUrl,
-                    groupTitle: prog.isCompleted
-                        ? '✓ Assistido'
-                        : 'Parou em ${prog.formattedPosition}',
-                    contentType: mov.contentType,
-                    logoUrl: mov.logoUrl,
-                    backdropUrl: mov.backdropUrl,
-                    qualityBadges: mov.qualityBadges,
-                  ),
-                  width: 148,
-                  height: 214,
-                  isPortraitPoster: true,
-                  watchProgressRatio: prog.isCompleted ? 1.0 : prog.ratio,
-                  isFavorite: appState.activeUser.favoriteIds.contains(mov.id),
-                  onSelect: () => _openItemSmart(mov),
-                );
-              },
-            ),
-          ),
-        ],
-
-        // HISTÓRICO DE SÉRIES
-        if (appState.watchedSeriesHistory.isNotEmpty) ...[
-          _ShelfHeader(
-            'Histórico — Séries',
-            leftPad,
-            onTap: () => setState(() {
-              _initialCategoryGroup = '__recent__';
-              _tabIndex = 3;
-            }),
-            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
-          ),
-          SizedBox(
-            height: 236,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
-              itemCount: appState.watchedSeriesHistory.take(25).length,
-              separatorBuilder: (_, __) => const SizedBox(width: 16),
-              itemBuilder: (_, idx) {
-                final entry = appState.watchedSeriesHistory[idx];
-                final show = entry.series;
-                final prog = entry.progress;
-                final status = prog.isCompleted
-                    ? '✓ Assistido ${prog.episodeTag}'.trim()
-                    : '${prog.episodeTag} • ${prog.formattedPosition}'.trim();
-                return AppleTvFocusCard(
-                  onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
-                  item: IptvItem(
-                    id: show.id,
-                    title: show.title,
-                    streamUrl: '',
-                    groupTitle: status,
-                    contentType: MediaContentType.series,
-                    logoUrl: show.posterUrl,
-                    backdropUrl: show.backdropUrl,
-                    qualityBadges: show.qualityBadges,
-                  ),
-                  width: 148,
-                  height: 214,
-                  isPortraitPoster: true,
-                  watchProgressRatio: prog.isCompleted ? 1.0 : prog.ratio,
-                  isFavorite: appState.activeUser.favoriteIds.contains(show.id),
-                  onSelect: () => _openSeries(show),
-                );
-              },
-            ),
-          ),
-        ],
-
-        // LANÇAMENTOS DE FILMES
-        if (featuredMovies.isNotEmpty) ...[
-          _ShelfHeader(
-            'Lançamentos — Filmes',
-            leftPad,
-            onTap: () => setState(() {
-              _initialCategoryGroup = movieReleasesGroupKey;
-              _tabIndex = 2;
-            }),
-            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
-          ),
-          SizedBox(
-            height: 236,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
-              itemCount: featuredMovies.take(25).length,
-              separatorBuilder: (_, __) => const SizedBox(width: 16),
-              itemBuilder: (_, idx) {
-                final m = featuredMovies[idx];
-                return AppleTvFocusCard(
-                  onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
-                  item: m,
-                  width: 148,
-                  height: 214,
-                  isPortraitPoster: true,
-                  isFavorite: appState.activeUser.favoriteIds.contains(m.id),
-                  onSelect: () => _openItemSmart(m),
-                );
-              },
-            ),
-          ),
-        ],
-
-        // LANÇAMENTOS DE SÉRIES
-        if (featuredSeries.isNotEmpty) ...[
-          _ShelfHeader(
-            'Lançamentos — Séries',
-            leftPad,
-            onTap: () => setState(() {
-              _initialCategoryGroup = seriesReleasesGroupKey;
-              _tabIndex = 3;
-            }),
-            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
-          ),
-          SizedBox(
-            height: 236,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
-              itemCount: featuredSeries.take(25).length,
-              separatorBuilder: (_, __) => const SizedBox(width: 16),
-              itemBuilder: (_, idx) {
-                final s = featuredSeries[idx];
-                return AppleTvFocusCard(
-                  onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
-                  item: IptvItem(
-                    id: s.id,
-                    title: s.title,
-                    streamUrl: '',
-                    groupTitle: s.groupTitle,
-                    contentType: MediaContentType.series,
-                    logoUrl: s.posterUrl,
-                    backdropUrl: s.backdropUrl,
-                    qualityBadges: s.qualityBadges,
-                  ),
-                  width: 148,
-                  height: 214,
-                  isPortraitPoster: true,
-                  isFavorite: appState.activeUser.favoriteIds.contains(s.id),
-                  onSelect: () => _openSeries(s),
-                );
-              },
-            ),
-          ),
-        ],
-
-        // Central esportiva: abre canais reais da lista, sem inventar placares ausentes no EPG.
-        if (sportsChannels.isNotEmpty) ...[
-          _ShelfHeader(
-            'Central esportiva',
-            leftPad,
-            onTap: () => setState(() => _tabIndex = 10),
-            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
-          ),
-          SizedBox(
-            height: 142,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 8),
-              itemCount: sportsChannels.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 14),
-              itemBuilder: (_, index) {
-                final channel = sportsChannels[index];
-                return TvFocusable(
-                  borderRadius: 18,
-                  focusScale: 1.035,
-                  onActivate: () => _openPlayer(channel),
-                  builder: (_, focused) => AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    width: 252,
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(18),
-                      gradient: LinearGradient(
-                        colors: focused
-                            ? const [Color(0xFF69459C), Color(0xFF302044)]
-                            : const [Color(0xFF2A1D38), Color(0xFF18141F)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      border: Border.all(color: focused ? Colors.white : const Color(0x447F55C8), width: focused ? 2 : 1),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Row(children: [
-                          Icon(Icons.sensors_rounded, size: 15, color: Color(0xFFFF5263)),
-                          SizedBox(width: 6),
-                          Text('ESPORTES • AO VIVO', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 0.7)),
-                        ]),
-                        Text(channel.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                        Text(channel.groupTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.white60)),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-
-        // TOP 10 FILMES — RANKING REAL DA LISTA IPTV
-        if (top10Movies.isNotEmpty) ...[
-          _ShelfHeader(
-            'Top 10 Filmes',
-            leftPad,
-            onTap: () => setState(() {
-              _initialCategoryGroup = rankedMoviesGroup.isNotEmpty ? rankedMoviesGroup.first.groupTitle : null;
-              _tabIndex = 2;
-            }),
-            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
-          ),
-          SizedBox(
-            height: 282,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 8),
-              itemCount: top10Movies.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 18),
-              itemBuilder: (_, idx) {
-                final m = top10Movies[idx];
-                return NetflixTop10Card(
-                  onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
-                  rank: idx + 1,
-                  title: m.title,
-                  subtitle: m.groupTitle,
-                  posterUrl: m.logoUrl ?? m.backdropUrl,
-                  badges: m.qualityBadges,
-                  onSelect: () => _openItemSmart(m),
-                );
-              },
-            ),
-          ),
-        ],
-
-        // TOP 10 SÉRIES — RANKING REAL DA LISTA IPTV
-        if (top10Series.isNotEmpty) ...[
-          _ShelfHeader(
-            'Top 10 Séries',
-            leftPad,
-            onTap: () => setState(() {
-              _initialCategoryGroup = rankedSeriesGroup.isNotEmpty ? rankedSeriesGroup.first.groupTitle : null;
-              _tabIndex = 3;
-            }),
-            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
-          ),
-          SizedBox(
-            height: 282,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 8),
-              itemCount: top10Series.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 18),
-              itemBuilder: (_, idx) {
-                final s = top10Series[idx];
-                return NetflixTop10Card(
-                  onMoveLeft: idx == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
-                  rank: idx + 1,
-                  title: s.title,
-                  subtitle: s.year != null && s.year!.isNotEmpty
-                      ? '${s.year} • ${s.groupTitle}'
-                      : s.groupTitle,
-                  posterUrl: s.posterUrl ?? s.backdropUrl,
-                  badges: s.qualityBadges,
-                  onSelect: () => _openSeries(s),
-                );
-              },
-            ),
-          ),
-        ],
-
-        // Prateleiras por coleção/categoria da lista, com navegação para o grupo original.
-        for (final label in collectionLabels.take(12)) ...[
-          _ShelfHeader(
-            label,
-            leftPad,
-            onTap: () => setState(() {
-              _initialCategoryGroup = label;
-              _tabIndex = (collectionShelves[label]?.isNotEmpty ?? false) ? 2 : 3;
-            }),
-            onMoveLeft: () => _sidebarActiveFocusNode.requestFocus(),
-          ),
-          SizedBox(
-            height: 236,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
-              itemCount: (collectionShelves[label]?.length ?? 0) + (collectionSeries[label]?.length ?? 0),
+              itemCount: continueCards.length,
               separatorBuilder: (_, __) => const SizedBox(width: 16),
               itemBuilder: (_, index) {
-                final movies = collectionShelves[label] ?? const <IptvItem>[];
-                if (index < movies.length) {
-                  final item = movies[index];
-                  return AppleTvFocusCard(
-                    onMoveLeft: index == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
-                    item: item,
-                    width: 148,
-                    height: 214,
-                    isPortraitPoster: true,
-                    isFavorite: appState.activeUser.favoriteIds.contains(item.id),
-                    onSelect: () => _openItemSmart(item),
-                  );
-                }
-                final show = (collectionSeries[label] ?? const <SeriesShow>[])[index - movies.length];
+                final entry = continueCards[index];
                 return AppleTvFocusCard(
                   onMoveLeft: index == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
-                  item: IptvItem(
-                    id: show.id,
-                    title: show.title,
-                    streamUrl: '',
-                    groupTitle: show.groupTitle,
-                    contentType: MediaContentType.series,
-                    logoUrl: show.posterUrl,
-                    backdropUrl: show.backdropUrl,
-                    qualityBadges: show.qualityBadges,
-                  ),
-                  width: 148,
-                  height: 214,
-                  isPortraitPoster: true,
-                  isFavorite: appState.activeUser.favoriteIds.contains(show.id),
-                  onSelect: () => _openSeries(show),
+                  item: entry.item,
+                  width: 230,
+                  height: 130,
+                  watchProgressRatio: entry.progress,
+                  isFavorite: favoriteIds.contains(entry.item.id),
+                  onSelect: entry.onSelect,
                 );
               },
             ),
           ),
         ],
 
-        // Explore por categoria
-        _ShelfHeader('Explore por categoria', leftPad),
-        SizedBox(
-          height: 118,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 8),
-            children: [
-              _CategoryGradientCard(
-                title: 'TV ao Vivo\nem 4K 60fps',
-                colors: const [Color(0xFF0A84FF), Color(0xFF32D2FF)],
-                onTap: () => setState(() => _tabIndex = 1),
-              ),
-              const SizedBox(width: 18),
-              _CategoryGradientCard(
-                title: 'Guia EPG\nTimeline 7d',
-                colors: const [Color(0xFFD98A1A), Color(0xFFE5B84B)],
-                onTap: () => setState(() => _tabIndex = 4),
-              ),
-              const SizedBox(width: 18),
-              _CategoryGradientCard(
-                title: 'Filmes &\nDolby Atmos',
-                colors: const [Color(0xFF8E2DE2), Color(0xFFFF2D55)],
-                onTap: () => setState(() => _tabIndex = 2),
-              ),
-              const SizedBox(width: 18),
-              _CategoryGradientCard(
-                title: 'Gravações\nDVR',
-                colors: const [Color(0xFF1D976C), Color(0xFF38EF7D)],
-                onTap: () => setState(() => _tabIndex = 5),
-              ),
-            ],
+        if (favorites.isNotEmpty) ...[
+          _ShelfHeader('Favoritos', leftPad),
+          _buildHomeLandscapeShelf(favorites, leftPad),
+        ],
+
+        if (sportsChannels.isNotEmpty) ...[
+          _ShelfHeader('Esportes ao vivo', leftPad, onTap: () => setState(() => _tabIndex = 1)),
+          SizedBox(
+            height: 166,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
+              itemCount: sportsChannels.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 16),
+              itemBuilder: (_, index) {
+                final channel = sportsChannels[index];
+                return AppleTvFocusCard(
+                  onMoveLeft: index == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
+                  item: channel,
+                  width: 230,
+                  height: 130,
+                  onSelect: () => _openPlayer(channel),
+                );
+              },
+            ),
           ),
-        ),
+        ],
+
+        if (topMovies.isNotEmpty) ...[
+          _ShelfHeader('Top 10 Filmes', leftPad, onTap: () => setState(() => _tabIndex = 2)),
+          _buildHomeTop10Movies(topMovies.take(10).toList(), leftPad),
+        ],
+        if (topSeries.isNotEmpty) ...[
+          _ShelfHeader('Top 10 Séries', leftPad, onTap: () => setState(() => _tabIndex = 3)),
+          _buildHomeTop10Series(topSeries.take(10).toList(), leftPad),
+        ],
+        if (oscarEntries.isNotEmpty) ...[
+          _ShelfHeader('Vencedores do Oscar', leftPad),
+          _buildHomePosterShelf(oscarEntries, leftPad),
+        ],
+
+        for (final provider in providerPatterns)
+          if (providerShelves.containsKey(provider.$1)) ...[
+            _ShelfHeader('Popular na ${provider.$1}', leftPad),
+            _buildHomePosterShelf(providerShelves[provider.$1]!, leftPad),
+          ],
+
+        if (tvChannelsWithArt.isNotEmpty) ...[
+          _ShelfHeader('Principais canais de TV', leftPad, onTap: () => setState(() => _tabIndex = 1)),
+          SizedBox(
+            height: 176,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
+              itemCount: tvChannelsWithArt.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 16),
+              itemBuilder: (_, index) {
+                final channel = tvChannelsWithArt[index];
+                return AppleTvFocusCard(
+                  onMoveLeft: index == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
+                  item: channel,
+                  width: 230,
+                  height: 130,
+                  onSelect: () => _openPlayer(channel),
+                );
+              },
+            ),
+          ),
+        ],
+        if (emmyEntries.isNotEmpty) ...[
+          _ShelfHeader('Vencedores do Emmy', leftPad),
+          _buildHomePosterShelf(emmyEntries, leftPad),
+        ],
+
+        if (familyMovies.length >= 2) ...[
+          _ShelfHeader('Noite de cinema em família', leftPad),
+          _buildHomePosterShelf(familyMovies, leftPad),
+        ],
+        if (featuredSeries.isNotEmpty) ...[
+          _ShelfHeader('Novos episódios', leftPad, onTap: () => setState(() => _tabIndex = 3)),
+          _buildHomePosterShelf(featuredSeries.take(16).map(seriesEntry).toList(), leftPad),
+        ],
+        if (doramas.isNotEmpty) ...[
+          _ShelfHeader('Doramas', leftPad),
+          _buildHomePosterShelf(doramas, leftPad),
+        ],
+        if (bingeSeries.isNotEmpty) ...[
+          _ShelfHeader('Séries completas para maratonar', leftPad),
+          _buildHomePosterShelf(bingeSeries.take(16).map(seriesEntry).toList(), leftPad),
+        ],
+        if (recentlyAddedMovies.isNotEmpty) ...[
+          _ShelfHeader('Filmes adicionados recentemente', leftPad, onTap: () => setState(() => _tabIndex = 2)),
+          _buildHomePosterShelf(recentlyAddedMovies.take(24).map(movieEntry).toList(), leftPad),
+        ],
+        for (final franchise in franchiseShelves.entries) ...[
+          _ShelfHeader('Coleção: ${franchise.key}', leftPad),
+          _buildHomePosterShelf(franchise.value, leftPad),
+        ],
+        for (final group in genericGroups.take(12)) ...[
+          _ShelfHeader(group.key, leftPad),
+          _buildHomePosterShelf(group.value, leftPad),
+        ],
+        if (availableGenres.isNotEmpty) ...[
+          _ShelfHeader('Explore por gênero', leftPad),
+          SizedBox(
+            height: 166,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
+              itemCount: availableGenres.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 16),
+              itemBuilder: (_, index) {
+                final genre = availableGenres[index];
+                final matchingGroup = groupShelves.keys.firstWhere((group) => matches(group, genre.$2));
+                return _CategoryGradientCard(
+                  title: genre.$1,
+                  colors: genre.$3,
+                  onTap: () => setState(() {
+                    _initialCategoryGroup = matchingGroup;
+                    _tabIndex = 2;
+                  }),
+                );
+              },
+            ),
+          ),
+        ],
+        if (allLive.isNotEmpty) ...[
+          _ShelfHeader('Canais adicionados recentemente', leftPad, onTap: () => setState(() => _tabIndex = 1)),
+          _buildHomeLandscapeShelf(
+            ([...allLive]..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp)))
+                .take(24).map(movieEntry).toList(),
+            leftPad,
+            onSelect: (entry) => _openPlayer(entry.movie!),
+          ),
+        ],
       ],
     );
   }
+
+  Widget _buildHomeLandscapeShelf(
+    List<_HomeShelfEntry> entries,
+    double leftPad, {
+    ValueChanged<_HomeShelfEntry>? onSelect,
+  }) => SizedBox(
+        height: 176,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
+          itemCount: entries.length,
+          separatorBuilder: (_, __) => const SizedBox(width: 16),
+          itemBuilder: (_, index) {
+            final entry = entries[index];
+            return AppleTvFocusCard(
+              onMoveLeft: index == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
+              item: entry.toCardItem(),
+              width: 230,
+              height: 130,
+              isFavorite: ref.watch(appStateProvider).activeUser.favoriteIds.contains(entry.id),
+              onSelect: () {
+                if (onSelect != null) {
+                  onSelect(entry);
+                } else if (entry.series != null) {
+                  _openSeries(entry.series!);
+                } else if (entry.movie != null) {
+                  _openItemSmart(entry.movie!);
+                }
+              },
+            );
+          },
+        ),
+      );
+
+  Widget _buildHomePosterShelf(List<_HomeShelfEntry> entries, double leftPad) =>
+      SizedBox(
+        height: 372,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 16),
+          itemCount: entries.length,
+          separatorBuilder: (_, __) => const SizedBox(width: 18),
+          itemBuilder: (_, index) {
+            final entry = entries[index];
+            return AppleTvFocusCard(
+              onMoveLeft: index == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
+              item: entry.toCardItem(),
+              width: 230,
+              height: 340,
+              isPortraitPoster: true,
+              isFavorite: ref.watch(appStateProvider).activeUser.favoriteIds.contains(entry.id),
+              onSelect: () {
+                if (entry.series != null) {
+                  _openSeries(entry.series!);
+                } else if (entry.movie != null) {
+                  _openItemSmart(entry.movie!);
+                }
+              },
+            );
+          },
+        ),
+      );
+
+  Widget _buildHomeTop10Movies(List<IptvItem> movies, double leftPad) => SizedBox(
+        height: 390,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
+          itemCount: movies.length,
+          separatorBuilder: (_, __) => const SizedBox(width: 18),
+          itemBuilder: (_, index) => NetflixTop10Card(
+            rank: index + 1,
+            title: movies[index].title,
+            subtitle: movies[index].groupTitle,
+            posterUrl: movies[index].logoUrl ?? movies[index].backdropUrl,
+            badges: movies[index].qualityBadges,
+            onMoveLeft: index == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
+            onSelect: () => _openItemSmart(movies[index]),
+          ),
+        ),
+      );
+
+  Widget _buildHomeTop10Series(List<SeriesShow> series, double leftPad) => SizedBox(
+        height: 390,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
+          itemCount: series.length,
+          separatorBuilder: (_, __) => const SizedBox(width: 18),
+          itemBuilder: (_, index) => NetflixTop10Card(
+            rank: index + 1,
+            title: series[index].title,
+            subtitle: series[index].year?.isNotEmpty == true
+                ? '${series[index].year} • ${series[index].groupTitle}'
+                : series[index].groupTitle,
+            posterUrl: series[index].posterUrl ?? series[index].backdropUrl,
+            badges: series[index].qualityBadges,
+            onMoveLeft: index == 0 ? () => _sidebarActiveFocusNode.requestFocus() : null,
+            onSelect: () => _openSeries(series[index]),
+          ),
+        ),
+      );
 
   Widget _buildFullBleedHeroCarousel(
     _HeroShowcaseEntry hero,
@@ -1585,6 +1453,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     AppState appState,
   ) {
     final isFav = appState.activeUser.favoriteIds.contains(hero.id);
+    final heroHeight = (MediaQuery.sizeOf(context).height * 0.88)
+        .clamp(560.0, 880.0)
+        .toDouble();
 
     void openHero() {
       if (hero.isSeries && hero.seriesShow != null) {
@@ -1595,7 +1466,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     }
 
     return SizedBox(
-      height: 360,
+      height: heroHeight,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -1603,152 +1474,186 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             duration: const Duration(milliseconds: 500),
             child: Container(
               key: ValueKey(hero.id),
-              decoration: const BoxDecoration(
-                gradient: RadialGradient(
-                  center: Alignment(0.3, -0.2),
-                  radius: 1.2,
-                  colors: [Color(0xFF283554), Color(0xFF0A0B0F)],
-                ),
-              ),
+              color: const Color(0xFF07090D),
               child: hero.backdropUrl != null && hero.backdropUrl!.isNotEmpty
                   ? Image.network(
                       hero.backdropUrl!,
                       fit: BoxFit.cover,
+                      alignment: Alignment.center,
                       width: double.infinity,
                       height: double.infinity,
+                      gaplessPlayback: true,
                       errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                     )
                   : null,
             ),
           ),
-          Container(
-            decoration: const BoxDecoration(
+          const DecoratedBox(
+            decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,
-                colors: [Color(0xDE000000), Color(0x5A000000), Colors.transparent],
+                colors: [Color(0xA8000000), Color(0x46000000), Colors.transparent],
+                stops: [0, 0.38, 0.76],
               ),
             ),
           ),
-          Container(
-            decoration: const BoxDecoration(
+          const DecoratedBox(
+            decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [Colors.transparent, Color(0x33000000), Colors.black],
-                stops: [0.0, 0.56, 1.0],
+                colors: [Color(0x22000000), Colors.transparent, Color(0xF0000000)],
+                stops: [0, 0.43, 1],
+              ),
+            ),
+          ),
+          Positioned(
+            left: leftPad + 16,
+            top: 40,
+            right: 44,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Text(
+                hero.title.toUpperCase(),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 62,
+                  height: 0.98,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: -2.8,
+                  color: Colors.white,
+                  shadows: [
+                    Shadow(color: Colors.black87, blurRadius: 18, offset: Offset(0, 4)),
+                    Shadow(color: Colors.black54, blurRadius: 3, offset: Offset(2, 2)),
+                  ],
+                ),
               ),
             ),
           ),
           Positioned(
             left: leftPad,
-            right: 56,
-            bottom: 26,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            right: 48,
+            bottom: 52,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final b in hero.qualityBadges)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
-                        decoration: BoxDecoration(
-                          color: b.contains('LANÇAMENTO')
-                              ? AppleTvColors.accentBlue.withOpacity(0.9)
-                              : Colors.white.withOpacity(0.18),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          b,
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  hero.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 32,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -1.3,
-                    height: 1.05,
-                    color: Colors.white,
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    width: 98,
+                    height: 148,
+                    color: const Color(0xFF17171B),
+                    child: (hero.posterUrl ?? '').isNotEmpty
+                        ? Image.network(
+                            hero.posterUrl!,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => const Icon(
+                              Icons.movie_outlined,
+                              color: Color(0xFFB58BFF),
+                              size: 38,
+                            ),
+                          )
+                        : const Icon(Icons.movie_outlined, color: Color(0xFFB58BFF), size: 38),
                   ),
                 ),
-                const SizedBox(height: 10),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 560),
-                  child: Text(
-                    hero.synopsis ?? '${hero.groupTitle} • Disponível em máxima qualidade no Nexo TV.',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      height: 1.4,
-                      color: Color(0xD8FFFFFF),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            if (hero.isSeries)
+                              _HeroActionButton(
+                                icon: Icons.format_list_bulleted_rounded,
+                                label: 'Episódios',
+                                onActivate: openHero,
+                                primary: true,
+                              )
+                            else
+                              _HeroActionButton(
+                                icon: Icons.play_arrow_rounded,
+                                label: 'Assistir',
+                                onActivate: openHero,
+                                primary: true,
+                              ),
+                            const SizedBox(width: 9),
+                            _HeroCircleButton(
+                              icon: isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                              tooltip: isFav ? 'Remover dos favoritos' : 'Adicionar aos favoritos',
+                              onTap: () => ref.read(appStateProvider.notifier).toggleFavorite(hero.id),
+                            ),
+                            const SizedBox(width: 8),
+                            _HeroCircleButton(
+                              icon: Icons.info_outline_rounded,
+                              tooltip: 'Mais informações',
+                              onTap: openHero,
+                            ),
+                            if (pool.length > 1) ...[
+                              const SizedBox(width: 8),
+                              _HeroCircleButton(
+                                icon: Icons.chevron_left_rounded,
+                                tooltip: 'Destaque anterior',
+                                onTap: () => setState(() => _heroIndex = (_heroIndex - 1 + pool.length) % pool.length),
+                              ),
+                              const SizedBox(width: 6),
+                              _HeroCircleButton(
+                                icon: Icons.chevron_right_rounded,
+                                tooltip: 'Próximo destaque',
+                                onTap: () => setState(() => _heroIndex = (_heroIndex + 1) % pool.length),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 5,
+                          children: [
+                            if (hero.rating > 0)
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(color: const Color(0xFF38383B), borderRadius: BorderRadius.circular(5)),
+                                child: Text('★ ${hero.rating.toStringAsFixed(1)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                              ),
+                            Text(
+                              '${hero.isSeries ? 'Série de TV' : 'Filme'} · ${hero.groupTitle}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                            ),
+                            for (final badge in hero.qualityBadges.take(2))
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(border: Border.all(color: Colors.white70), borderRadius: BorderRadius.circular(4)),
+                                child: Text(badge, style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800)),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          hero.synopsis ?? '${hero.groupTitle} • disponível no catálogo da sua lista.',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12.5, height: 1.35, color: Color(0xE6FFFFFF)),
+                        ),
+                        const SizedBox(height: 6),
+                        const Row(
+                          children: [
+                            Icon(Icons.language_rounded, size: 14, color: Colors.white70),
+                            SizedBox(width: 5),
+                            Text('Disponível conforme as faixas de áudio do servidor', style: TextStyle(fontSize: 11, color: Colors.white70)),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                ),
-                const SizedBox(height: 22),
-                Row(
-                  children: [
-                    Focus(
-                      onKeyEvent: (_, e) {
-                        if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.arrowLeft) {
-                          _sidebarActiveFocusNode.requestFocus();
-                          return KeyEventResult.handled;
-                        }
-                        return KeyEventResult.ignored;
-                      },
-                      child: FilledButton.icon(
-                      focusNode: _homeFirstContentFocusNode,
-                      onPressed: openHero,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFFF5F5F7),
-                        foregroundColor: const Color(0xFF111114),
-                        padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 16),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      icon: const Icon(Icons.play_arrow_rounded, size: 24),
-                      label: Text(
-                        hero.isSeries ? 'Ver Episódios' : 'Ver Detalhes',
-                        style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    ),
-                    const SizedBox(width: 12),
-                    _HeroCircleButton(
-                      icon: isFav ? Icons.check_rounded : Icons.add_rounded,
-                      tooltip: isFav ? 'Nos Favoritos' : 'Adicionar aos Favoritos',
-                      onTap: () => ref.read(appStateProvider.notifier).toggleFavorite(hero.id),
-                    ),
-                    if (pool.length > 1) ...[
-                      const SizedBox(width: 10),
-                      _HeroCircleButton(
-                        icon: Icons.chevron_left_rounded,
-                        tooltip: 'Destaque Anterior',
-                        onTap: () => setState(
-                          () => _heroIndex = (_heroIndex - 1 + pool.length) % pool.length,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      _HeroCircleButton(
-                        icon: Icons.chevron_right_rounded,
-                        tooltip: 'Próximo Destaque',
-                        onTap: () => setState(() => _heroIndex = (_heroIndex + 1) % pool.length),
-                      ),
-                    ],
-                  ],
                 ),
               ],
             ),
@@ -1757,22 +1662,20 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             Positioned(
               left: 0,
               right: 0,
-              bottom: 16,
+              bottom: 18,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  for (int i = 0; i < pool.length; i++)
+                  for (var index = 0; index < pool.length; index++)
                     GestureDetector(
-                      onTap: () => setState(() => _heroIndex = i),
+                      onTap: () => setState(() => _heroIndex = index),
                       child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
+                        duration: const Duration(milliseconds: 180),
                         margin: const EdgeInsets.symmetric(horizontal: 4),
-                        width: i == (_heroIndex % pool.length) ? 18 : 7,
+                        width: index == _heroIndex % pool.length ? 18 : 7,
                         height: 7,
                         decoration: BoxDecoration(
-                          color: i == (_heroIndex % pool.length)
-                              ? Colors.white
-                              : Colors.white38,
+                          color: index == _heroIndex % pool.length ? Colors.white : Colors.white54,
                           borderRadius: BorderRadius.circular(99),
                         ),
                       ),
@@ -1793,23 +1696,27 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final allFavoriteSeries = appState.visibleSeries
         .where((show) => favoriteIds.contains(show.id))
         .toList();
+    final favoriteOrder = <String, int>{
+      for (var index = 0; index < appState.activeUser.favoriteIds.length; index++)
+        appState.activeUser.favoriteIds[index]: index,
+    };
+    allFavoriteItems.sort((a, b) =>
+        (favoriteOrder[a.id] ?? 1 << 30).compareTo(favoriteOrder[b.id] ?? 1 << 30));
+    allFavoriteSeries.sort((a, b) =>
+        (favoriteOrder[a.id] ?? 1 << 30).compareTo(favoriteOrder[b.id] ?? 1 << 30));
     final allIds = <String>{
       ...allFavoriteItems.map((item) => item.id),
       ...allFavoriteSeries.map((show) => show.id),
     };
     final customIds = appState.activeUser.favoriteCollections[_favoriteFilter]?.toSet();
     final filterIds = customIds ?? allIds;
-    final filterIsMovie = _favoriteFilter == 'Filmes';
-    final filterIsSeries = _favoriteFilter == 'Séries';
-    final favoriteItems = allFavoriteItems.where((item) {
-      if (filterIsSeries) return false;
-      if (filterIsMovie && item.contentType == MediaContentType.live) return false;
-      return filterIds.contains(item.id);
-    }).toList();
-    final favoriteSeries = filterIsMovie
-        ? <SeriesShow>[]
-        : allFavoriteSeries.where((show) => filterIds.contains(show.id)).toList();
-    final filterNames = ['Todos', 'Filmes', 'Séries', ...appState.activeUser.favoriteCollections.keys];
+    final favoriteItems = allFavoriteItems
+        .where((item) => filterIds.contains(item.id))
+        .toList();
+    final favoriteSeries = allFavoriteSeries
+        .where((show) => filterIds.contains(show.id))
+        .toList();
+    final filterNames = ['Todos', ...appState.activeUser.favoriteCollections.keys];
 
     Widget filterChip(String name) {
       final selected = _favoriteFilter == name;
@@ -1819,11 +1726,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         onActivate: () => setState(() => _favoriteFilter = name),
         builder: (_, focused) => AnimatedContainer(
           duration: const Duration(milliseconds: 130),
-          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
           decoration: BoxDecoration(
-            color: focused || selected ? const Color(0xFF30233F) : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: focused || selected ? const Color(0xFFB58BFF) : const Color(0x33222228)),
+            color: focused || selected ? const Color(0xFF281735) : Colors.transparent,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: focused || selected ? const Color(0xFFB58BFF) : const Color(0x55333338)),
           ),
           child: Text(name, style: TextStyle(
             fontSize: 13,
@@ -1843,54 +1750,74 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     }) {
       return SizedBox(
         width: width,
-        height: height + 10,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            AppleTvFocusCard(
-              item: item,
-              width: width,
-              height: height,
-              isPortraitPoster: portrait,
-              isFavorite: true,
-              onSelect: onSelect,
-            ),
-            Positioned(
-              top: 5,
-              right: 5,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+        height: portrait ? height + 34 : height + 10,
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hoveredFavoriteId = item.id),
+          onExit: (_) {
+            if (_hoveredFavoriteId == item.id) {
+              setState(() => _hoveredFavoriteId = null);
+            }
+          },
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _FavoriteOverlayButton(
-                    icon: Icons.playlist_add_rounded,
-                    tooltip: 'Adicionar a uma lista',
-                    onActivate: () => _editFavoriteCollections(item.id),
+                  AppleTvFocusCard(
+                    item: item,
+                    width: width,
+                    height: height,
+                    isPortraitPoster: portrait,
+                    showBadge: !portrait,
+                    showPortraitTitle: false,
+                    isFavorite: true,
+                    onSelect: onSelect,
                   ),
-                  _FavoriteOverlayButton(
-                    icon: Icons.close_rounded,
-                    tooltip: 'Remover dos favoritos',
-                    onActivate: () => ref.read(appStateProvider.notifier).toggleFavorite(item.id),
-                  ),
+                  if (portrait) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      item.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
                 ],
               ),
-            ),
-          ],
+              Positioned(
+                top: 7,
+                right: 7,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_hoveredFavoriteId == item.id)
+                      _FavoriteOverlayButton(
+                        icon: Icons.playlist_add_rounded,
+                        tooltip: 'Adicionar a uma lista',
+                        onActivate: () => _editFavoriteCollections(item.id),
+                      ),
+                    _FavoriteOverlayButton(
+                      icon: Icons.close_rounded,
+                      tooltip: 'Remover dos favoritos',
+                      onActivate: () => ref.read(appStateProvider.notifier).toggleFavorite(item.id),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(26, 34, 42, 64),
+      padding: const EdgeInsets.fromLTRB(14, 34, 42, 64),
       children: [
-        Row(
-          children: [
-            const Icon(Icons.favorite_rounded, color: Color(0xFFB58BFF), size: 24),
-            const SizedBox(width: 12),
-            const Expanded(child: Text('Favoritos', style: TextStyle(fontSize: 32, fontWeight: FontWeight.w800, letterSpacing: -0.8))),
-            Text('${favoriteItems.length + favoriteSeries.length} itens', style: const TextStyle(color: Colors.white54)),
-          ],
-        ),
-        const SizedBox(height: 18),
         Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -1902,11 +1829,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               focusScale: 1.04,
               onActivate: _createFavoriteCollection,
               builder: (_, focused) => Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                 decoration: BoxDecoration(
-                  color: focused ? Colors.white : const Color(0xFF111113),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: focused ? Colors.white : const Color(0x33222228)),
+                  color: focused ? Colors.white : Colors.transparent,
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(color: focused ? Colors.white : const Color(0x55333338)),
                 ),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   Icon(Icons.add_rounded, size: 17, color: focused ? const Color(0xFF111114) : Colors.white),
@@ -1953,7 +1880,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               ),
           ],
         ),
-        const SizedBox(height: 22),
+        const SizedBox(height: 16),
         if (favoriteItems.isEmpty && favoriteSeries.isEmpty)
           Container(
             padding: const EdgeInsets.all(26),
@@ -1974,12 +1901,18 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             ]),
           ),
         if (favoriteItems.isNotEmpty) ...[
-          Text(filterIsMovie ? 'Filmes' : 'Filmes e canais', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 14),
+          Text(
+            favoriteItems.any((item) => item.contentType == MediaContentType.live)
+                ? 'Filmes e canais'
+                : 'Filmes',
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 12),
           SizedBox(
-            height: 244,
+            height: 386,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.only(right: 42),
               itemCount: favoriteItems.length,
               separatorBuilder: (_, __) => const SizedBox(width: 16),
               itemBuilder: (_, index) {
@@ -1987,8 +1920,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 final portrait = item.contentType != MediaContentType.live;
                 return favoriteCard(
                   item: item,
-                  width: portrait ? 148 : 238,
-                  height: portrait ? 210 : 134,
+                  width: portrait ? 232 : 238,
+                  height: portrait ? 348 : 134,
                   portrait: portrait,
                   onSelect: () => _openItemSmart(item),
                 );
@@ -1997,13 +1930,14 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           ),
         ],
         if (favoriteSeries.isNotEmpty) ...[
-          const SizedBox(height: 24),
-          const Text('Séries', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 14),
+          if (favoriteItems.isNotEmpty) const SizedBox(height: 51),
+          const Text('Séries', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 12),
           SizedBox(
-            height: 244,
+            height: 386,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.only(right: 42),
               itemCount: favoriteSeries.length,
               separatorBuilder: (_, __) => const SizedBox(width: 16),
               itemBuilder: (_, index) {
@@ -2020,8 +1954,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 );
                 return favoriteCard(
                   item: item,
-                  width: 148,
-                  height: 214,
+                  width: 232,
+                  height: 348,
                   portrait: true,
                   onSelect: () => _openSeries(show),
                 );
@@ -2029,113 +1963,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             ),
           ),
         ],
-      ],
-    );
-  }
-
-  Widget _buildSportsCenterView(AppState appState) {
-    final sportPatterns = <String, RegExp>{
-      'Futebol': RegExp(r'\b(futebol|soccer|sportv|espn|premiere|brasileir|libertadores|champions)\b', caseSensitive: false),
-      'Lutas': RegExp(r'\b(luta|combate|ufc|mma|boxe|boxing)\b', caseSensitive: false),
-      'Basquete': RegExp(r'\b(basquete|basketball|nba|wnba)\b', caseSensitive: false),
-      'Automobilismo': RegExp(r'\b(formula ?1|f1|motogp|automobil|nascar|rally)\b', caseSensitive: false),
-    };
-    final selectedPatterns = appState.avSettings.preferredSports
-        .map((sport) => sportPatterns[sport])
-        .whereType<RegExp>()
-        .toList();
-    final channels = appState.visibleItems.where((item) =>
-        item.contentType == MediaContentType.live &&
-        selectedPatterns.any((pattern) => pattern.hasMatch('${item.title} ${item.groupTitle}'))).toList();
-
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(26, 36, 42, 64),
-      children: [
-        Container(
-          padding: const EdgeInsets.all(28),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
-            gradient: const LinearGradient(
-              colors: [Color(0xFF271A3D), Color(0xFF17131F), Color(0xFF101116)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            border: Border.all(color: const Color(0x337F55C8)),
-          ),
-          child: const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('NEXO • ESPORTES', style: TextStyle(color: Color(0xFFB58BFF), fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 1.8)),
-              SizedBox(height: 10),
-              Text('A emoção acontece ao vivo.', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: -0.6)),
-              SizedBox(height: 6),
-              Text('Acesse os canais esportivos da sua lista e confira a programação atual.', style: TextStyle(color: Colors.white60)),
-            ],
-          ),
-        ),
-        const SizedBox(height: 30),
-        Row(
-          children: [
-            const Expanded(child: Text('Canais esportivos', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700))),
-            Text('${channels.length} encontrados', style: const TextStyle(color: Colors.white54)),
-          ],
-        ),
-        const SizedBox(height: 14),
-        if (channels.isEmpty)
-          Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(color: const Color(0xFF15131B), borderRadius: BorderRadius.circular(18)),
-            child: const Text('Não encontramos canais esportivos nesta lista. Adicione uma fonte IPTV ou abra TV ao vivo para explorar todos os canais.', style: TextStyle(color: Colors.white70, height: 1.4)),
-          )
-        else
-          SizedBox(
-            height: 188,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: channels.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 14),
-              itemBuilder: (_, index) {
-                final channel = channels[index];
-                return TvFocusable(
-                  borderRadius: 18,
-                  focusScale: 1.035,
-                  onActivate: () => _openPlayer(channel),
-                  builder: (_, focused) => AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    width: 286,
-                    padding: const EdgeInsets.all(18),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(18),
-                      gradient: LinearGradient(
-                        colors: focused
-                            ? const [Color(0xFF633F9A), Color(0xFF33204E)]
-                            : const [Color(0xFF20182B), Color(0xFF15131B)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      border: Border.all(color: focused ? Colors.white : const Color(0x337F55C8), width: focused ? 2 : 1),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(children: [
-                          const Icon(Icons.sensors_rounded, color: Color(0xFFFF5263), size: 17),
-                          const SizedBox(width: 7),
-                          const Text('AO VIVO', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 1.0)),
-                          const Spacer(),
-                          Icon(Icons.sports_soccer_rounded, color: focused ? Colors.white : const Color(0xFFB58BFF)),
-                        ]),
-                        const Spacer(),
-                        Text(channel.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
-                        const SizedBox(height: 5),
-                        Text(channel.groupTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white60)),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
       ],
     );
   }
@@ -2504,56 +2331,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             ));
           },
         ),
-        Container(
-          margin: const EdgeInsets.only(bottom: 10),
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(color: const Color(0xFF111113), borderRadius: BorderRadius.circular(13)),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Esportes favoritos', style: TextStyle(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 3),
-              const Text('Personalize os canais exibidos na Central esportiva.', style: TextStyle(color: Colors.white54, fontSize: 11.5)),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final sport in const ['Futebol', 'Lutas', 'Basquete', 'Automobilismo'])
-                    TvFocusable(
-                      borderRadius: 18,
-                      onActivate: () {
-                        final selected = [...settings.preferredSports];
-                        if (selected.contains(sport)) {
-                          selected.remove(sport);
-                        } else {
-                          selected.add(sport);
-                        }
-                        notifier.updateAvSettings(settings.copyWith(preferredSports: selected));
-                      },
-                      builder: (_, focused) {
-                        final selected = settings.preferredSports.contains(sport);
-                        return AnimatedContainer(
-                          duration: const Duration(milliseconds: 120),
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                          decoration: BoxDecoration(
-                            color: selected || focused ? const Color(0xFFB58BFF) : Colors.black,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(color: selected || focused ? const Color(0xFFB58BFF) : Colors.white12),
-                          ),
-                          child: Text(sport, style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: selected || focused ? const Color(0xFF160E20) : Colors.white,
-                          )),
-                        );
-                      },
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
         integerChoiceRow(
           title: 'Buffer da TV ao vivo',
           subtitle: 'Buffer maior reduz interrupções; menor agiliza a troca de canal.',
@@ -2690,14 +2467,14 @@ class _FavoriteOverlayButton extends StatelessWidget {
             builder: (_, focused) => GestureDetector(
               onTap: onActivate,
               child: Container(
-                width: 28,
-                height: 28,
+                width: 24,
+                height: 24,
                 decoration: BoxDecoration(
-                  color: focused ? Colors.white : Colors.black.withOpacity(0.72),
+                  color: focused ? Colors.white : const Color(0xAA777777),
                   shape: BoxShape.circle,
-                  border: Border.all(color: focused ? Colors.white : Colors.white38),
+                  border: Border.all(color: focused ? Colors.white : Colors.white24),
                 ),
-                child: Icon(icon, size: 16, color: focused ? Colors.black : Colors.white),
+                child: Icon(icon, size: 14, color: focused ? Colors.black : Colors.white),
               ),
             ),
           ),
@@ -2833,6 +2610,81 @@ class _ShelfHeader extends StatelessWidget {
   }
 }
 
+class _HeroActionButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onActivate;
+  final bool primary;
+
+  const _HeroActionButton({
+    required this.icon,
+    required this.label,
+    required this.onActivate,
+    this.primary = false,
+  });
+
+  @override
+  Widget build(BuildContext context) => TvFocusable(
+        borderRadius: 9,
+        focusScale: 1.04,
+        onActivate: onActivate,
+        builder: (_, focused) => AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 15),
+          decoration: BoxDecoration(
+            color: primary || focused ? Colors.white : Colors.white.withOpacity(0.16),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: primary || focused ? Colors.white : Colors.white38),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 19, color: primary || focused ? const Color(0xFF24182D) : Colors.white),
+              const SizedBox(width: 7),
+              Text(label, style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: primary || focused ? const Color(0xFF24182D) : Colors.white,
+              )),
+            ],
+          ),
+        ),
+      );
+}
+
+class _HomeShelfEntry {
+  final String id;
+  final IptvItem? movie;
+  final SeriesShow? series;
+
+  const _HomeShelfEntry({
+    required this.id,
+    this.movie,
+    this.series,
+  });
+
+  IptvItem toCardItem() {
+    if (movie != null) return movie!;
+    final show = series!;
+    return IptvItem(
+      id: show.id,
+      title: show.title,
+      streamUrl: '',
+      groupTitle: show.groupTitle,
+      contentType: MediaContentType.series,
+      logoUrl: show.posterUrl,
+      backdropUrl: show.backdropUrl,
+      qualityBadges: show.qualityBadges,
+      sourceProfileId: show.sourceProfileId,
+      addedTimestamp: show.addedTimestamp,
+      castNames: show.castNames,
+      director: show.director,
+      rating: show.rating,
+    );
+  }
+}
+
 class _HeroCircleButton extends StatelessWidget {
   final IconData icon;
   final String tooltip;
@@ -2894,8 +2746,9 @@ class _CategoryGradientCard extends StatelessWidget {
       focusScale: 1.05,
       onActivate: onTap,
       builder: (_, focused) => Container(
-        width: 196,
-        padding: const EdgeInsets.all(20),
+        width: 278,
+        height: 142,
+        padding: const EdgeInsets.all(24),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18),
           gradient: LinearGradient(
@@ -3035,7 +2888,9 @@ class _HeroShowcaseEntry {
   final String title;
   final String groupTitle;
   final String? backdropUrl;
+  final String? posterUrl;
   final String? synopsis;
+  final double rating;
   final List<String> qualityBadges;
   final bool isSeries;
   final IptvItem? movieItem;
@@ -3047,7 +2902,9 @@ class _HeroShowcaseEntry {
     required this.groupTitle,
     required this.isSeries,
     this.backdropUrl,
+    this.posterUrl,
     this.synopsis,
+    this.rating = 0.0,
     this.qualityBadges = const [],
     this.movieItem,
     this.seriesShow,
