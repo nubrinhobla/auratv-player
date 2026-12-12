@@ -24,6 +24,7 @@ class TvFocusable extends ConsumerStatefulWidget {
   final VoidCallback? onMoveRight;
   final VoidCallback? onMoveUp;
   final VoidCallback? onMoveDown;
+  final bool prioritizeDirectionalCallbacks;
   final Color focusBorderColor;
   final double focusBorderWidth;
   final bool showFocusGlow;
@@ -41,6 +42,7 @@ class TvFocusable extends ConsumerStatefulWidget {
     this.onMoveRight,
     this.onMoveUp,
     this.onMoveDown,
+    this.prioritizeDirectionalCallbacks = false,
     this.focusBorderColor = Colors.white,
     this.focusBorderWidth = 2.5,
     this.showFocusGlow = true,
@@ -62,6 +64,19 @@ class _TvFocusableState extends ConsumerState<TvFocusable> {
         k == LogicalKeyboardKey.arrowRight ||
         k == LogicalKeyboardKey.arrowUp ||
         k == LogicalKeyboardKey.arrowDown;
+    final explicitMove = switch (k) {
+      LogicalKeyboardKey.arrowLeft => widget.onMoveLeft,
+      LogicalKeyboardKey.arrowRight => widget.onMoveRight,
+      LogicalKeyboardKey.arrowUp => widget.onMoveUp,
+      LogicalKeyboardKey.arrowDown => widget.onMoveDown,
+      _ => null,
+    };
+    if (isDirection &&
+        widget.prioritizeDirectionalCallbacks &&
+        explicitMove != null) {
+      explicitMove();
+      return KeyEventResult.handled;
+    }
     if (isDirection &&
         node.context != null &&
         SpatialFocusHelper.moveFocusInDirection(k, node.context!)) {

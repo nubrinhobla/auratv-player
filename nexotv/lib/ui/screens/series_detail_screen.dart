@@ -29,6 +29,10 @@ class SeriesDetailScreen extends ConsumerStatefulWidget {
 
 class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
   late SeriesShow _show;
+  final FocusNode _firstSeasonFocusNode =
+      FocusNode(debugLabel: 'series-first-season');
+  final FocusNode _firstEpisodeFocusNode =
+      FocusNode(debugLabel: 'series-first-episode');
   int _selectedSeasonIdx = 0;
   bool _loading = false;
   String? _loadError;
@@ -42,6 +46,13 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
     } else {
       _syncSeasonToLastWatched();
     }
+  }
+
+  @override
+  void dispose() {
+    _firstSeasonFocusNode.dispose();
+    _firstEpisodeFocusNode.dispose();
+    super.dispose();
   }
 
   @override
@@ -581,6 +592,14 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                                           _SeasonPill(
                                             title: seasons[i].title,
                                             selected: i == _selectedSeasonIdx,
+                                            focusNode: i == 0
+                                                ? _firstSeasonFocusNode
+                                                : null,
+                                            onMoveDown: () {
+                                              if (_firstEpisodeFocusNode.context != null) {
+                                                _firstEpisodeFocusNode.requestFocus();
+                                              }
+                                            },
                                             onTap: () => setState(
                                               () => _selectedSeasonIdx = i,
                                             ),
@@ -665,6 +684,8 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                               imageHeight: cardImageHeight,
                               episode: episode,
                               seriesTitle: _show.title,
+                              focusNode: index == 0 ? _firstEpisodeFocusNode : null,
+                              onMoveUp: () => _firstSeasonFocusNode.requestFocus(),
                               progress: appState.activeUser.watchHistory[episode.id],
                               fallbackImage: _show.backdropUrl ?? _show.posterUrl,
                               onPlay: () => _playEpisode(activeSeason, index),
@@ -806,18 +827,25 @@ class _SeasonPill extends StatelessWidget {
   final String title;
   final bool selected;
   final VoidCallback onTap;
+  final FocusNode? focusNode;
+  final VoidCallback? onMoveDown;
 
   const _SeasonPill({
     required this.title,
     required this.selected,
     required this.onTap,
+    this.focusNode,
+    this.onMoveDown,
   });
 
   @override
   Widget build(BuildContext context) => TvFocusable(
+        focusNode: focusNode,
         borderRadius: 10,
         focusScale: 1.04,
         onActivate: onTap,
+        onMoveDown: onMoveDown,
+        prioritizeDirectionalCallbacks: onMoveDown != null,
         builder: (_, focused) => AnimatedContainer(
           duration: const Duration(milliseconds: 140),
           padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
@@ -902,6 +930,8 @@ class _SeriesEpisodeCard extends StatelessWidget {
   final String? fallbackImage;
   final VoidCallback onPlay;
   final VoidCallback onDownload;
+  final FocusNode? focusNode;
+  final VoidCallback? onMoveUp;
 
   const _SeriesEpisodeCard({
     required this.width,
@@ -910,6 +940,8 @@ class _SeriesEpisodeCard extends StatelessWidget {
     required this.seriesTitle,
     required this.onPlay,
     required this.onDownload,
+    this.focusNode,
+    this.onMoveUp,
     this.progress,
     this.fallbackImage,
   });
@@ -935,9 +967,12 @@ class _SeriesEpisodeCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           TvFocusable(
+            focusNode: focusNode,
             borderRadius: 12,
             focusScale: 1.025,
             onActivate: onPlay,
+            onMoveUp: onMoveUp,
+            prioritizeDirectionalCallbacks: true,
             builder: (_, focused) => ClipRRect(
               borderRadius: BorderRadius.circular(12),
               child: SizedBox(

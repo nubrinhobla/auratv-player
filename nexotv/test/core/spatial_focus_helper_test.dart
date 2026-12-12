@@ -55,4 +55,59 @@ void main() {
       expect(lowerRight.hasPrimaryFocus, isFalse);
     },
   );
+
+  testWidgets('UP can leave a horizontally scrolling episode row', (tester) async {
+    final season = FocusNode(debugLabel: 'season-above-row');
+    final episode = FocusNode(debugLabel: 'episode-in-horizontal-row');
+    addTearDown(season.dispose);
+    addTearDown(episode.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              FocusTraversalGroup(
+                child: Focus(
+                  focusNode: season,
+                  child: const SizedBox(width: 130, height: 42),
+                ),
+              ),
+              const SizedBox(height: 110),
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      const SizedBox(width: 520),
+                      FocusTraversalGroup(
+                        child: Focus(
+                          focusNode: episode,
+                          child: const SizedBox(width: 180, height: 90),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    episode.requestFocus();
+    await tester.pump();
+    expect(
+      SpatialFocusHelper.moveFocusInDirection(
+        LogicalKeyboardKey.arrowUp,
+        tester.element(find.byType(Scaffold)),
+      ),
+      isTrue,
+    );
+    await tester.pump();
+
+    expect(season.hasPrimaryFocus, isTrue);
+    expect(episode.hasPrimaryFocus, isFalse);
+  });
 }
