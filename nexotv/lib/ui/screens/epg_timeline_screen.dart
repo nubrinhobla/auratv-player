@@ -18,8 +18,15 @@ import '../../core/theme/apple_tv_theme.dart';
 /// - Navegação fluida via D-Pad (Android TV 14) e Mouse/Teclado (Windows)
 class EpgTimelineScreen extends ConsumerStatefulWidget {
   final ValueChanged<IptvItem> onPlayChannel;
+  final VoidCallback onRequestSidebarFocus;
+  final bool Function(LogicalKeyboardKey) onMoveFocusGlobally;
 
-  const EpgTimelineScreen({super.key, required this.onPlayChannel});
+  const EpgTimelineScreen({
+    super.key,
+    required this.onPlayChannel,
+    required this.onRequestSidebarFocus,
+    required this.onMoveFocusGlobally,
+  });
 
   @override
   ConsumerState<EpgTimelineScreen> createState() => _EpgTimelineScreenState();
@@ -313,13 +320,18 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
       focusNode: _epgFocusNode,
       onKeyEvent: (_, event) {
         if (event is! KeyDownEvent) return KeyEventResult.ignored;
-        // Só o foco que está dentro da grade é tratado aqui. Os controles
-        // superiores mantêm a navegação direcional nativa dos chips e botões.
+        // Dentro da grade, setas movem a seleção do guia e escapam para os
+        // controles/painéis nas bordas; fora dela, o shell faz a navegação global.
         if (!_epgTimelineFocusNode.hasFocus || _epgControlsFocusScopeNode.hasFocus) {
           return KeyEventResult.ignored;
         }
         final k = event.logicalKey;
         if (k == LogicalKeyboardKey.arrowDown) {
+          if (_focusedRowIdx >= visibleChannels.length - 1) {
+            return widget.onMoveFocusGlobally(k)
+                ? KeyEventResult.handled
+                : KeyEventResult.ignored;
+          }
           _epgTimelineFocusNode.requestFocus();
           _moveEpgSelection(rowDelta: 1, programDelta: 0, channels: visibleChannels, epgMap: appState.epgByChannel);
           return KeyEventResult.handled;
@@ -332,12 +344,21 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
           }
           return KeyEventResult.handled;
         } else if (k == LogicalKeyboardKey.arrowRight) {
+          if (_isAtLastProgram(visibleChannels, appState.epgByChannel)) {
+            return widget.onMoveFocusGlobally(k)
+                ? KeyEventResult.handled
+                : KeyEventResult.ignored;
+          }
           _epgTimelineFocusNode.requestFocus();
           _moveEpgSelection(rowDelta: 0, programDelta: 1, channels: visibleChannels, epgMap: appState.epgByChannel);
           return KeyEventResult.handled;
         } else if (k == LogicalKeyboardKey.arrowLeft) {
-          _epgTimelineFocusNode.requestFocus();
-          _moveEpgSelection(rowDelta: 0, programDelta: -1, channels: visibleChannels, epgMap: appState.epgByChannel);
+          if (_isAtFirstProgram(visibleChannels, appState.epgByChannel)) {
+            widget.onRequestSidebarFocus();
+          } else {
+            _epgTimelineFocusNode.requestFocus();
+            _moveEpgSelection(rowDelta: 0, programDelta: -1, channels: visibleChannels, epgMap: appState.epgByChannel);
+          }
           return KeyEventResult.handled;
         } else if (k == LogicalKeyboardKey.enter ||
             k == LogicalKeyboardKey.select ||
@@ -371,9 +392,14 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
                 const SizedBox(height: 12),
                 Focus(
                   onKeyEvent: (_, event) {
-                    if (event is KeyDownEvent &&
-                        event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+                    if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
                       _epgTimelineFocusNode.requestFocus();
+                      return KeyEventResult.handled;
+                    }
+                    if (event.logicalKey == LogicalKeyboardKey.arrowUp &&
+                        _epgFirstGroupFocusNode.hasFocus) {
+                      widget.onRequestSidebarFocus();
                       return KeyEventResult.handled;
                     }
                     return KeyEventResult.ignored;
@@ -1073,6 +1099,34 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
     if (query == null || !mounted) return;
     _channelSearchController.text = query;
     setState(() => _channelSearch = query);
+  }
+
+  bool _isAtFirstProgram(
+    List<IptvItem> channels,
+    Map<String, List<EpgProgram>> epgMap,
+  ) {
+    if (channels.isEmpty) return true;
+    final row = _focusedRowIdx.clamp(0, channels.length - 1);
+    final programs = EpgService.programsForChannel(channels[row], epgMap)
+        .where((p) => p.end.isAfter(_timelineStart) && p.start.isBefore(_timelineEnd))
+        .toList();
+    if (programs.isEmpty || _focusedProgram == null) return true;
+    final index = programs.indexWhere((p) => p.start == _focusedProgram!.start);
+    return index <= 0;
+  }
+
+  bool _isAtLastProgram(
+    List<IptvItem> channels,
+    Map<String, List<EpgProgram>> epgMap,
+  ) {
+    if (channels.isEmpty) return true;
+    final row = _focusedRowIdx.clamp(0, channels.length - 1);
+    final programs = EpgService.programsForChannel(channels[row], epgMap)
+        .where((p) => p.end.isAfter(_timelineStart) && p.start.isBefore(_timelineEnd))
+        .toList();
+    if (programs.isEmpty || _focusedProgram == null) return true;
+    final index = programs.indexWhere((p) => p.start == _focusedProgram!.start);
+    return index < 0 || index >= programs.length - 1;
   }
 
   void _moveEpgSelection({

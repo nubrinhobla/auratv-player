@@ -1011,9 +1011,71 @@ public class MainActivity extends Activity {
         return adapter.performItemClick(adapter.getSelectedView(), position, adapter.getSelectedItemId());
     }
 
+    // Dsat/Android TV color keys: red=favorite, green=search, yellow=sort, blue=live TV.
+    private boolean handleColorKey(int keyCode) {
+        if (keyCode == KeyEvent.KEYCODE_PROG_RED) {
+            if (showingEpisodes && activeSeriesShow != null) {
+                toggleFavorite(activeSeriesShow.id);
+                updateSeriesFavButton();
+                return true;
+            }
+            AdapterView<?> adapter = posterGridView.hasFocus() ? posterGridView : liveListView;
+            int position = adapter.hasFocus() ? adapter.getSelectedItemPosition() : -1;
+            if (position >= 0 && position < currentItems.size()) {
+                toggleFavorite(currentItems.get(position).id);
+                refreshGroups();
+            } else {
+                Toast.makeText(this, "Selecione um canal ou título para favoritar", Toast.LENGTH_SHORT).show();
+            }
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_PROG_GREEN) {
+            showSearchDialog();
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_PROG_YELLOW) {
+            if ("live".equals(activeTab)) {
+                Toast.makeText(this, "A ordenação está disponível em Filmes e Séries", Toast.LENGTH_SHORT).show();
+            } else {
+                sortMode = (sortMode + 1) % 4;
+                String[] labels = {"⇅ Mais novos", "⇅ Mais antigos", "⇅ A → Z", "⇅ Z → A"};
+                btnSort.setText(labels[sortMode]);
+                refreshContent();
+            }
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_PROG_BLUE) {
+            switchTab("live");
+            navLive.requestFocus();
+            return true;
+        }
+        return false;
+    }
+
+    private boolean moveSelectedItem(int delta) {
+        AdapterView<?> adapter = posterGridView.hasFocus() ? posterGridView : liveListView;
+        if (!adapter.hasFocus() || adapter.getCount() == 0) return false;
+        int next = Math.max(0, Math.min(adapter.getCount() - 1,
+                Math.max(0, adapter.getSelectedItemPosition()) + delta));
+        adapter.setSelection(next);
+        return true;
+    }
+
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BUTTON_A) {
+        if (keyCode == KeyEvent.KEYCODE_SEARCH && event.getRepeatCount() == 0) {
+            showSearchDialog();
+            return true;
+        }
+        if (event.getRepeatCount() == 0 && handleColorKey(keyCode)) return true;
+        if (keyCode == KeyEvent.KEYCODE_CHANNEL_UP) return moveSelectedItem(-1);
+        if (keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN) return moveSelectedItem(1);
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_A ||
+                keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                keyCode == KeyEvent.KEYCODE_ENTER ||
+                keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER ||
+                keyCode == KeyEvent.KEYCODE_MEDIA_PLAY ||
+                keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
             if (event.getRepeatCount() > 0) return true;
             if (activateFocusedItem(groupListView) ||
                     activateFocusedItem(liveListView) ||
@@ -1025,7 +1087,9 @@ public class MainActivity extends Activity {
             }
             return true;
         }
-        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_BUTTON_B) {
+        if (keyCode == KeyEvent.KEYCODE_BACK ||
+                keyCode == KeyEvent.KEYCODE_ESCAPE ||
+                keyCode == KeyEvent.KEYCODE_BUTTON_B) {
             if (keyCode == KeyEvent.KEYCODE_BUTTON_B && event.getRepeatCount() > 0) return true;
             if (showingEpisodes) {
                 showingEpisodes = false;

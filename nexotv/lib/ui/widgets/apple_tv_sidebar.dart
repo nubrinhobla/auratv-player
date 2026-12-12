@@ -156,13 +156,15 @@ class _AppleTvSidebarState extends State<AppleTvSidebar> {
                           onTap: () => widget.onSelected(item.index),
                           onMoveRight: widget.onMoveRightToContent,
                         ),
+                      const _SidebarSectionDivider(),
                       const Padding(
-                        padding: EdgeInsets.fromLTRB(14, 12, 14, 6),
+                        padding: EdgeInsets.fromLTRB(14, 2, 14, 6),
                         child: Text(
                           'Canais & Listas',
                           style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.2,
                             color: Color(0x80FFFFFF),
                           ),
                         ),
@@ -189,10 +191,18 @@ class _AppleTvSidebarState extends State<AppleTvSidebar> {
                     ],
                   ),
                 ),
-                const Divider(height: 1, color: Color(0x1AFFFFFF)),
+                const _SidebarSectionDivider(),
                 const Padding(
-                  padding: EdgeInsets.fromLTRB(16, 10, 12, 2),
-                  child: Text('ASSISTINDO COMO', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 1.1, color: Color(0x66FFFFFF))),
+                  padding: EdgeInsets.fromLTRB(16, 2, 12, 2),
+                  child: Text(
+                    'ASSISTINDO COMO',
+                    style: TextStyle(
+                      fontSize: 8,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.9,
+                      color: Color(0x66FFFFFF),
+                    ),
+                  ),
                 ),
                 _SidebarTile(
                   icon: Icons.person_rounded,
@@ -304,6 +314,30 @@ class _AppleTvSidebarState extends State<AppleTvSidebar> {
       ),
     );
   }
+}
+
+class _SidebarSectionDivider extends StatelessWidget {
+  const _SidebarSectionDivider();
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        child: Container(
+          height: 1,
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                Color(0x002A2633),
+                Color(0x665D4A78),
+                Color(0x44B58BFF),
+                Color(0x665D4A78),
+                Color(0x002A2633),
+              ],
+              stops: [0, 0.2, 0.5, 0.8, 1],
+            ),
+          ),
+        ),
+      );
 }
 
 class _SidebarTile extends StatelessWidget {

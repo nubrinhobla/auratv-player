@@ -35,7 +35,6 @@ class NetflixTop10Card extends ConsumerStatefulWidget {
 
 class _NetflixTop10CardState extends ConsumerState<NetflixTop10Card> {
   bool _focused = false;
-  bool _hovered = false;
 
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
@@ -51,6 +50,8 @@ class _NetflixTop10CardState extends ConsumerState<NetflixTop10Card> {
             k == LogicalKeyboardKey.enter ||
             k == LogicalKeyboardKey.numpadEnter ||
             k == LogicalKeyboardKey.gameButtonA ||
+            k == LogicalKeyboardKey.mediaPlayPause ||
+            k == LogicalKeyboardKey.mediaPlay ||
             k == LogicalKeyboardKey.space)) {
       widget.onSelect();
       return KeyEventResult.handled;
@@ -60,18 +61,8 @@ class _NetflixTop10CardState extends ConsumerState<NetflixTop10Card> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<bool>(
-      consoleInputProvider.select((state) => state.bigPictureMode),
-      (_, isEnabled) {
-        if (isEnabled && mounted && _hovered) {
-          setState(() => _hovered = false);
-        }
-      },
-    );
     final bigPictureMode =
         ref.watch(consoleInputProvider.select((state) => state.bigPictureMode));
-    final pointerHovered = _hovered && !bigPictureMode;
-    final active = _focused || pointerHovered;
     final isDoubleDigit = widget.rank >= 10;
     final totalWidth = isDoubleDigit ? 306.0 : 286.0;
     const posterWidth = 222.0;
@@ -99,18 +90,10 @@ class _NetflixTop10CardState extends ConsumerState<NetflixTop10Card> {
         cursor: Platform.isAndroid && bigPictureMode
             ? SystemMouseCursors.none
             : SystemMouseCursors.click,
-        onEnter: (_) {
-          if (mounted && !ref.read(consoleInputProvider).bigPictureMode) {
-            setState(() => _hovered = true);
-          }
-        },
-        onExit: (_) {
-          if (mounted && _hovered) setState(() => _hovered = false);
-        },
         child: GestureDetector(
           onTap: widget.onSelect,
           child: AnimatedScale(
-            scale: active ? 1.055 : 1.0,
+            scale: _focused ? 1.055 : 1.0,
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOutCubic,
             child: SizedBox(
@@ -140,7 +123,7 @@ class _NetflixTop10CardState extends ConsumerState<NetflixTop10Card> {
                                   foreground: Paint()
                                     ..style = PaintingStyle.stroke
                                     ..strokeWidth = 5.5
-                                    ..color = active
+                                    ..color = _focused
                                         ? Colors.white
                                         : const Color(0xCC9EA4B3),
                                 ),
@@ -168,12 +151,10 @@ class _NetflixTop10CardState extends ConsumerState<NetflixTop10Card> {
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(18),
                               color: const Color(0xFF1A1C24),
-                              border: Border.all(
-                                color: _focused
-                                    ? Colors.white
-                                    : (pointerHovered ? Colors.white70 : const Color(0x28FFFFFF)),
-                                width: _focused ? 3.0 : (pointerHovered ? 1.8 : 1.0),
-                              ),
+                                border: Border.all(
+                                  color: _focused ? Colors.white : const Color(0x28FFFFFF),
+                                  width: _focused ? 3.0 : 1.0,
+                                ),
                               boxShadow: [
                                 if (_focused)
                                   BoxShadow(
@@ -182,10 +163,10 @@ class _NetflixTop10CardState extends ConsumerState<NetflixTop10Card> {
                                     spreadRadius: 1,
                                   ),
                                 BoxShadow(
-                                  color: active
+                                  color: _focused
                                       ? Colors.black.withOpacity(0.85)
                                       : Colors.black.withOpacity(0.55),
-                                  blurRadius: active ? 28 : 16,
+                                  blurRadius: _focused ? 28 : 16,
                                   offset: const Offset(-6, 12),
                                 ),
                               ],

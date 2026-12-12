@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 import 'package:window_manager/window_manager.dart';
 import '../../core/dvr/dvr_models.dart';
 import '../../core/input/console_input_controller.dart';
+import '../../core/input/spatial_focus_helper.dart';
 import '../../core/dvr/dvr_recording_service.dart';
 import '../../core/download/download_manager.dart';
 import '../../core/download/video_download_service.dart';
@@ -502,7 +503,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                   constraints: const BoxConstraints(maxWidth: 640, maxHeight: 460),
                   padding: const EdgeInsets.all(24),
                   decoration: BoxDecoration(
-                    color: const Color(0xEB12141C),
+                    color: const Color(0xAA000000),
                     borderRadius: BorderRadius.circular(24),
                     border: Border.all(color: const Color(0x33FFFFFF)),
                   ),
@@ -601,7 +602,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                                     color: focused
                                         ? const Color(0xFFF5F5F7)
                                         : (opt.selected
-                                            ? const Color(0x330A84FF)
+                                            ? const Color(0x2EFFFFFF)
                                             : const Color(0x18FFFFFF)),
                                     borderRadius: BorderRadius.circular(14),
                                   ),
@@ -639,9 +640,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                                       if (opt.selected)
                                         Icon(
                                           Icons.check_circle_rounded,
-                                          color: focused
-                                              ? AppleTvColors.accentBlue
-                                              : AppleTvColors.hdrCyan,
+                                          color: focused ? Colors.white : Colors.white70,
                                         ),
                                     ],
                                   ),
@@ -849,9 +848,18 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
       }
     }
 
-    // 4. Recuperação automática de foco no OSD (elimina travamentos do cursor!):
-    //    Se o OSD está aberto e uma seta chegou até aqui sem ser consumida (foco perdido no root),
-    //    devolve o foco imediatamente ao botão Play/Pause!
+    // 4. Navegação espacial de contingência: o foco pode atravessar controles e painéis
+    // sem ficar preso no OSD ou na lista de zapping.
+    final isArrow = k == LogicalKeyboardKey.arrowLeft ||
+        k == LogicalKeyboardKey.arrowRight ||
+        k == LogicalKeyboardKey.arrowUp ||
+        k == LogicalKeyboardKey.arrowDown;
+    if (_showHud && isArrow &&
+        SpatialFocusHelper.moveFocusInDirection(k, context)) {
+      return KeyEventResult.handled;
+    }
+
+    // Se o OSD estiver aberto mas nenhum alvo direcional estiver disponível, recupera o foco.
     if (_showHud && !_showZappingDrawer) {
       final isArrow = k == LogicalKeyboardKey.arrowLeft ||
           k == LogicalKeyboardKey.arrowRight ||
@@ -1030,7 +1038,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                         height: double.infinity,
                         padding: const EdgeInsets.fromLTRB(14, 18, 14, 14),
                         decoration: BoxDecoration(
-                          color: const Color(0xE016161B),
+                          color: const Color(0xA8000000),
                           borderRadius: BorderRadius.circular(24),
                           border: Border.all(color: const Color(0x2BFFFFFF)),
                           boxShadow: [
@@ -1222,7 +1230,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                           height: double.infinity,
                           padding: const EdgeInsets.fromLTRB(16, 18, 16, 14),
                           decoration: BoxDecoration(
-                            color: const Color(0xE6121318),
+                            color: const Color(0xA0000000),
                             borderRadius: BorderRadius.circular(24),
                             border: Border.all(color: const Color(0x2BFFFFFF)),
                             boxShadow: [
@@ -1303,12 +1311,12 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                                           color: isFocused
                                               ? const Color(0x38FFFFFF)
                                               : (isPlayingNow
-                                                  ? const Color(0x380A84FF)
+                                                  ? const Color(0x2EFFFFFF)
                                                   : const Color(0x16FFFFFF)),
                                           borderRadius: BorderRadius.circular(14),
                                           border: Border.all(
                                             color: isPlayingNow
-                                                ? AppleTvColors.accentBlue
+                                                ? const Color(0x88FFFFFF)
                                                 : const Color(0x1AFFFFFF),
                                           ),
                                         ),
@@ -1323,7 +1331,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                                                     child: Icon(
                                                       Icons.play_arrow_rounded,
                                                       size: 16,
-                                                      color: AppleTvColors.accentBlue,
+                                                      color: Colors.white70,
                                                     ),
                                                   ),
                                                 Expanded(
@@ -1428,11 +1436,11 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            Color(0xD8000000),
-            Color(0x28000000),
+            Color(0x58000000),
+            Color(0x18000000),
             Colors.transparent,
-            Color(0x40000000),
-            Color(0xEC000000),
+            Color(0x28000000),
+            Color(0x68000000),
           ],
           stops: [0.0, 0.22, 0.48, 0.74, 1.0],
         ),
@@ -1547,7 +1555,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                         decoration: BoxDecoration(
-                          color: focused ? const Color(0xD81E2433) : const Color(0xA614161D),
+                          color: focused ? const Color(0x88000000) : const Color(0x5C000000),
                           borderRadius: BorderRadius.circular(14),
                           border: Border.all(
                             color: focused ? Colors.white : const Color(0x28FFFFFF),
@@ -1613,9 +1621,9 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
                   decoration: BoxDecoration(
-                    color: const Color(0xE0141722),
+                    color: const Color(0x99000000),
                     borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: AppleTvColors.accentBlue, width: 1.4),
+                    border: Border.all(color: const Color(0x55FFFFFF), width: 1.1),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -1650,7 +1658,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                       width: 340,
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: const Color(0xD4101218),
+                        color: const Color(0x99000000),
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(color: const Color(0x2BFFFFFF)),
                       ),
@@ -1695,11 +1703,11 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
           ClipRRect(
             borderRadius: BorderRadius.circular(24),
             child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+              filter: ImageFilter.blur(sigmaX: 36, sigmaY: 36),
               child: Container(
                 padding: const EdgeInsets.fromLTRB(22, 16, 22, 12),
                 decoration: BoxDecoration(
-                  color: const Color(0xD611131A),
+                  color: const Color(0x78000000),
                   borderRadius: BorderRadius.circular(24),
                   border: Border.all(color: const Color(0x2EFFFFFF)),
                   boxShadow: [
@@ -1911,7 +1919,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                                 value: nowProg.progressAt(now),
                                 minHeight: 5,
                                 backgroundColor: Colors.white12,
-                                color: AppleTvColors.accentBlue,
+                                color: Colors.white70,
                               ),
                             ),
                           ),

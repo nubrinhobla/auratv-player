@@ -52,6 +52,7 @@ class CategoryBrowserScreen extends ConsumerStatefulWidget {
   final ValueChanged<SeriesShow> onSelectSeries;
   final VoidCallback onBackToMainMenu;
   final String? initialGroupKey;
+  final String? initialSearchQuery;
 
   const CategoryBrowserScreen({
     super.key,
@@ -60,6 +61,7 @@ class CategoryBrowserScreen extends ConsumerStatefulWidget {
     required this.onSelectSeries,
     required this.onBackToMainMenu,
     this.initialGroupKey,
+    this.initialSearchQuery,
   });
 
   @override
@@ -92,6 +94,8 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
     if (widget.initialGroupKey != null) {
       _selectedGroupKey = widget.initialGroupKey!;
     }
+    _searchText = widget.initialSearchQuery?.trim() ?? '';
+    _searchCtrl.text = _searchText;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _activeGroupFocusNode.requestFocus();
     });
@@ -101,10 +105,11 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
   void didUpdateWidget(covariant CategoryBrowserScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.contentType != widget.contentType ||
-        oldWidget.initialGroupKey != widget.initialGroupKey) {
+        oldWidget.initialGroupKey != widget.initialGroupKey ||
+        oldWidget.initialSearchQuery != widget.initialSearchQuery) {
       _selectedGroupKey = widget.initialGroupKey ?? _kAll;
-      _searchText = '';
-      _searchCtrl.clear();
+      _searchText = widget.initialSearchQuery?.trim() ?? '';
+      _searchCtrl.text = _searchText;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _activeGroupFocusNode.requestFocus();
       });
@@ -295,7 +300,13 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
   KeyEventResult _handleScreenBack(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final k = event.logicalKey;
+    if (k == LogicalKeyboardKey.backspace &&
+        FocusManager.instance.primaryFocus?.context?.widget is EditableText) {
+      return KeyEventResult.ignored;
+    }
     if (k == LogicalKeyboardKey.escape ||
+        k == LogicalKeyboardKey.browserBack ||
+        k == LogicalKeyboardKey.backspace ||
         k == LogicalKeyboardKey.goBack ||
         k == LogicalKeyboardKey.gameButtonB) {
       if (_sidebarScopeNode.hasFocus) {
@@ -346,6 +357,8 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
       ..sort((a, b) => hist[b.id]!.updatedAt.compareTo(hist[a.id]!.updatedAt));
     final recentItems = allItems.where((i) => hist.containsKey(i.id)).toList()
       ..sort((a, b) => hist[b.id]!.updatedAt.compareTo(hist[a.id]!.updatedAt));
+    final recentlyAddedItems = [...allItems]
+      ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
     final orderedGroupNames = _orderPlaylistGroups(
       allItems
           .map((i) => i.groupTitle)
@@ -378,6 +391,13 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
         icon: Icons.history_rounded,
         count: recentItems.length,
       ),
+      if (widget.contentType == MediaContentType.movie)
+        _CategoryGroupEntry(
+          key: _kRecentlyAdded,
+          label: 'Adicionados Recentemente',
+          icon: Icons.new_releases_rounded,
+          count: recentlyAddedItems.length,
+        ),
       _CategoryGroupEntry(
         key: _kAll,
         label: widget.contentType == MediaContentType.live ? 'Todos os Canais' : 'Todos os Filmes',
@@ -410,6 +430,8 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
       activeList = continueItems;
     } else if (_selectedGroupKey == _kRecent) {
       activeList = recentItems;
+    } else if (_selectedGroupKey == _kRecentlyAdded) {
+      activeList = recentlyAddedItems;
     } else if (_selectedGroupKey == _kAll) {
       activeList = allItems;
     } else {
@@ -423,13 +445,19 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
               i.groupTitle.toLowerCase().contains(q))
           .toList();
     }
-    if (widget.contentType == MediaContentType.movie && _selectedGroupKey != _kRecent && _selectedGroupKey != _kContinue) {
+    if (widget.contentType == MediaContentType.movie &&
+        _selectedGroupKey != _kRecent &&
+        _selectedGroupKey != _kContinue &&
+        _selectedGroupKey != _kRecentlyAdded) {
       activeList = _applyMovieSort(activeList);
     }
 
     final activeLabel = sidebarEntries
         .firstWhere((e) => e.key == _selectedGroupKey)
         .label;
+    final displayLabel = _searchText.trim().isNotEmpty
+        ? 'Resultados: ${_searchText.trim()}'
+        : activeLabel;
     final isMovie = widget.contentType == MediaContentType.movie;
 
     return Focus(
@@ -449,9 +477,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _buildRightHeader(
-                  title: activeLabel,
+                  title: displayLabel,
                   countText: '${activeList.length} ${isMovie ? 'filme(s)' : 'canal(is)'}',
-                  hint: 'Buscar em $activeLabel...',
+                  hint: 'Buscar em $displayLabel...',
                 ),
                 Expanded(
                   child: activeList.isEmpty
@@ -664,6 +692,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
     final activeLabel = sidebarEntries
         .firstWhere((e) => e.key == _selectedGroupKey)
         .label;
+    final displayLabel = _searchText.trim().isNotEmpty
+        ? 'Resultados: ${_searchText.trim()}'
+        : activeLabel;
 
     return Row(
       children: [
@@ -680,9 +711,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _buildRightHeader(
-                title: activeLabel,
+                title: displayLabel,
                 countText: '${activeList.length} série(s)',
-                hint: 'Buscar em $activeLabel...',
+                hint: 'Buscar em $displayLabel...',
               ),
               Expanded(
                 child: activeList.isEmpty
@@ -871,24 +902,32 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                         onActivate: () => _selectGroupAndEnterGrid(entry.key),
                         onMoveRight: () => _selectGroupAndEnterGrid(entry.key),
                         builder: (_, isFocused) {
-                          final active = isSelected || isFocused;
                           return AnimatedContainer(
                             duration: const Duration(milliseconds: 140),
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                             decoration: BoxDecoration(
-                              color: active ? const Color(0xFFF5F5F7) : Colors.transparent,
+                              color: isFocused
+                                  ? const Color(0xFFF5F5F7)
+                                  : isSelected
+                                      ? const Color(0x2AB58BFF)
+                                      : Colors.transparent,
                               borderRadius: BorderRadius.circular(13),
+                              border: isSelected && !isFocused
+                                  ? Border.all(color: const Color(0x55B58BFF))
+                                  : null,
                             ),
                             child: Row(
                               children: [
                                 Icon(
                                   entry.icon,
                                   size: 18,
-                                  color: active
+                                  color: isFocused
                                       ? const Color(0xFF111114)
                                       : (entry.key == _kFavorites
                                           ? AppleTvColors.liveRed
-                                          : const Color(0xC8FFFFFF)),
+                                          : (isSelected
+                                              ? const Color(0xFFCAA5FF)
+                                              : const Color(0xC8FFFFFF))),
                                 ),
                                 const SizedBox(width: 11),
                                 Expanded(
@@ -898,10 +937,14 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontSize: 13.5,
-                                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                                      color: active
+                                      fontWeight: isFocused || isSelected
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: isFocused
                                           ? const Color(0xFF111114)
-                                          : const Color(0xEBFFFFFF),
+                                          : (isSelected
+                                              ? const Color(0xFFCAA5FF)
+                                              : const Color(0xEBFFFFFF)),
                                     ),
                                   ),
                                 ),
@@ -911,9 +954,11 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w600,
-                                    color: active
+                                    color: isFocused
                                         ? const Color(0x99111114)
-                                        : const Color(0x66FFFFFF),
+                                        : (isSelected
+                                            ? const Color(0x99CAA5FF)
+                                            : const Color(0x66FFFFFF)),
                                   ),
                                 ),
                               ],

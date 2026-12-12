@@ -747,7 +747,10 @@ public class PlayerActivity extends Activity {
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BUTTON_A) {
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_A ||
+                keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                keyCode == KeyEvent.KEYCODE_ENTER ||
+                keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
             if (event.getRepeatCount() > 0) return true;
             if (!osdVisible && !zappingVisible) {
                 showOsd(true);
@@ -770,7 +773,9 @@ public class PlayerActivity extends Activity {
             }
             return true;
         }
-        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_BUTTON_B) {
+        if (keyCode == KeyEvent.KEYCODE_BACK ||
+                keyCode == KeyEvent.KEYCODE_ESCAPE ||
+                keyCode == KeyEvent.KEYCODE_BUTTON_B) {
             if (keyCode == KeyEvent.KEYCODE_BUTTON_B && event.getRepeatCount() > 0) return true;
             if (zappingVisible) {
                 zappingVisible = false;
@@ -789,6 +794,57 @@ public class PlayerActivity extends Activity {
         }
         if (zappingVisible) {
             return super.onKeyDown(keyCode, event);
+        }
+        // Dsat color keys: audio, subtitles, aspect ratio, favorite; GUIDE opens channel zapping.
+        if (event.getRepeatCount() == 0) {
+            if (keyCode == KeyEvent.KEYCODE_GUIDE) {
+                if (urls.size() > 1) toggleZappingDrawer();
+                else Toast.makeText(this, "Não há outros canais ou episódios nesta lista", Toast.LENGTH_SHORT).show();
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_INFO) {
+                if (osdVisible) {
+                    osdVisible = false;
+                    topBar.setVisibility(View.GONE);
+                    bottomDock.setVisibility(View.GONE);
+                } else {
+                    showOsd(false);
+                }
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_PROG_RED) {
+                showTrackPicker(MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO, "Faixas de Áudio");
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_PROG_GREEN) {
+                showTrackPicker(MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_TIMEDTEXT, "Legendas");
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_PROG_YELLOW) {
+                if (btnAspect != null) btnAspect.performClick();
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_PROG_BLUE) {
+                toggleFavoriteCurrent();
+                showOsd(false);
+                return true;
+            }
+        }
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_REWIND) {
+            seekBy(isCurrentLive() ? -10000 : -5 * 60 * 1000);
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
+            seekBy(isCurrentLive() ? 10000 : 5 * 60 * 1000);
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_NEXT && urls.size() > 1) {
+            playAt(currentIndex + 1);
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS && urls.size() > 1) {
+            playAt(currentIndex - 1);
+            return true;
         }
         if (!osdVisible) {
             if (keyCode == KeyEvent.KEYCODE_CHANNEL_UP) {

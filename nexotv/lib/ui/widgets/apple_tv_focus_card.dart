@@ -53,7 +53,6 @@ class AppleTvFocusCard extends ConsumerStatefulWidget {
 
 class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
   bool _focused = false;
-  bool _hovered = false;
 
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
@@ -81,6 +80,8 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
             k == LogicalKeyboardKey.enter ||
             k == LogicalKeyboardKey.numpadEnter ||
             k == LogicalKeyboardKey.gameButtonA ||
+            k == LogicalKeyboardKey.mediaPlayPause ||
+            k == LogicalKeyboardKey.mediaPlay ||
             k == LogicalKeyboardKey.space)) {
       widget.onSelect();
       return KeyEventResult.handled;
@@ -90,18 +91,8 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<bool>(
-      consoleInputProvider.select((state) => state.bigPictureMode),
-      (_, isEnabled) {
-        if (isEnabled && mounted && _hovered) {
-          setState(() => _hovered = false);
-        }
-      },
-    );
     final bigPictureMode =
         ref.watch(consoleInputProvider.select((state) => state.bigPictureMode));
-    final pointerHovered = _hovered && !bigPictureMode;
-    final active = _focused || pointerHovered;
     final imgUrl = widget.isPortraitPoster
         ? (widget.item.logoUrl ?? widget.item.backdropUrl)
         : (widget.item.backdropUrl ?? widget.item.logoUrl);
@@ -129,14 +120,6 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
         cursor: Platform.isAndroid && bigPictureMode
             ? SystemMouseCursors.none
             : SystemMouseCursors.click,
-        onEnter: (_) {
-          if (mounted && !ref.read(consoleInputProvider).bigPictureMode) {
-            setState(() => _hovered = true);
-          }
-        },
-        onExit: (_) {
-          if (mounted && _hovered) setState(() => _hovered = false);
-        },
         child: GestureDetector(
           onTap: widget.onSelect,
           child: SizedBox(
@@ -146,7 +129,7 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 AnimatedScale(
-                  scale: active ? 1.055 : 1.0,
+                  scale: _focused ? 1.055 : 1.0,
                   duration: const Duration(milliseconds: 180),
                   curve: Curves.easeOutCubic,
                   child: AnimatedContainer(
@@ -157,10 +140,8 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
                       borderRadius: BorderRadius.circular(widget.isPortraitPoster ? 18 : 14),
                       color: const Color(0xFF1A1C24),
                       border: Border.all(
-                        color: _focused
-                            ? Colors.white
-                            : (pointerHovered ? Colors.white70 : const Color(0x1FFFFFFF)),
-                        width: _focused ? 3.0 : (pointerHovered ? 1.8 : 0.8),
+                        color: _focused ? Colors.white : const Color(0x1FFFFFFF),
+                        width: _focused ? 3.0 : 0.8,
                       ),
                       boxShadow: _focused
                           ? [

@@ -14,7 +14,6 @@ import '../widgets/netflix_top10_card.dart';
 import '../widgets/storage_backup_panel.dart';
 import '../../core/input/console_input_controller.dart';
 import '../../core/input/spatial_focus_helper.dart';
-import '../widgets/console_prompt_bar.dart';
 import '../widgets/tv_focusable.dart';
 import 'category_browser_screen.dart';
 import 'live_tv_hub_screen.dart';
@@ -24,7 +23,6 @@ import 'dvr_library_screen.dart';
 import 'video_downloads_screen.dart';
 import 'epg_timeline_screen.dart';
 import 'global_search_screen.dart';
-import 'multiview_screen.dart';
 import 'profile_switcher_screen.dart';
 import 'series_detail_screen.dart';
 
@@ -43,7 +41,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   String? _lastScheduledStatus;
   int _heroIndex = 0;
   String _favoriteFilter = 'Todos';
-  String? _hoveredFavoriteId;
   bool _sidebarOpen = true;
   final FocusNode _homeFocusNode = FocusNode();
   final Map<int, FocusNode> _sidebarItemFocusNodes = {
@@ -62,10 +59,16 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     _gpSub = ref.read(consoleInputProvider.notifier).commands.listen((cmd) {
       if (!mounted) return;
       if (ModalRoute.of(context)?.isCurrent != true) return;
-      if (cmd == GamepadCommand.nextTab) {
-        setState(() => _tabIndex = (_tabIndex + 1) % _navItems.length);
-      } else if (cmd == GamepadCommand.prevTab) {
-        setState(() => _tabIndex = (_tabIndex - 1 + _navItems.length) % _navItems.length);
+      if (cmd == GamepadCommand.nextTab || cmd == GamepadCommand.prevTab) {
+        final currentIndex = _navItems.indexWhere((item) => item.index == _tabIndex);
+        final baseIndex = currentIndex < 0 ? 0 : currentIndex;
+        final delta = cmd == GamepadCommand.nextTab ? 1 : -1;
+        final nextIndex = (baseIndex + delta + _navItems.length) % _navItems.length;
+        setState(() {
+          _tabIndex = _navItems[nextIndex].index;
+          _selectedMovieDetail = null;
+          _selectedSeriesDetail = null;
+        });
       } else if (cmd == GamepadCommand.search) {
         _openSearch();
       } else if (cmd == GamepadCommand.menu || cmd == GamepadCommand.options) {
@@ -79,6 +82,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   }
   String _selectedCategory = 'Todas';
   String? _initialCategoryGroup;
+  String? _initialCategorySearch;
+  IptvItem? _selectedMovieDetail;
+  SeriesShow? _selectedSeriesDetail;
 
   static const _navItems = [
     SidebarNavItem('Início', Icons.home_rounded, 0),
@@ -89,9 +95,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     SidebarNavItem('Séries', Icons.tv_rounded, 3),
     SidebarNavItem('Filmes', Icons.movie_outlined, 2),
     SidebarNavItem('Downloads', Icons.download_for_offline_outlined, 6),
-    SidebarNavItem('Multi-View', Icons.grid_view_rounded, 7),
-    SidebarNavItem('Ajustes', Icons.settings_outlined, 8),
     SidebarNavItem('Gravações DVR', Icons.fiber_manual_record_outlined, 10),
+    SidebarNavItem('Ajustes', Icons.settings_outlined, 8),
   ];
 
   @override
@@ -107,7 +112,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     super.dispose();
   }
 
-  void _navigateToTab(int nextTab, {String? initialGroup}) {
+  void _navigateToTab(
+    int nextTab, {
+    String? initialGroup,
+    String? initialSearch,
+  }) {
     setState(() {
       if (_tabIndex != nextTab) {
         _tabHistory.add(nextTab);
@@ -116,6 +125,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       _heroIndex = 0;
       _selectedCategory = 'Todas';
       _initialCategoryGroup = initialGroup;
+      _initialCategorySearch = initialSearch;
+      _selectedMovieDetail = null;
+      _selectedSeriesDetail = null;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _sidebarOpen) _sidebarActiveFocusNode.requestFocus();
@@ -146,6 +158,13 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   }
 
   void _handleSystemBack() {
+    if (_selectedMovieDetail != null || _selectedSeriesDetail != null) {
+      setState(() {
+        _selectedMovieDetail = null;
+        _selectedSeriesDetail = null;
+      });
+      return;
+    }
     // 1. Volta página por página pelo histórico de abas até chegar na Tela Inicial
     if (_tabIndex != 0) {
       setState(() {
@@ -204,18 +223,30 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
   void _openItemSmart(IptvItem item) {
     if (item.contentType == MediaContentType.movie) {
-      Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: item)),
-      );
+      setState(() {
+        if (_tabIndex != 2) _tabHistory.add(2);
+        _tabIndex = 2;
+        _sidebarOpen = true;
+        _initialCategoryGroup = null;
+        _initialCategorySearch = null;
+        _selectedMovieDetail = item;
+        _selectedSeriesDetail = null;
+      });
       return;
     }
     _openPlayer(item);
   }
 
   void _openSeries(SeriesShow show) {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => SeriesDetailScreen(show: show)),
-    );
+    setState(() {
+      if (_tabIndex != 3) _tabHistory.add(3);
+      _tabIndex = 3;
+      _sidebarOpen = true;
+      _initialCategoryGroup = null;
+      _initialCategorySearch = null;
+      _selectedMovieDetail = null;
+      _selectedSeriesDetail = show;
+    });
   }
 
   void _openSearch() {
@@ -664,18 +695,41 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _handleSystemBack();
       },
-      child: KeyboardListener(
+      child: Focus(
       focusNode: _homeFocusNode,
-      onKeyEvent: (e) {
-        if (e is! KeyDownEvent) return;
-        final k = e.logicalKey;
+      autofocus: true,
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        final k = event.logicalKey;
         if (k == LogicalKeyboardKey.tab) {
           setState(() => _sidebarOpen = !_sidebarOpen);
-        } else if (k == LogicalKeyboardKey.escape ||
-            k == LogicalKeyboardKey.goBack ||
-            k == LogicalKeyboardKey.gameButtonB) {
-          _handleSystemBack();
+          return KeyEventResult.handled;
         }
+        final editingText =
+            FocusManager.instance.primaryFocus?.context?.widget is EditableText;
+        final keyLabel = k.keyLabel.toLowerCase().replaceAll(' ', '');
+        if (!editingText &&
+            (keyLabel == 'search' || keyLabel == 'browsersearch')) {
+          _openSearch();
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.escape ||
+            k == LogicalKeyboardKey.browserBack ||
+            k == LogicalKeyboardKey.goBack ||
+            k == LogicalKeyboardKey.gameButtonB ||
+            (k == LogicalKeyboardKey.backspace && !editingText)) {
+          _handleSystemBack();
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.arrowUp ||
+            k == LogicalKeyboardKey.arrowDown ||
+            k == LogicalKeyboardKey.arrowLeft ||
+            k == LogicalKeyboardKey.arrowRight) {
+          return SpatialFocusHelper.moveFocusInDirection(k, context)
+              ? KeyEventResult.handled
+              : KeyEventResult.ignored;
+        }
+        return KeyEventResult.ignored;
       },
       child: Scaffold(
         backgroundColor: Colors.black,
@@ -690,35 +744,83 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   child: AnimatedPadding(
                   duration: const Duration(milliseconds: 240),
                   curve: Curves.easeOutCubic,
-                  padding: EdgeInsets.only(left: _sidebarOpen && _tabIndex != 0 ? 186 : 0),
+                  padding: EdgeInsets.only(left: _sidebarOpen && _tabIndex != 0 ? 180 : 0),
                   child: switch (_tabIndex) {
                   1 => _buildLiveTvView(_initialCategoryGroup),
                   5 => _buildLiveTvView('__replay__'),
-                  2 => CategoryBrowserScreen(
-                      contentType: MediaContentType.movie,
-                      initialGroupKey: _initialCategoryGroup,
-                      onSelectItem: _openItemSmart,
-                      onSelectSeries: _openSeries,
-                      onBackToMainMenu: () => setState(() {
-                        _tabIndex = 0;
-                        _initialCategoryGroup = null;
-                        _sidebarOpen = true;
-                      }),
+                  2 => Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ExcludeFocus(
+                          excluding: _selectedMovieDetail != null,
+                          child: Offstage(
+                            offstage: _selectedMovieDetail != null,
+                            child: CategoryBrowserScreen(
+                              contentType: MediaContentType.movie,
+                              initialGroupKey: _initialCategoryGroup,
+                              initialSearchQuery: _initialCategorySearch,
+                              onSelectItem: _openItemSmart,
+                              onSelectSeries: _openSeries,
+                              onBackToMainMenu: () => setState(() {
+                                _tabIndex = 0;
+                                _initialCategoryGroup = null;
+                                _sidebarOpen = true;
+                              }),
+                            ),
+                          ),
+                        ),
+                        if (_selectedMovieDetail != null)
+                          MovieDetailScreen(
+                            movie: _selectedMovieDetail!,
+                            onBack: () => setState(() => _selectedMovieDetail = null),
+                            onSelectMovie: _openItemSmart,
+                          ),
+                      ],
                     ),
-                  3 => CategoryBrowserScreen(
-                      contentType: MediaContentType.series,
-                      initialGroupKey: _initialCategoryGroup,
-                      onSelectItem: _openItemSmart,
-                      onSelectSeries: _openSeries,
-                      onBackToMainMenu: () => setState(() {
-                        _tabIndex = 0;
-                        _initialCategoryGroup = null;
-                        _sidebarOpen = true;
-                      }),
+                  3 => Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ExcludeFocus(
+                          excluding: _selectedSeriesDetail != null,
+                          child: Offstage(
+                            offstage: _selectedSeriesDetail != null,
+                            child: CategoryBrowserScreen(
+                              contentType: MediaContentType.series,
+                              initialGroupKey: _initialCategoryGroup,
+                              initialSearchQuery: _initialCategorySearch,
+                              onSelectItem: _openItemSmart,
+                              onSelectSeries: _openSeries,
+                              onBackToMainMenu: () => setState(() {
+                                _tabIndex = 0;
+                                _initialCategoryGroup = null;
+                                _sidebarOpen = true;
+                              }),
+                            ),
+                          ),
+                        ),
+                        if (_selectedSeriesDetail != null)
+                          SeriesDetailScreen(
+                            show: _selectedSeriesDetail!,
+                            onBack: () => setState(
+                              () => _selectedSeriesDetail = null,
+                            ),
+                          ),
+                      ],
                     ),
-                  4 => EpgTimelineScreen(onPlayChannel: _openPlayer),
+                  4 => EpgTimelineScreen(
+                      onPlayChannel: _openPlayer,
+                      onRequestSidebarFocus: () {
+                        if (!_sidebarOpen) setState(() => _sidebarOpen = true);
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted) {
+                            SpatialFocusHelper.focusSidebar(_sidebarActiveFocusNode, null);
+                          }
+                        });
+                      },
+                      onMoveFocusGlobally: (direction) =>
+                          SpatialFocusHelper.moveFocusInDirection(direction, context),
+                    ),
                   6 => VideoDownloadsScreen(onPlayDownload: _openPlayer),
-                  7 => const MultiViewScreen(),
                   8 => _buildAppleTvSettingsView(appState),
                   9 => _buildFavoritesView(appState),
                   10 => DvrLibraryScreen(onPlayRecording: _openPlayer),
@@ -811,7 +913,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 ),
               ),
 
-            const ConsolePromptBar(),
             if (appState.isLoading || (appState.statusMessage != null && appState.statusMessage!.isNotEmpty))
               Positioned(
                 top: 18,
@@ -913,6 +1014,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           id: show.id,
           series: show,
         );
+    int preferredTabForEntries(List<_HomeShelfEntry> entries) {
+      final seriesCount = entries.where((entry) => entry.series != null).length;
+      final movieCount = entries.where((entry) => entry.movie != null).length;
+      return seriesCount > movieCount ? 3 : 2;
+    }
 
     final recentlyAddedMovies = [...allMovies]
       ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
@@ -1181,7 +1287,17 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           _buildFullBleedHeroCarousel(activeHero, heroPool, leftPad, appState),
 
         if (continueCards.isNotEmpty) ...[
-          _ShelfHeader('Continuar assistindo', leftPad),
+          _ShelfHeader(
+            'Continuar assistindo',
+            leftPad,
+            onTap: () => _navigateToTab(
+              continueCards.where((entry) => entry.item.contentType == MediaContentType.series).length >
+                      continueCards.where((entry) => entry.item.contentType == MediaContentType.movie).length
+                  ? 3
+                  : 2,
+              initialGroup: '__continue__',
+            ),
+          ),
           SizedBox(
             height: 176,
             child: ListView.separated(
@@ -1206,12 +1322,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         ],
 
         if (favorites.isNotEmpty) ...[
-          _ShelfHeader('Favoritos', leftPad),
+          _ShelfHeader('Favoritos', leftPad, onTap: () => _navigateToTab(9)),
           _buildHomeLandscapeShelf(favorites, leftPad),
         ],
 
         if (sportsChannels.isNotEmpty) ...[
-          _ShelfHeader('Esportes ao vivo', leftPad, onTap: () => setState(() => _tabIndex = 1)),
+          _ShelfHeader('Esportes ao vivo', leftPad, onTap: () => _navigateToTab(1)),
           SizedBox(
             height: 166,
             child: ListView.separated(
@@ -1234,21 +1350,35 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         ],
 
         if (topMovies.isNotEmpty) ...[
-          _ShelfHeader('Top 10 Filmes', leftPad, onTap: () => setState(() => _tabIndex = 2)),
+          _ShelfHeader('Top 10 Filmes', leftPad, onTap: () => _navigateToTab(2)),
           _buildHomeTop10Movies(topMovies.take(10).toList(), leftPad),
         ],
         if (topSeries.isNotEmpty) ...[
-          _ShelfHeader('Top 10 Séries', leftPad, onTap: () => setState(() => _tabIndex = 3)),
+          _ShelfHeader('Top 10 Séries', leftPad, onTap: () => _navigateToTab(3)),
           _buildHomeTop10Series(topSeries.take(10).toList(), leftPad),
         ],
         if (oscarEntries.isNotEmpty) ...[
-          _ShelfHeader('Vencedores do Oscar', leftPad),
+          _ShelfHeader(
+            'Vencedores do Oscar',
+            leftPad,
+            onTap: () => _navigateToTab(
+              preferredTabForEntries(oscarEntries),
+              initialSearch: 'Oscar',
+            ),
+          ),
           _buildHomePosterShelf(oscarEntries, leftPad),
         ],
 
         for (final provider in providerPatterns)
           if (providerShelves.containsKey(provider.$1)) ...[
-            _ShelfHeader('Popular na ${provider.$1}', leftPad),
+            _ShelfHeader(
+              'Popular na ${provider.$1}',
+              leftPad,
+              onTap: () => _navigateToTab(
+                preferredTabForEntries(providerShelves[provider.$1]!),
+                initialSearch: provider.$1,
+              ),
+            ),
             _buildHomePosterShelf(providerShelves[provider.$1]!, leftPad),
           ],
 
@@ -1275,36 +1405,79 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           ),
         ],
         if (emmyEntries.isNotEmpty) ...[
-          _ShelfHeader('Vencedores do Emmy', leftPad),
+          _ShelfHeader(
+            'Vencedores do Emmy',
+            leftPad,
+            onTap: () => _navigateToTab(
+              preferredTabForEntries(emmyEntries),
+              initialSearch: 'Emmy',
+            ),
+          ),
           _buildHomePosterShelf(emmyEntries, leftPad),
         ],
 
         if (familyMovies.length >= 2) ...[
-          _ShelfHeader('Noite de cinema em família', leftPad),
+          _ShelfHeader(
+            'Noite de cinema em família',
+            leftPad,
+            onTap: () => _navigateToTab(
+              2,
+              initialGroup: familyMovies.first.groupTitle,
+            ),
+          ),
           _buildHomePosterShelf(familyMovies, leftPad),
         ],
         if (featuredSeries.isNotEmpty) ...[
-          _ShelfHeader('Novos episódios', leftPad, onTap: () => setState(() => _tabIndex = 3)),
+          _ShelfHeader('Novos episódios', leftPad, onTap: () => _navigateToTab(3)),
           _buildHomePosterShelf(featuredSeries.take(16).map(seriesEntry).toList(), leftPad),
         ],
         if (doramas.isNotEmpty) ...[
-          _ShelfHeader('Doramas', leftPad),
+          _ShelfHeader(
+            'Doramas',
+            leftPad,
+            onTap: () => _navigateToTab(
+              3,
+              initialGroup: doramas.first.groupTitle,
+            ),
+          ),
           _buildHomePosterShelf(doramas, leftPad),
         ],
         if (bingeSeries.isNotEmpty) ...[
-          _ShelfHeader('Séries completas para maratonar', leftPad),
+          _ShelfHeader(
+            'Séries completas para maratonar',
+            leftPad,
+            onTap: () => _navigateToTab(
+              3,
+              initialSearch: bingeSeries.first.groupTitle,
+            ),
+          ),
           _buildHomePosterShelf(bingeSeries.take(16).map(seriesEntry).toList(), leftPad),
         ],
         if (recentlyAddedMovies.isNotEmpty) ...[
-          _ShelfHeader('Filmes adicionados recentemente', leftPad, onTap: () => setState(() => _tabIndex = 2)),
+          _ShelfHeader(
+            'Filmes adicionados recentemente',
+            leftPad,
+            onTap: () => _navigateToTab(2, initialGroup: '__recently_added__'),
+          ),
           _buildHomePosterShelf(recentlyAddedMovies.take(24).map(movieEntry).toList(), leftPad),
         ],
         for (final franchise in franchiseShelves.entries) ...[
-          _ShelfHeader('Coleção: ${franchise.key}', leftPad),
+          _ShelfHeader(
+            'Coleção: ${franchise.key}',
+            leftPad,
+            onTap: () => _navigateToTab(2, initialSearch: franchise.key),
+          ),
           _buildHomePosterShelf(franchise.value, leftPad),
         ],
         for (final group in genericGroups.take(12)) ...[
-          _ShelfHeader(group.key, leftPad),
+          _ShelfHeader(
+            group.key,
+            leftPad,
+            onTap: () => _navigateToTab(
+              preferredTabForEntries(group.value),
+              initialGroup: group.key,
+            ),
+          ),
           _buildHomePosterShelf(group.value, leftPad),
         ],
         if (availableGenres.isNotEmpty) ...[
@@ -1325,6 +1498,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   onTap: () => setState(() {
                     _initialCategoryGroup = matchingGroup;
                     _tabIndex = 2;
+                    _selectedMovieDetail = null;
+                    _selectedSeriesDetail = null;
                   }),
                 );
               },
@@ -1332,7 +1507,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           ),
         ],
         if (allLive.isNotEmpty) ...[
-          _ShelfHeader('Canais adicionados recentemente', leftPad, onTap: () => setState(() => _tabIndex = 1)),
+          _ShelfHeader(
+            'Canais adicionados recentemente',
+            leftPad,
+            onTap: () => _navigateToTab(1, initialGroup: '__recent__'),
+          ),
           _buildHomeLandscapeShelf(
             ([...allLive]..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp)))
                 .take(24).map(movieEntry).toList(),
@@ -1751,66 +1930,57 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       return SizedBox(
         width: width,
         height: portrait ? height + 34 : height + 10,
-        child: MouseRegion(
-          onEnter: (_) => setState(() => _hoveredFavoriteId = item.id),
-          onExit: (_) {
-            if (_hoveredFavoriteId == item.id) {
-              setState(() => _hoveredFavoriteId = null);
-            }
-          },
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  AppleTvFocusCard(
-                    item: item,
-                    width: width,
-                    height: height,
-                    isPortraitPoster: portrait,
-                    showBadge: !portrait,
-                    showPortraitTitle: false,
-                    isFavorite: true,
-                    onSelect: onSelect,
-                  ),
-                  if (portrait) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      item.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
-                        color: Colors.white,
-                      ),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                AppleTvFocusCard(
+                  item: item,
+                  width: width,
+                  height: height,
+                  isPortraitPoster: portrait,
+                  showBadge: !portrait,
+                  showPortraitTitle: false,
+                  isFavorite: true,
+                  onSelect: onSelect,
+                ),
+                if (portrait) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    item.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: Colors.white,
                     ),
-                  ],
+                  ),
+                ],
+              ],
+            ),
+            Positioned(
+              top: 7,
+              right: 7,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _FavoriteOverlayButton(
+                    icon: Icons.playlist_add_rounded,
+                    tooltip: 'Adicionar a uma lista',
+                    onActivate: () => _editFavoriteCollections(item.id),
+                  ),
+                  _FavoriteOverlayButton(
+                    icon: Icons.close_rounded,
+                    tooltip: 'Remover dos favoritos',
+                    onActivate: () => ref.read(appStateProvider.notifier).toggleFavorite(item.id),
+                  ),
                 ],
               ),
-              Positioned(
-                top: 7,
-                right: 7,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (_hoveredFavoriteId == item.id)
-                      _FavoriteOverlayButton(
-                        icon: Icons.playlist_add_rounded,
-                        tooltip: 'Adicionar a uma lista',
-                        onActivate: () => _editFavoriteCollections(item.id),
-                      ),
-                    _FavoriteOverlayButton(
-                      icon: Icons.close_rounded,
-                      tooltip: 'Remover dos favoritos',
-                      onActivate: () => ref.read(appStateProvider.notifier).toggleFavorite(item.id),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       );
     }

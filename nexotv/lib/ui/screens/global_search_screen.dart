@@ -81,6 +81,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen> {
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
         const SingleActivator(LogicalKeyboardKey.goBack): () => Navigator.of(context).pop(),
+        const SingleActivator(LogicalKeyboardKey.browserBack): () => Navigator.of(context).pop(),
         const SingleActivator(LogicalKeyboardKey.gameButtonB): () => Navigator.of(context).pop(),
       },
       child: Scaffold(
@@ -222,7 +223,10 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen> {
                                   logoUrl: show.posterUrl,
                                   qualityBadges: show.qualityBadges,
                                 ),
-                                onSelect: () => widget.onOpenSeries(show),
+                                onSelect: () {
+                                  Navigator.of(context).pop();
+                                  widget.onOpenSeries(show);
+                                },
                               );
                             },
                           ),

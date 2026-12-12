@@ -51,7 +51,6 @@ class TvFocusable extends ConsumerStatefulWidget {
 
 class _TvFocusableState extends ConsumerState<TvFocusable> {
   bool _focused = false;
-  bool _hovered = false;
 
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
@@ -79,6 +78,8 @@ class _TvFocusableState extends ConsumerState<TvFocusable> {
             k == LogicalKeyboardKey.enter ||
             k == LogicalKeyboardKey.numpadEnter ||
             k == LogicalKeyboardKey.gameButtonA ||
+            k == LogicalKeyboardKey.mediaPlayPause ||
+            k == LogicalKeyboardKey.mediaPlay ||
             k == LogicalKeyboardKey.space)) {
       widget.onActivate();
       return KeyEventResult.handled;
@@ -88,18 +89,8 @@ class _TvFocusableState extends ConsumerState<TvFocusable> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<bool>(
-      consoleInputProvider.select((state) => state.bigPictureMode),
-      (_, isEnabled) {
-        if (isEnabled && mounted && _hovered) {
-          setState(() => _hovered = false);
-        }
-      },
-    );
     final bigPictureMode =
         ref.watch(consoleInputProvider.select((state) => state.bigPictureMode));
-    final pointerHovered = _hovered && !bigPictureMode;
-    final active = _focused || pointerHovered;
     return Focus(
       focusNode: widget.focusNode,
       autofocus: widget.autofocus,
@@ -124,18 +115,10 @@ class _TvFocusableState extends ConsumerState<TvFocusable> {
         cursor: Platform.isAndroid && bigPictureMode
             ? SystemMouseCursors.none
             : SystemMouseCursors.click,
-        onEnter: (_) {
-          if (mounted && !ref.read(consoleInputProvider).bigPictureMode) {
-            setState(() => _hovered = true);
-          }
-        },
-        onExit: (_) {
-          if (mounted && _hovered) setState(() => _hovered = false);
-        },
         child: GestureDetector(
           onTap: widget.onActivate,
           child: AnimatedScale(
-            scale: active ? widget.focusScale : 1.0,
+            scale: _focused ? widget.focusScale : 1.0,
             duration: const Duration(milliseconds: 165),
             curve: Curves.easeOutCubic,
             child: AnimatedContainer(
@@ -156,7 +139,7 @@ class _TvFocusableState extends ConsumerState<TvFocusable> {
                       ]
                     : null,
               ),
-              child: widget.builder(context, active),
+              child: widget.builder(context, _focused),
             ),
           ),
         ),
