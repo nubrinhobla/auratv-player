@@ -1747,7 +1747,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
 
     final isLive = prog.isAiringAt(_now);
     final isPast = prog.end.isBefore(_now);
-    final hasCatchup = CatchupUrlBuilder.canReplay(channel, program, _now);
+    final hasCatchup = CatchupUrlBuilder.canReplay(channel, prog, _now);
 
     return Positioned(
       left: left + 3,
