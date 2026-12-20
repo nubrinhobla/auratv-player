@@ -11,6 +11,7 @@
 
     <application
         android:label="Nexo TV 4.4"
+        android:icon="@mipmap/ic_launcher"
         android:theme="@style/AuraDarkTheme"
         android:usesCleartextTraffic="true"
         android:hardwareAccelerated="true"

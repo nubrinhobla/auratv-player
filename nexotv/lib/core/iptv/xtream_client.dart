@@ -140,7 +140,10 @@ class XtreamClient {
     return Map<String, dynamic>.from(decoded);
   }
 
-  Future<List<IptvItem>> fetchLiveStreams({String preferredExt = 'ts'}) async {
+  Future<List<IptvItem>> fetchLiveStreams({
+    String preferredExt = 'ts',
+    String? profileId,
+  }) async {
     final catMap = <String, String>{};
     final categoryOrder = <String, int>{};
     try {
@@ -197,6 +200,7 @@ class XtreamClient {
         streamUrl: '$baseUrl/live/$username/$password/$streamId.$preferredExt',
         groupTitle: catName,
         contentType: MediaContentType.live,
+        sourceProfileId: profileId,
         logoUrl: _resolveImageUrl(raw, ['stream_icon', 'icon', 'logo']),
         tvgId: _safeStr(raw['epg_channel_id']),
         catchupDays: () {

@@ -104,7 +104,7 @@ class ConsolePromptBar extends ConsumerWidget {
                       const _XboxAction(letter: 'B', color: Color(0xFFFF453A), label: 'Voltar'),
                       if (showSearch) ...[
                         const SizedBox(width: 12),
-                        const _XboxAction(letter: 'X', color: Color(0xFF0A84FF), label: 'Buscar'),
+                        const _XboxAction(letter: 'X', color: Color(0xFF9B6DFF), label: 'Buscar'),
                       ],
                       const SizedBox(width: 12),
                       const _XboxAction(letter: 'Y', color: Color(0xFFFFD60A), label: 'Menu'),

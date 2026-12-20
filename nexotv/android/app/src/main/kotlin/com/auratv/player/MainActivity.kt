@@ -1,6 +1,9 @@
 package com.auratv.player
 
 import android.content.Intent
+import android.app.UiModeManager
+import android.content.res.Configuration
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.StatFs
@@ -31,6 +34,18 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nexotv/device")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "isAndroidTv") {
+                    val uiModeManager = getSystemService(UI_MODE_SERVICE) as? UiModeManager
+                    val isTelevision =
+                        packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+                            (uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION)
+                    result.success(isTelevision)
+                } else {
+                    result.notImplemented()
+                }
+            }
         try {
             Media3BridgePlugin.register(this, flutterEngine)
         } catch (e: Exception) {

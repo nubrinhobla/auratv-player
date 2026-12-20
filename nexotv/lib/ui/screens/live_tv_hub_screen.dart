@@ -1236,10 +1236,10 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
                                 builder: (_, focused) => Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                                   decoration: BoxDecoration(
-                                    color: focused ? const Color(0xFFF5F5F7) : const Color(0x330A84FF),
+                                    color: focused ? const Color(0xFFF5F5F7) : const Color(0x339B6DFF),
                                     borderRadius: BorderRadius.circular(10),
                                     border: Border.all(
-                                      color: focused ? Colors.white : AppleTvColors.accentBlue,
+                                      color: focused ? Colors.white : AppleTvColors.accentPurple,
                                     ),
                                   ),
                                   child: Row(
@@ -1293,10 +1293,10 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
                                       decoration: BoxDecoration(
                                         color: focused
                                             ? const Color(0xFFF5F5F7)
-                                            : const Color(0x1E0A84FF),
+                                            : const Color(0x1E9B6DFF),
                                         borderRadius: BorderRadius.circular(12),
                                         border: Border.all(
-                                          color: focused ? Colors.white : const Color(0x330A84FF),
+                                          color: focused ? Colors.white : const Color(0x339B6DFF),
                                         ),
                                       ),
                                       child: Row(
@@ -1305,7 +1305,7 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
                                           Icon(
                                             Icons.history_rounded,
                                             size: 16,
-                                            color: focused ? AppleTvColors.accentBlue : AppleTvColors.hdrCyan,
+                                            color: focused ? AppleTvColors.accentPurple : AppleTvColors.hdrCyan,
                                           ),
                                           const SizedBox(width: 8),
                                           SizedBox(
@@ -1315,7 +1315,7 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
                                               style: TextStyle(
                                                 fontSize: 11.5,
                                                 fontWeight: FontWeight.w700,
-                                                color: focused ? AppleTvColors.accentBlue : AppleTvColors.hdrCyan,
+                                                color: focused ? AppleTvColors.accentPurple : AppleTvColors.hdrCyan,
                                               ),
                                             ),
                                           ),
@@ -1415,7 +1415,7 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
                                       fontSize: 12,
                                       fontWeight: FontWeight.w700,
                                       color: focused
-                                          ? AppleTvColors.accentBlue
+                                          ? AppleTvColors.accentPurple
                                           : AppleTvColors.hdrCyan,
                                     ),
                                   ),

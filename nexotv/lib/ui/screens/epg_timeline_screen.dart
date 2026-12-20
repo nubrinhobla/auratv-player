@@ -287,6 +287,13 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
         .toList();
 
     final groups = <String>{'Todos', ...liveChannels.map((c) => c.groupTitle)}.toList();
+    final maxCatchupDays = liveChannels
+        .where(CatchupUrlBuilder.hasCatchupSupport)
+        .map((channel) => channel.catchupDays ?? 3)
+        .fold<int>(0, (maxDays, days) => days > maxDays ? days : maxDays)
+        .clamp(0, 30)
+        .toInt();
+    if (_dayOffset < -maxCatchupDays) _dayOffset = -maxCatchupDays;
     final groupChannels = _selectedGroup == 'Todos'
         ? liveChannels
         : liveChannels.where((c) => c.groupTitle == _selectedGroup).toList();
@@ -364,7 +371,16 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
             k == LogicalKeyboardKey.select ||
             k == LogicalKeyboardKey.numpadEnter ||
             k == LogicalKeyboardKey.gameButtonA) {
-          if (_focusedChannel != null) widget.onPlayChannel(_focusedChannel!);
+          final channel = _focusedChannel;
+          final program = _focusedProgram;
+          if (channel != null) {
+            _playProgramChannel(
+              channel,
+              program,
+              program != null &&
+                  CatchupUrlBuilder.canReplay(channel, program, _now),
+            );
+          }
           return KeyEventResult.handled;
         } else if (k == LogicalKeyboardKey.keyN) {
           setState(() {
@@ -404,7 +420,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
                     }
                     return KeyEventResult.ignored;
                   },
-                  child: _buildCategoryAndActionBar(groups),
+                  child: _buildCategoryAndActionBar(groups, maxCatchupDays),
                 ),
               ],
             ),
@@ -433,7 +449,9 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
     final program = _focusedProgram;
     final isLive = program != null && program.isAiringAt(_now);
     final isPast = program != null && program.end.isBefore(_now);
-    final hasCatchup = isPast && (channel?.catchupDays ?? 0) > 0;
+    final hasCatchup = channel != null &&
+        program != null &&
+        CatchupUrlBuilder.canReplay(channel, program, _now);
     final appState = ref.watch(appStateProvider);
     final favorite = channel != null && appState.activeUser.favoriteIds.contains(channel.id);
     final programs = channel == null
@@ -461,22 +479,33 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-      child: SizedBox(
-        height: 240,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final previewWidth =
-                (constraints.maxWidth * 0.30).clamp(280.0, 405.0).toDouble();
-            final showUpNext = constraints.maxWidth >= 1120;
-            final upNextWidth = showUpNext ? 292.0 : 0.0;
-            const gap = 18.0;
-            return Row(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < 760;
+          if (compact) {
+            return SizedBox(
+              height: 176,
+              child: _buildCompactProgramPanel(
+                channel: channel,
+                program: program,
+                status: programStatus,
+                timeLabel: timeLabel,
+                hasCatchup: hasCatchup,
+              ),
+            );
+          }
+          final previewWidth =
+              (constraints.maxWidth * 0.30).clamp(280.0, 405.0).toDouble();
+          final showUpNext = constraints.maxWidth >= 1120;
+          return SizedBox(
+            height: 240,
+            child: Row(
               children: [
                 SizedBox(
                   width: previewWidth,
                   child: _buildLivePreviewPanel(channel),
                 ),
-                const SizedBox(width: gap),
+                const SizedBox(width: 18),
                 Expanded(
                   child: _buildCurrentProgramPanel(
                     channel: channel,
@@ -490,19 +519,95 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
                   ),
                 ),
                 if (showUpNext) ...[
-                  const SizedBox(width: gap),
+                  const SizedBox(width: 18),
                   SizedBox(
-                    width: upNextWidth,
+                    width: 292,
                     child: _buildUpNextPanel(channel, nextProgram),
                   ),
                 ],
               ],
-            );
-          },
-        ),
+            ),
+          );
+        },
       ),
     );
   }
+
+  Widget _buildCompactProgramPanel({
+    required IptvItem? channel,
+    required EpgProgram? program,
+    required String status,
+    required String timeLabel,
+    required bool hasCatchup,
+  }) =>
+      Container(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFF1A1A1B),
+          border: Border.all(color: const Color(0xFF29292C)),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.live_tv_rounded,
+                    size: 16, color: Color(0xFFB58BFF)),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    channel?.title ?? 'Guia de programação',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white70),
+                  ),
+                ),
+                if (timeLabel.isNotEmpty)
+                  Text(timeLabel,
+                      style: const TextStyle(
+                          fontSize: 11, color: Colors.white60)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              program?.title ?? channel?.title ?? 'Selecione um programa',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  fontSize: 19, fontWeight: FontWeight.w800, color: Colors.white),
+            ),
+            const SizedBox(height: 5),
+            Text(status,
+                style: const TextStyle(fontSize: 11, color: Colors.white60)),
+            const Spacer(),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.icon(
+                onPressed: channel == null
+                    ? null
+                    : () => _playProgramChannel(channel, program, hasCatchup),
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: const Color(0xFF151515),
+                  minimumSize: const Size(132, 36),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+                icon: Icon(
+                  hasCatchup ? Icons.replay_rounded : Icons.play_arrow_rounded,
+                  size: 17,
+                ),
+                label: Text(hasCatchup ? 'Assistir reprise' : 'Assistir agora',
+                    style: const TextStyle(
+                        fontSize: 11, fontWeight: FontWeight.w800)),
+              ),
+            ),
+          ],
+        ),
+      );
 
   Widget _buildLivePreviewPanel(IptvItem? channel) => ClipRRect(
         borderRadius: BorderRadius.circular(12),
@@ -690,8 +795,14 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                 ),
-                icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                label: const Text('Assistir agora', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                icon: Icon(
+                  hasCatchup ? Icons.replay_rounded : Icons.play_arrow_rounded,
+                  size: 18,
+                ),
+                label: Text(
+                  hasCatchup ? 'Assistir reprise' : 'Assistir agora',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                ),
               ),
               const SizedBox(width: 7),
               _epgIconButton(
@@ -828,27 +939,50 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
 
   void _playProgramChannel(IptvItem channel, EpgProgram? program, bool hasCatchup) {
     final isPast = program != null && program.end.isBefore(_now);
-    if (hasCatchup && isPast && program != null) {
+    if (isPast && program != null) {
+      if (!hasCatchup) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Este canal ou programa não está disponível no arquivo de reprises.'),
+          ),
+        );
+        return;
+      }
       final profiles = ref.read(appStateProvider).profiles;
-      final profile = profiles.where((item) => item.id == channel.sourceProfileId).firstOrNull;
+      final profile = profiles
+          .where((item) => item.id == channel.sourceProfileId)
+          .firstOrNull;
       final replayUrl = CatchupUrlBuilder.buildReplayUrl(
         channel: channel,
         program: program,
         profile: profile,
       );
-      if (replayUrl != null) {
-        widget.onPlayChannel(IptvItem(
-          id: '${channel.id}_replay_${program.start.millisecondsSinceEpoch}',
-          title: '[Replay] ${program.title} • ${channel.title}',
-          streamUrl: replayUrl,
-          groupTitle: channel.groupTitle,
-          contentType: MediaContentType.movie,
-          userAgent: channel.userAgent,
-          referrer: channel.referrer,
-          qualityBadges: [...channel.qualityBadges, 'Catch-Up ${channel.catchupDays}d'],
-        ));
+      if (replayUrl == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Não foi possível montar o endereço da reprise para este canal.'),
+          ),
+        );
         return;
       }
+      widget.onPlayChannel(IptvItem(
+        id: '${channel.id}_replay_${program.start.millisecondsSinceEpoch}',
+        title: '[Replay] ${program.title} • ${channel.title}',
+        streamUrl: replayUrl,
+        groupTitle: channel.groupTitle,
+        contentType: MediaContentType.movie,
+        logoUrl: channel.logoUrl,
+        backdropUrl: channel.backdropUrl,
+        synopsis: program.description,
+        userAgent: channel.userAgent,
+        referrer: channel.referrer,
+        sourceProfileId: channel.sourceProfileId,
+        qualityBadges: [
+          ...channel.qualityBadges,
+          'Catch-Up ${channel.catchupDays ?? 3}d',
+        ],
+      ));
+      return;
     }
     widget.onPlayChannel(channel);
   }
@@ -930,117 +1064,261 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
     );
   }
 
-  Widget _buildCategoryAndActionBar(List<String> groups) {
+  void _selectEpgDay(int dayOffset, List<IptvItem> channels) {
+    setState(() {
+      _dayOffset = dayOffset;
+      _recomputeWindow();
+      final channel = _focusedChannel ?? (channels.isEmpty ? null : channels.first);
+      if (channel != null) {
+        _focusedChannel = channel;
+        final programs = EpgService.programsForChannel(
+          channel,
+          ref.read(appStateProvider).epgByChannel,
+        ).where((program) =>
+            program.end.isAfter(_timelineStart) &&
+            program.start.isBefore(_timelineEnd)).toList();
+        _focusedProgram = programs.isEmpty
+            ? null
+            : EpgService.currentProgram(programs, _timelineStart) ?? programs.first;
+      }
+    });
+    if (_gridHorizontalCtrl.hasClients) _gridHorizontalCtrl.jumpTo(0);
+    if (_headerHorizontalCtrl.hasClients) _headerHorizontalCtrl.jumpTo(0);
+    if (_focusedChannel != null) _queueChannelPreview(_focusedChannel!);
+    _epgTimelineFocusNode.requestFocus();
+  }
+
+  String _dayLabel(int dayOffset) {
+    if (dayOffset == 0) return 'Hoje';
+    final day = DateTime(_now.year, _now.month, _now.day)
+        .add(Duration(days: dayOffset));
+    if (dayOffset == -1) return 'Ontem · ${DateFormat('dd/MM').format(day)}';
+    return DateFormat('dd/MM').format(day);
+  }
+
+  Widget _buildDayPicker(int maxCatchupDays, List<IptvItem> channels) =>
+      PopupMenuButton<int>(
+        tooltip: 'Escolher dia da programação retroativa',
+        enabled: maxCatchupDays > 0,
+        onSelected: (day) => _selectEpgDay(day, channels),
+        itemBuilder: (context) => [
+          for (var day = 0; day >= -maxCatchupDays; day--)
+            PopupMenuItem<int>(
+              value: day,
+              child: Row(
+                children: [
+                  Icon(
+                    day == 0 ? Icons.today_rounded : Icons.history_rounded,
+                    size: 17,
+                    color: const Color(0xFFB58BFF),
+                  ),
+                  const SizedBox(width: 9),
+                  Text(day == 0 ? 'Hoje' : _dayLabel(day)),
+                  if (_dayOffset == day) ...[
+                    const Spacer(),
+                    const Icon(Icons.check_rounded, size: 16),
+                  ],
+                ],
+              ),
+            ),
+        ],
+        child: Container(
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 11),
+          decoration: BoxDecoration(
+            color: const Color(0xFF151516),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: const Color(0xFF343438)),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                _dayOffset == 0 ? Icons.today_rounded : Icons.history_rounded,
+                size: 16,
+                color: const Color(0xFFB58BFF),
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  _dayLabel(_dayOffset),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              const Icon(Icons.keyboard_arrow_down_rounded,
+                  size: 18, color: Color(0xFFB58BFF)),
+            ],
+          ),
+        ),
+      );
+
+  Widget _buildGroupPicker(List<String> groups) => Focus(
+        focusNode: _epgFirstGroupFocusNode,
+        child: PopupMenuButton<String>(
+          initialValue: _selectedGroup,
+          tooltip: 'Selecionar categoria de canais',
+          color: const Color(0xFF171719),
+          onSelected: (group) {
+            setState(() {
+              _selectedGroup = group;
+              _focusedRowIdx = 0;
+              _focusedChannel = null;
+              _focusedProgram = null;
+            });
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _epgTimelineFocusNode.requestFocus();
+            });
+          },
+          itemBuilder: (_) => [
+            for (final group in groups)
+              PopupMenuItem<String>(value: group, child: Text(group)),
+          ],
+          child: Container(
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              color: const Color(0xFF151516),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.folder_open_rounded,
+                    size: 17, color: Color(0xFFB5B5B9)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    _selectedGroup == 'Todos' ? 'Canais' : _selectedGroup,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white),
+                  ),
+                ),
+                const Icon(Icons.keyboard_arrow_down_rounded,
+                    size: 18, color: Color(0xFFB58BFF)),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  Widget _buildEpgSearchField() => Container(
+        height: 40,
+        padding: const EdgeInsets.only(left: 11, right: 4),
+        decoration: BoxDecoration(
+          color: const Color(0xFF151516),
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.search_rounded,
+                size: 18, color: Color(0xFFB5B5B9)),
+            const SizedBox(width: 9),
+            Expanded(
+              child: TextField(
+                controller: _channelSearchController,
+                onChanged: (value) => setState(() => _channelSearch = value),
+                style: const TextStyle(fontSize: 12, color: Colors.white),
+                cursorColor: const Color(0xFFB58BFF),
+                decoration: const InputDecoration(
+                  border: InputBorder.none,
+                  isDense: true,
+                  hintText: 'Buscar canais ou programas',
+                  hintStyle: TextStyle(fontSize: 12, color: Color(0xFF99999D)),
+                ),
+              ),
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: 'Concluir busca',
+              onPressed: () => FocusScope.of(context).unfocus(),
+              icon: const Icon(Icons.arrow_forward_rounded,
+                  size: 17, color: Colors.white70),
+            ),
+          ],
+        ),
+      );
+
+  Widget _buildEpgActions() => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            height: 40,
+            child: FilledButton.icon(
+              onPressed: _showAskSearchDialog,
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF261733),
+                foregroundColor: const Color(0xFFD4A8FF),
+                side: const BorderSide(color: Color(0xFF573B6C)),
+                padding: const EdgeInsets.symmetric(horizontal: 13),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(9)),
+              ),
+              icon: const Icon(Icons.auto_awesome_rounded, size: 15),
+              label: const Text('Perguntar',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+            ),
+          ),
+          const SizedBox(width: 8),
+          _toolbarIcon(Icons.refresh_rounded, 'Atualizar guia', _refreshGuide),
+          const SizedBox(width: 7),
+          _toolbarIcon(Icons.notifications_none_rounded, 'Lembretes',
+              _showReminderNotConfigured),
+        ],
+      );
+
+  Widget _buildCategoryAndActionBar(
+    List<String> groups,
+    int maxCatchupDays,
+  ) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final categoryWidth = (constraints.maxWidth * 0.37).clamp(260.0, 500.0).toDouble();
+          final compact = constraints.maxWidth < 820;
+          final categoryWidth =
+              (constraints.maxWidth * 0.31).clamp(250.0, 450.0).toDouble();
+          final groupPicker = _buildGroupPicker(groups);
+          final dayPicker = _buildDayPicker(maxCatchupDays, ref
+              .read(appStateProvider)
+              .items
+              .where((item) => item.contentType == MediaContentType.live)
+              .toList());
+          if (compact) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: groupPicker),
+                    const SizedBox(width: 8),
+                    SizedBox(width: 132, child: dayPicker),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                _buildEpgSearchField(),
+                const SizedBox(height: 7),
+                _buildEpgActions(),
+              ],
+            );
+          }
           return Row(
             children: [
-              SizedBox(
-                width: categoryWidth,
-                child: PopupMenuButton<String>(
-                  initialValue: _selectedGroup,
-                  tooltip: 'Selecionar categoria de canais',
-                  color: const Color(0xFF171719),
-                  onSelected: (group) {
-                    setState(() {
-                      _selectedGroup = group;
-                      _focusedRowIdx = 0;
-                      _focusedChannel = null;
-                      _focusedProgram = null;
-                    });
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (mounted) _epgTimelineFocusNode.requestFocus();
-                    });
-                  },
-                  itemBuilder: (_) => [
-                    for (final group in groups)
-                      PopupMenuItem<String>(value: group, child: Text(group)),
-                  ],
-                  child: Container(
-                    height: 40,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF151516),
-                      borderRadius: BorderRadius.circular(9),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.folder_open_rounded, size: 17, color: Color(0xFFB5B5B9)),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            _selectedGroup == 'Todos' ? 'Canais' : _selectedGroup,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.white),
-                          ),
-                        ),
-                        const Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: Color(0xFFB58BFF)),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Container(
-                  height: 40,
-                  padding: const EdgeInsets.only(left: 11, right: 4),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF151516),
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.search_rounded, size: 18, color: Color(0xFFB5B5B9)),
-                      const SizedBox(width: 9),
-                      Expanded(
-                        child: TextField(
-                          controller: _channelSearchController,
-                          onChanged: (value) => setState(() => _channelSearch = value),
-                          style: const TextStyle(fontSize: 12, color: Colors.white),
-                          cursorColor: const Color(0xFFB58BFF),
-                          decoration: const InputDecoration(
-                            border: InputBorder.none,
-                            isDense: true,
-                            hintText: 'Buscar canais ou programas',
-                            hintStyle: TextStyle(fontSize: 12, color: Color(0xFF99999D)),
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: 'Buscar',
-                        onPressed: () => FocusScope.of(context).unfocus(),
-                        icon: const Icon(Icons.arrow_forward_rounded, size: 17, color: Colors.white70),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              SizedBox(width: categoryWidth, child: groupPicker),
               const SizedBox(width: 9),
-              SizedBox(
-                height: 40,
-                child: FilledButton.icon(
-                  onPressed: _showAskSearchDialog,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF261733),
-                    foregroundColor: const Color(0xFFD4A8FF),
-                    side: const BorderSide(color: Color(0xFF573B6C)),
-                    padding: const EdgeInsets.symmetric(horizontal: 13),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
-                  ),
-                  icon: const Icon(Icons.auto_awesome_rounded, size: 15),
-                  label: const Text('Perguntar', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-                ),
-              ),
-              const SizedBox(width: 8),
-              _toolbarIcon(Icons.refresh_rounded, 'Atualizar guia', _refreshGuide),
-              const SizedBox(width: 7),
-              _toolbarIcon(Icons.notifications_none_rounded, 'Lembretes', _showReminderNotConfigured),
+              SizedBox(width: 132, child: dayPicker),
+              const SizedBox(width: 10),
+              Expanded(child: _buildEpgSearchField()),
+              const SizedBox(width: 9),
+              _buildEpgActions(),
             ],
           );
         },
@@ -1322,7 +1600,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
                               padding: const EdgeInsets.symmetric(horizontal: 5),
                               decoration: BoxDecoration(
                                 color: isSelected
-                                    ? const Color(0x280A84FF)
+                                    ? const Color(0x289B6DFF)
                                     : Colors.transparent,
                                 border: const Border(
                                   right: BorderSide(color: AppleTvColors.glassBorder),
@@ -1469,7 +1747,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
 
     final isLive = prog.isAiringAt(_now);
     final isPast = prog.end.isBefore(_now);
-    final hasCatchup = isPast && (channel.catchupDays ?? 0) > 0;
+    final hasCatchup = CatchupUrlBuilder.canReplay(channel, program, _now);
 
     return Positioned(
       left: left + 3,

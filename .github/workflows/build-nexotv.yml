@@ -53,6 +53,7 @@ jobs:
 
   build_android_tv14:
     name: Android TV 14 split-ABI APKs
+    needs: test_flutter
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -69,11 +70,18 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/nexo_android"
           cp android/app/src/main/AndroidManifest.xml "$RUNNER_TEMP/nexo_android/"
-          cp -R android/app/src/main/kotlin "$RUNNER_TEMP/nexo_android/"
+          cp -R android/app/src/main/kotlin "$RUNNER_TEMP/nexo_android/kotlin"
+          mkdir -p "$RUNNER_TEMP/nexo_android/launcher"
+          cp -R android/app/src/main/res/mipmap-* "$RUNNER_TEMP/nexo_android/launcher/"
+          cp -R android/app/src/main/res/drawable-nodpi "$RUNNER_TEMP/nexo_android/launcher/"
+          cp android/app/src/main/res/values/colors.xml "$RUNNER_TEMP/nexo_android/launcher/colors.xml"
           flutter create --platforms=android --org com.nexotv --project-name nexotv_player .
           cp "$RUNNER_TEMP/nexo_android/AndroidManifest.xml" android/app/src/main/AndroidManifest.xml
           rm -rf android/app/src/main/kotlin
           cp -R "$RUNNER_TEMP/nexo_android/kotlin" android/app/src/main/kotlin
+          cp -R "$RUNNER_TEMP/nexo_android/launcher/mipmap-"* android/app/src/main/res/
+          cp -R "$RUNNER_TEMP/nexo_android/launcher/drawable-nodpi" android/app/src/main/res/
+          cp "$RUNNER_TEMP/nexo_android/launcher/colors.xml" android/app/src/main/res/values/colors.xml
           cat > android/app/build.gradle.kts <<'GRADLE'
           plugins {
               id("com.android.application")
@@ -151,6 +159,57 @@ jobs:
           name: NexoTV-AndroidTV14-APKs
           path: ${{ runner.temp }}/nexo_apks/*.apk
 
+  build_poco_x6:
+    name: Android phone (POCO X6 5G, arm64)
+    needs: test_flutter
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2.23.0
+        with:
+          channel: stable
+          flutter-version: '3.32.8'
+      - name: Bootstrap Android host and retain Nexo plugins
+        working-directory: nexotv
+        run: |
+          mkdir -p "$RUNNER_TEMP/nexo_phone_android"
+          cp android/app/src/main/AndroidManifest.xml "$RUNNER_TEMP/nexo_phone_android/"
+          cp -R android/app/src/main/kotlin "$RUNNER_TEMP/nexo_phone_android/kotlin"
+          mkdir -p "$RUNNER_TEMP/nexo_phone_android/launcher"
+          cp -R android/app/src/main/res/mipmap-* "$RUNNER_TEMP/nexo_phone_android/launcher/"
+          cp -R android/app/src/main/res/drawable-nodpi "$RUNNER_TEMP/nexo_phone_android/launcher/"
+          cp android/app/src/main/res/values/colors.xml "$RUNNER_TEMP/nexo_phone_android/launcher/colors.xml"
+          flutter create --platforms=android --org com.nexotv --project-name nexotv_player .
+          cp "$RUNNER_TEMP/nexo_phone_android/AndroidManifest.xml" android/app/src/main/AndroidManifest.xml
+          rm -rf android/app/src/main/kotlin
+          cp -R "$RUNNER_TEMP/nexo_phone_android/kotlin" android/app/src/main/kotlin
+          cp -R "$RUNNER_TEMP/nexo_phone_android/launcher/mipmap-"* android/app/src/main/res/
+          cp -R "$RUNNER_TEMP/nexo_phone_android/launcher/drawable-nodpi" android/app/src/main/res/
+          cp "$RUNNER_TEMP/nexo_phone_android/launcher/colors.xml" android/app/src/main/res/values/colors.xml
+      - name: Build arm64 APK for POCO X6 5G
+        working-directory: nexotv
+        run: |
+          if ! flutter pub get > "$RUNNER_TEMP/nexo-phone-pub.log" 2>&1; then
+            cat "$RUNNER_TEMP/nexo-phone-pub.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/nexo-phone-pub.log"
+          if ! flutter build apk --release --target-platform android-arm64 > "$RUNNER_TEMP/nexo-phone-build.log" 2>&1; then
+            cat "$RUNNER_TEMP/nexo-phone-build.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/nexo-phone-build.log"
+          mkdir -p "$RUNNER_TEMP/nexo_phone_apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/nexo_phone_apk/NexoTV-POCO-X6-5G-arm64.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NexoTV-POCO-X6-5G
+          path: ${{ runner.temp }}/nexo_phone_apk/*.apk
+
   build_windows:
     name: Windows x64 release
     needs: test_flutter
@@ -192,6 +251,7 @@ jobs:
 
   build_kitkat:
     name: Android KitKat 4.4 APK
+    needs: test_flutter
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

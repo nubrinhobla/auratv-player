@@ -42,6 +42,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   int _heroIndex = 0;
   String _favoriteFilter = 'Todos';
   bool _sidebarOpen = true;
+  bool _phoneLayoutInitialized = false;
+  bool _isPhoneLayout = false;
   final FocusNode _homeFocusNode = FocusNode();
   final Map<int, FocusNode> _sidebarItemFocusNodes = {
     for (final item in _navItems)
@@ -98,6 +100,20 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     SidebarNavItem('Gravações DVR', Icons.fiber_manual_record_outlined, 10),
     SidebarNavItem('Ajustes', Icons.settings_outlined, 8),
   ];
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final isPhone = MediaQuery.sizeOf(context).shortestSide < 600;
+    if (!_phoneLayoutInitialized) {
+      _phoneLayoutInitialized = true;
+      _isPhoneLayout = isPhone;
+      if (isPhone) _sidebarOpen = false;
+    } else if (_isPhoneLayout != isPhone) {
+      _isPhoneLayout = isPhone;
+      if (isPhone) _sidebarOpen = false;
+    }
+  }
 
   @override
   void dispose() {
@@ -464,7 +480,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                                   Navigator.pop(ctx);
                                   _showAddSourceDialog(editing: p);
                                 },
-                                icon: const Icon(Icons.edit_rounded, color: AppleTvColors.accentBlue),
+                                icon: const Icon(Icons.edit_rounded, color: AppleTvColors.accentPurple),
                               ),
                               IconButton(
                                 tooltip: 'Excluir lista',
@@ -867,7 +883,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                             ),
                             const SizedBox(width: 8),
                             Text(
-                              'Nexo TV',
+                              _isPhoneLayout ? 'Menu' : 'Nexo TV',
                               style: TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w700,

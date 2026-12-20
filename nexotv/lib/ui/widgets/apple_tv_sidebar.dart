@@ -234,7 +234,7 @@ class _AppleTvSidebarState extends State<AppleTvSidebar> {
                           color: isFocused
                               ? const Color(0xFFF5F5F7)
                               : (widget.bigPictureMode
-                                  ? const Color(0x380A84FF)
+                                  ? const Color(0x389B6DFF)
                                   : const Color(0x1AFFFFFF)),
                           borderRadius: BorderRadius.circular(13),
                           border: Border.all(

@@ -139,7 +139,7 @@ class M3uParser {
                 : null,
             qualityBadges: badges,
             catchupDays: int.tryParse(attrs['catchup-days'] ?? attrs['timeshift'] ?? attrs['tvg-rec'] ?? ''),
-            catchupType: attrs['catchup'],
+            catchupType: attrs['catchup'] ?? attrs['catchup-type'],
             catchupSource: attrs['catchup-source'],
             addedTimestamp: index + 1,
           ),

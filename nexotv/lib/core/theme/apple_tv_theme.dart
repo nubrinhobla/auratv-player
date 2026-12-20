@@ -14,7 +14,7 @@ class AppleTvColors {
   static const Color textMuted = Color(0x73C7CEDB);
 
   // Identidade Nexo: violeta elétrico sobre grafite, com ciano apenas para estados ao vivo.
-  static const Color accentBlue = Color(0xFF9B6DFF);
+  static const Color accentPurple = Color(0xFF9B6DFF);
   static const Color dolbyGold = Color(0xFFF4C96B);
   static const Color hdrCyan = Color(0xFF54D7E8);
   static const Color liveRed = Color(0xFFFF5263);
@@ -49,7 +49,7 @@ class AppleTvTheme {
       highlightColor: const Color(0x33FFFFFF),
       colorScheme: const ColorScheme.dark(
         surface: AppleTvColors.cinemaSurface,
-        primary: AppleTvColors.accentBlue,
+        primary: AppleTvColors.accentPurple,
         secondary: AppleTvColors.hdrCyan,
         onSurface: AppleTvColors.textPrimary,
       ),
@@ -104,7 +104,7 @@ class AppleTvTheme {
           return Colors.white70;
         }),
         trackColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) return AppleTvColors.accentBlue;
+          if (states.contains(WidgetState.selected)) return AppleTvColors.accentPurple;
           return const Color(0x33FFFFFF);
         }),
         trackOutlineColor: WidgetStateProperty.resolveWith((states) {

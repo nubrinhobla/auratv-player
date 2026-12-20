@@ -177,7 +177,7 @@ class UserProfile {
     return UserProfile(
       id: json['id'] as String,
       name: json['name'] as String,
-      colorValue: (json['colorValue'] as num?)?.toInt() ?? 0xFF0A84FF,
+      colorValue: (json['colorValue'] as num?)?.toInt() ?? 0xFF9B6DFF,
       isKids: json['isKids'] == true,
       pinCode: json['pinCode'] as String?,
       favoriteIds: (json['favoriteIds'] as List?)?.cast<String>() ?? const [],

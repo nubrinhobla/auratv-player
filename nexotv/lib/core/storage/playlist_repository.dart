@@ -46,7 +46,7 @@ class AppState {
         orElse: () => const UserProfile(
           id: 'user_main',
           name: 'Principal',
-          colorValue: 0xFF0A84FF,
+          colorValue: 0xFF9B6DFF,
         ),
       );
 
@@ -390,7 +390,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
     UserProfile(
       id: 'user_main',
       name: 'Principal',
-      colorValue: 0xFF0A84FF,
+      colorValue: 0xFF9B6DFF,
       isKids: false,
     ),
     UserProfile(
@@ -907,7 +907,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
         password: password,
       );
       await client.authenticate();
-      final live = await client.fetchLiveStreams();
+      final live = await client.fetchLiveStreams(profileId: profileId);
       final vod = await client.fetchVodMovies();
       final series = await client.fetchSeries(profileId: profileId);
 

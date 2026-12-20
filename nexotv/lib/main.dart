@@ -35,8 +35,20 @@ Future<void> main() async {
     });
   } else if (Platform.isAndroid) {
     try {
-      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    } catch (_) {}
+      const deviceChannel = MethodChannel('nexotv/device');
+      final androidTvResult =
+          await deviceChannel.invokeMethod<bool>('isAndroidTv');
+      final isAndroidTv = androidTvResult ?? false;
+      await SystemChrome.setEnabledSystemUIMode(
+        isAndroidTv ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+      );
+    } catch (_) {
+      // If the platform channel is unavailable, prefer standard phone system
+      // bars instead of trapping mobile users in an immersive TV-only layout.
+      try {
+        await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      } catch (_) {}
+    }
   }
 
   runApp(const ProviderScope(child: NexoTvApp()));
@@ -167,11 +179,16 @@ class _NexoTvAppState extends ConsumerState<NexoTvApp> {
     // Ajuste experimental de escala para telas de sala: reduz o Android TV em 40%
     // e amplia a interface do Windows em 20%. O layout recebe a área lógica
     // correspondente para continuar responsivo; toque e foco seguem a transformação.
-    final scale = Platform.isAndroid ? 0.60 : (Platform.isWindows ? 1.20 : 1.0);
-    final content = child ?? const SizedBox.shrink();
-    if (scale == 1.0) return content;
-
     final media = MediaQuery.of(context);
+    final isLargeAndroidDisplay = Platform.isAndroid && media.size.shortestSide >= 600;
+    final scale = isLargeAndroidDisplay ? 0.60 : (Platform.isWindows ? 1.20 : 1.0);
+    final content = child ?? const SizedBox.shrink();
+    if (scale == 1.0) {
+      return Platform.isAndroid && !isLargeAndroidDisplay
+          ? SafeArea(child: content)
+          : content;
+    }
+
     final designSize = Size(media.size.width / scale, media.size.height / scale);
     return ClipRect(
       child: FittedBox(

@@ -73,7 +73,7 @@ class DvrLibraryScreen extends ConsumerWidget {
                 rec: rec,
                 subtitle:
                     '${rec.channelTitle} • ${fmt.format(rec.startTime)} – ${fmt.format(rec.endTime)}',
-                leadingColor: AppleTvColors.accentBlue,
+                leadingColor: AppleTvColors.accentPurple,
                 leadingIcon: Icons.schedule_rounded,
                 action: TextButton(
                   onPressed: () =>

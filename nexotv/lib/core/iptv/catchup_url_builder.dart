@@ -15,7 +15,7 @@ class CatchupUrlBuilder {
 
   static bool canReplay(IptvItem channel, EpgProgram program, DateTime now) {
     if (!hasCatchupSupport(channel)) return false;
-    final days = (channel.catchupDays ?? 3).clamp(1, 14);
+    final days = (channel.catchupDays ?? 3).clamp(1, 30);
     final oldestAllowed = now.subtract(Duration(days: days));
     return program.start.isAfter(oldestAllowed) && program.start.isBefore(now);
   }
@@ -25,6 +25,7 @@ class CatchupUrlBuilder {
     required EpgProgram program,
     PlaylistProfile? profile,
   }) {
+    final startLocal = program.start.toLocal();
     final startUtc = program.start.toUtc();
     final endUtc = program.end.toUtc();
     final startEpoch = startUtc.millisecondsSinceEpoch ~/ 1000;
@@ -32,12 +33,16 @@ class CatchupUrlBuilder {
     final durationSec = (endEpoch - startEpoch).clamp(60, 86400);
     final durationMin = (durationSec / 60).ceil();
 
+    // Xtream's /timeshift path uses a wall-clock timestamp, not an epoch/UTC
+    // timestamp. EPG entries are converted to device-local time by the XMLTV
+    // parser; formatting them as UTC shifts Brazilian programs by three hours
+    // (the failure seen as 00:00 becoming 03:00 in the request URL).
     final startFormatted =
-        '${startUtc.year.toString().padLeft(4, '0')}-'
-        '${startUtc.month.toString().padLeft(2, '0')}-'
-        '${startUtc.day.toString().padLeft(2, '0')}:'
-        '${startUtc.hour.toString().padLeft(2, '0')}-'
-        '${startUtc.minute.toString().padLeft(2, '0')}';
+        '${startLocal.year.toString().padLeft(4, '0')}-'
+        '${startLocal.month.toString().padLeft(2, '0')}-'
+        '${startLocal.day.toString().padLeft(2, '0')}:'
+        '${startLocal.hour.toString().padLeft(2, '0')}-'
+        '${startLocal.minute.toString().padLeft(2, '0')}';
 
     // 1. Xtream Codes Timeshift (via perfil Xtream)
     if (profile != null &&
@@ -49,7 +54,7 @@ class CatchupUrlBuilder {
       final base = profile.url.endsWith('/')
           ? profile.url.substring(0, profile.url.length - 1)
           : profile.url;
-      return '$base/timeshift/${profile.username}/${profile.password}/$durationMin/$startFormatted/$streamId.ts';
+      return '$base/timeshift/${Uri.encodeComponent(profile.username!)}/${Uri.encodeComponent(profile.password!)}/$durationMin/$startFormatted/$streamId.ts';
     }
 
     // 2. M3U catchup-source template (default / append)
@@ -71,21 +76,21 @@ class CatchupUrlBuilder {
             : rendered;
         return '${channel.streamUrl}$sep';
       }
-      return rendered;
+      final renderedUri = Uri.tryParse(rendered);
+      if (renderedUri != null && renderedUri.hasScheme) return rendered;
+      final liveUri = Uri.tryParse(channel.streamUrl);
+      return liveUri?.resolve(rendered).toString() ?? rendered;
     }
 
     // 3. Xtream Codes Timeshift extraído direto da URL `/live/user/pass/streamId.ext` (funciona em M3U!)
-    final xtMatch = RegExp(
-      r'^(https?://[^/]+)/(?:live/)?([^/]+)/([^/]+)/(\d+)\.(ts|m3u8)$',
-      caseSensitive: false,
-    ).firstMatch(channel.streamUrl);
-    if (xtMatch != null && (type.isEmpty || type == 'xc' || type == 'default')) {
-      final origin = xtMatch.group(1)!;
-      final user = xtMatch.group(2)!;
-      final pass = xtMatch.group(3)!;
-      final streamId = xtMatch.group(4)!;
-      final ext = xtMatch.group(5) ?? 'ts';
-      return '$origin/timeshift/$user/$pass/$durationMin/$startFormatted/$streamId.$ext';
+    final xtreamArchiveUri = _buildXtreamArchiveUri(
+      channel.streamUrl,
+      durationMin: durationMin,
+      startFormatted: startFormatted,
+    );
+    if (xtreamArchiveUri != null &&
+        (type.isEmpty || type == 'xc' || type == 'default')) {
+      return xtreamArchiveUri;
     }
 
     // 4. Flussonic / Shift fallback
@@ -110,6 +115,53 @@ class CatchupUrlBuilder {
     }
 
     return null;
+  }
+
+  static String? _buildXtreamArchiveUri(
+    String rawStreamUrl, {
+    required int durationMin,
+    required String startFormatted,
+  }) {
+    final uri = Uri.tryParse(rawStreamUrl);
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.pathSegments.length < 3) {
+      return null;
+    }
+
+    final segments = uri.pathSegments;
+    final liveIndex = segments.lastIndexWhere(
+      (segment) => segment.toLowerCase() == 'live',
+    );
+    final streamPathIndex = segments.length - 1;
+    final streamMatch = RegExp(r'^(\d+)\.(ts|m3u8)$', caseSensitive: false)
+        .firstMatch(segments[streamPathIndex]);
+    if (streamMatch == null) return null;
+
+    final credentialsStart = liveIndex >= 0 && liveIndex + 3 == streamPathIndex
+        ? liveIndex + 1
+        : streamPathIndex - 2;
+    if (credentialsStart < 0 || credentialsStart + 2 != streamPathIndex) {
+      return null;
+    }
+
+    final user = segments[credentialsStart];
+    final pass = segments[credentialsStart + 1];
+    final baseSegments = segments.take(liveIndex >= 0 ? liveIndex : credentialsStart);
+    final extension = streamMatch.group(2)!.toLowerCase();
+    return uri
+        .replace(
+          pathSegments: [
+            ...baseSegments,
+            'timeshift',
+            user,
+            pass,
+            '$durationMin',
+            startFormatted,
+            '${streamMatch.group(1)}.$extension',
+          ],
+        )
+        .toString();
   }
 
   /// Cria um IptvItem reproduzível (VOD seekável) para assistir um programa retroativo.
@@ -137,6 +189,7 @@ class CatchupUrlBuilder {
       synopsis: program.description,
       userAgent: channel.userAgent,
       referrer: channel.referrer,
+      sourceProfileId: channel.sourceProfileId,
       qualityBadges: [...channel.qualityBadges, 'Replay'],
     );
   }
@@ -151,7 +204,17 @@ class CatchupUrlBuilder {
     required int durationMin,
   }) {
     final nowEpoch = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
-    return template
+    var rendered = template
+        .replaceAllMapped(RegExp(r'\$\{duration:(\d+)\}|\{duration:(\d+)\}'), (match) {
+          final divisor = int.tryParse(match.group(1) ?? match.group(2) ?? '') ?? 1;
+          return (durationSec / (divisor <= 0 ? 1 : divisor)).floor().toString();
+        })
+        .replaceAllMapped(RegExp(r'\$\{offset:(\d+)\}|\{offset:(\d+)\}'), (match) {
+          final divisor = int.tryParse(match.group(1) ?? match.group(2) ?? '') ?? 1;
+          final offset = (nowEpoch - startEpoch).clamp(0, 1209600);
+          return (offset / (divisor <= 0 ? 1 : divisor)).floor().toString();
+        });
+    return rendered
         .replaceAll(r'${start}', '$startEpoch')
         .replaceAll('{utc}', '$startEpoch')
         .replaceAll(r'${end}', '$endEpoch')

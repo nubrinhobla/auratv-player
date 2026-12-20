@@ -392,7 +392,7 @@ public class PlayerActivity extends Activity {
                 int duration = videoView.getDuration();
                 if (duration > 15000) {
                     badgeView.setText("VOD");
-                    badgeView.setBackgroundColor(Color.parseColor("#FF0A84FF"));
+                    badgeView.setBackgroundColor(Color.parseColor("#FF9B6DFF"));
                     if (!startFromBeginning) {
                         String key = currentItemId();
                         int savedMs = historyPrefs.getInt("pos_" + key, 0);

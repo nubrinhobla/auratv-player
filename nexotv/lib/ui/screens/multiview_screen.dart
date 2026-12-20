@@ -167,7 +167,7 @@ class _MultiViewScreenState extends ConsumerState<MultiViewScreen> {
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
                           color: active
-                              ? AppleTvColors.accentBlue
+                              ? AppleTvColors.accentPurple
                               : AppleTvColors.glassBorder,
                           width: active ? 3 : 1,
                         ),
@@ -193,7 +193,7 @@ class _MultiViewScreenState extends ConsumerState<MultiViewScreen> {
                                     Icon(
                                       active ? Icons.volume_up_rounded : Icons.volume_off_rounded,
                                       size: 16,
-                                      color: active ? AppleTvColors.accentBlue : Colors.white54,
+                                      color: active ? AppleTvColors.accentPurple : Colors.white54,
                                     ),
                                     const SizedBox(width: 6),
                                     Text(

@@ -222,7 +222,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                         color: focused
                             ? const Color(0xFFF5F5F7)
                             : (mode == _sortMode
-                                ? const Color(0x330A84FF)
+                                ? const Color(0x339B6DFF)
                                 : const Color(0x18FFFFFF)),
                         borderRadius: BorderRadius.circular(12),
                       ),
@@ -242,7 +242,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                             Icon(
                               Icons.check_circle_rounded,
                               size: 19,
-                              color: focused ? AppleTvColors.accentBlue : AppleTvColors.hdrCyan,
+                              color: focused ? AppleTvColors.accentPurple : AppleTvColors.hdrCyan,
                             ),
                         ],
                       ),

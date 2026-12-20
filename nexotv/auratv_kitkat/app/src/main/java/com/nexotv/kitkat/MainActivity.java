@@ -1268,7 +1268,7 @@ public class MainActivity extends Activity {
             pill.setTextColor(Color.WHITE);
             pill.setTextSize(10);
             pill.setTypeface(null, Typeface.BOLD);
-            pill.setBackgroundColor(Color.parseColor("#FF0A84FF"));
+            pill.setBackgroundColor(Color.parseColor("#FF9B6DFF"));
             pill.setPadding(dp(8), dp(3), dp(8), dp(3));
             heroContent.addView(pill, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1424,7 +1424,7 @@ public class MainActivity extends Activity {
                 rk.setTextColor(Color.WHITE);
                 rk.setTextSize(12);
                 rk.setTypeface(null, Typeface.BOLD);
-                rk.setBackgroundColor(Color.parseColor("#CC0A84FF"));
+                rk.setBackgroundColor(Color.parseColor("#CC9B6DFF"));
                 rk.setPadding(dp(6), dp(2), dp(6), dp(2));
                 imgHost.addView(rk, new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT));

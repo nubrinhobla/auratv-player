@@ -55,8 +55,8 @@ class ProfileSwitcherScreen extends ConsumerWidget {
     final nameCtrl = TextEditingController();
     final pinCtrl = TextEditingController();
     bool isKids = false;
-    int selectedColor = 0xFF0A84FF;
-    const palette = [0xFF0A84FF, 0xFF30D158, 0xFFBF5AF2, 0xFFFF9F0A, 0xFFFF375F];
+    int selectedColor = 0xFF9B6DFF;
+    const palette = [0xFF9B6DFF, 0xFF30D158, 0xFFBF5AF2, 0xFFFF9F0A, 0xFFFF375F];
 
     showDialog(
       context: context,
@@ -269,7 +269,7 @@ class _ProfileAvatarTile extends StatelessWidget {
           color: focused ? AppleTvColors.glassFillFocused : AppleTvColors.elevatedCard,
           borderRadius: BorderRadius.circular(24),
           border: Border.all(
-            color: active ? AppleTvColors.accentBlue : AppleTvColors.glassBorder,
+            color: active ? AppleTvColors.accentPurple : AppleTvColors.glassBorder,
             width: active ? 2 : 1,
           ),
         ),
