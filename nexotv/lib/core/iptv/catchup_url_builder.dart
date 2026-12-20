@@ -117,6 +117,55 @@ class CatchupUrlBuilder {
     return null;
   }
 
+  /// Produces the UTC wall-clock variant used by Xtream servers that interpret
+  /// timeshift timestamps as UTC rather than as the EPG's local wall clock.
+  /// The offset is injectable so this behavior can be tested deterministically.
+  static String? alternateXtreamReplayUrl(
+    String rawReplayUrl, {
+    Duration? localTimeZoneOffset,
+  }) {
+    final uri = Uri.tryParse(rawReplayUrl);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return null;
+    }
+    final segments = uri.pathSegments;
+    final timestampIndex = segments.indexWhere(
+      (segment) => RegExp(r'^\d{4}-\d{2}-\d{2}:\d{2}-\d{2}$')
+          .hasMatch(segment),
+    );
+    if (timestampIndex < 0) return null;
+    final match = RegExp(
+      r'^(\d{4})-(\d{2})-(\d{2}):(\d{2})-(\d{2})$',
+    ).firstMatch(segments[timestampIndex]);
+    if (match == null) return null;
+    final values = [for (var i = 1; i <= 5; i++) int.tryParse(match.group(i)!)];
+    if (values.any((value) => value == null)) return null;
+    final year = values[0]!;
+    final month = values[1]!;
+    final day = values[2]!;
+    final hour = values[3]!;
+    final minute = values[4]!;
+    final localWall = DateTime(year, month, day, hour, minute);
+    if (localWall.year != year ||
+        localWall.month != month ||
+        localWall.day != day ||
+        localWall.hour != hour ||
+        localWall.minute != minute) {
+      return null;
+    }
+    final offset = localTimeZoneOffset ?? localWall.timeZoneOffset;
+    final utcWall = DateTime.utc(year, month, day, hour, minute).subtract(offset);
+    final timestamp =
+        '${utcWall.year.toString().padLeft(4, '0')}-'
+        '${utcWall.month.toString().padLeft(2, '0')}-'
+        '${utcWall.day.toString().padLeft(2, '0')}:'
+        '${utcWall.hour.toString().padLeft(2, '0')}-'
+        '${utcWall.minute.toString().padLeft(2, '0')}';
+    final updatedSegments = [...segments];
+    updatedSegments[timestampIndex] = timestamp;
+    return uri.replace(pathSegments: updatedSegments).toString();
+  }
+
   static String? _buildXtreamArchiveUri(
     String rawStreamUrl, {
     required int durationMin,

@@ -13,6 +13,7 @@ import '../../core/dvr/dvr_recording_service.dart';
 import '../../core/download/download_manager.dart';
 import '../../core/download/video_download_service.dart';
 import '../../core/iptv/epg_service.dart';
+import '../../core/iptv/catchup_url_builder.dart';
 import '../../core/models/iptv_models.dart';
 import '../../core/player/aura_player_engine.dart';
 import '../../core/player/windows_mpv_engine.dart';
@@ -72,6 +73,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   int? _pendingResumeMs;
   String? _resumeNotice;
   bool _closing = false;
+  bool _replayUtcFallbackAttempted = false;
 
   final FocusNode _playerKeyFocusNode = FocusNode(debugLabel: 'player_root');
   final FocusNode _playPauseFocusNode = FocusNode(debugLabel: 'osd_play_pause');
@@ -151,6 +153,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
           s.errorMessage != _state.errorMessage ||
           s.duration != _state.duration;
       _state = s;
+      _maybeRetryReplayWithUtcWallClock(s);
       if (wasPlaying && !s.isPlaying && !_closing) {
         // Save a durable checkpoint only after playback pauses.
         _saveCurrentProgress();
@@ -238,11 +241,38 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     _showHudAndFocusPlay();
   }
 
+  void _maybeRetryReplayWithUtcWallClock(PlaybackState state) {
+    if (_replayUtcFallbackAttempted ||
+        state.errorMessage == null ||
+        state.position > const Duration(seconds: 2)) {
+      return;
+    }
+    final alternateUrl = CatchupUrlBuilder.alternateXtreamReplayUrl(
+      _currentItem.streamUrl,
+    );
+    if (alternateUrl == null || alternateUrl == _currentItem.streamUrl) return;
+
+    // Xtream servers differ on whether /timeshift timestamps are local wall
+    // time or UTC. First try the EPG wall clock; only on an immediate failure
+    // retry once with the corresponding UTC wall clock, without looping.
+    _replayUtcFallbackAttempted = true;
+    unawaited(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      if (!mounted || _closing) return;
+      setState(() {
+        _currentItem = _currentItem.copyWith(streamUrl: alternateUrl);
+      });
+      _showResumeBanner('Tentando reprise com horário UTC…');
+      await _engine.open(_currentItem);
+    }());
+  }
+
   Future<void> _switchToIndex(int nextIndex) async {
     if (_queue.isEmpty) return;
     _saveCurrentProgress();
     final wrapped = (nextIndex % _queue.length + _queue.length) % _queue.length;
     setState(() {
+      _replayUtcFallbackAttempted = false;
       _queueIndex = wrapped;
       _currentItem = _queue[wrapped];
       _showZappingDrawer = false;
@@ -257,6 +287,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     _saveCurrentProgress();
     final idx = groupItems.indexWhere((e) => e.id == item.id);
     setState(() {
+      _replayUtcFallbackAttempted = false;
       _queue = groupItems;
       _queueIndex = idx >= 0 ? idx : 0;
       _currentItem = item;

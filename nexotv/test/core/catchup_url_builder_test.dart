@@ -37,6 +37,29 @@ void main() {
       expect(url, contains('token=abc'));
     });
 
+    test('builds UTC fallback for Xtream servers that require UTC wall time', () {
+      const replayUrl =
+          'http://duplex.example/timeshift/user/pass/45/2026-12-20:00-30/314584.ts?token=abc';
+      final alternate = CatchupUrlBuilder.alternateXtreamReplayUrl(
+        replayUrl,
+        localTimeZoneOffset: const Duration(hours: -3),
+      );
+
+      expect(
+        alternate,
+        'http://duplex.example/timeshift/user/pass/45/2026-12-20:03-30/314584.ts?token=abc',
+      );
+    });
+
+    test('does not produce UTC fallback for non-Xtream replay URLs', () {
+      expect(
+        CatchupUrlBuilder.alternateXtreamReplayUrl(
+          'https://cdn.example/archive/1712345678.ts',
+        ),
+        isNull,
+      );
+    });
+
     test('supports M3U append templates with duration units', () {
       const channel = IptvItem(
         id: 'm3u_live_1',
