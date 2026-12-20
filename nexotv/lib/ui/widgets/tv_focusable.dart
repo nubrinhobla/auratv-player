@@ -138,35 +138,40 @@ class _TvFocusableState extends ConsumerState<TvFocusable> {
           });
         }
       },
-      child: MouseRegion(
-        cursor: Platform.isAndroid && bigPictureMode
-            ? SystemMouseCursors.none
-            : SystemMouseCursors.click,
-        child: GestureDetector(
-          onTap: widget.onActivate,
-          child: AnimatedScale(
-            scale: _focused ? widget.focusScale : 1.0,
-            duration: const Duration(milliseconds: 165),
-            curve: Curves.easeOutCubic,
-            child: AnimatedContainer(
+      child: Builder(
+        builder: (touchContext) => MouseRegion(
+          cursor: Platform.isAndroid && bigPictureMode
+              ? SystemMouseCursors.none
+              : SystemMouseCursors.click,
+          child: GestureDetector(
+            onTap: () {
+              Focus.of(touchContext).requestFocus();
+              widget.onActivate();
+            },
+            child: AnimatedScale(
+              scale: _focused ? widget.focusScale : 1.0,
               duration: const Duration(milliseconds: 165),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(widget.borderRadius),
-                border: Border.all(
-                  color: _focused ? widget.focusBorderColor : Colors.transparent,
-                  width: _focused ? widget.focusBorderWidth : 0.0,
+              curve: Curves.easeOutCubic,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 165),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(widget.borderRadius),
+                  border: Border.all(
+                    color: _focused ? widget.focusBorderColor : Colors.transparent,
+                    width: _focused ? widget.focusBorderWidth : 0.0,
+                  ),
+                  boxShadow: _focused && widget.showFocusGlow
+                      ? [
+                          BoxShadow(
+                            color: widget.focusBorderColor.withOpacity(0.28),
+                            blurRadius: 18,
+                            spreadRadius: 1,
+                          ),
+                        ]
+                      : null,
                 ),
-                boxShadow: _focused && widget.showFocusGlow
-                    ? [
-                        BoxShadow(
-                          color: widget.focusBorderColor.withOpacity(0.28),
-                          blurRadius: 18,
-                          spreadRadius: 1,
-                        ),
-                      ]
-                    : null,
+                child: widget.builder(context, _focused),
               ),
-              child: widget.builder(context, _focused),
             ),
           ),
         ),
@@ -176,7 +181,7 @@ class _TvFocusableState extends ConsumerState<TvFocusable> {
 }
 
 /// Barra de progresso/seek VOD otimizada para controle remoto (estilo Claro tv+ / Apple TV+):
-/// - Setas esquerda/direita movem a posição em passos de 5 minutos.
+/// - Setas esquerda/direita movem a posição em passos de 1 minuto.
 /// - Clique e arraste com mouse continuam permitindo posicionamento preciso.
 /// - Setas Esquerda/Direita avançam ou voltam o vídeo sem perder o foco da barra
 /// - Setas Cima/Baixo saem normalmente para os outros botões do OSD
@@ -238,7 +243,7 @@ class _TvScrubberBarState extends State<TvScrubberBar> {
           return KeyEventResult.ignored;
         }
         final k = event.logicalKey;
-        const step = 5 * 60;
+        const step = 60;
         if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.mediaRewind) {
           _stepSeek(-step);
           return KeyEventResult.handled;
@@ -277,7 +282,7 @@ class _TvScrubberBarState extends State<TvScrubberBar> {
               const Padding(
                 padding: EdgeInsets.only(bottom: 6),
                 child: Text(
-                  '◀ -5 min   •   OK Pausar/Continuar   •   +5 min ▶   (▲▼ trocar controle)',
+                  '◀ -1 min   •   OK Pausar/Continuar   •   +1 min ▶   (▲▼ trocar controle)',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,

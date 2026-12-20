@@ -13,9 +13,14 @@ class CatchupUrlBuilder {
         (channel.catchupType != null && channel.catchupType!.isNotEmpty);
   }
 
+  static int retentionDays(IptvItem channel) {
+    if (!hasCatchupSupport(channel)) return 0;
+    return (channel.catchupDays ?? 3).clamp(1, 30).toInt();
+  }
+
   static bool canReplay(IptvItem channel, EpgProgram program, DateTime now) {
-    if (!hasCatchupSupport(channel)) return false;
-    final days = (channel.catchupDays ?? 3).clamp(1, 30);
+    final days = retentionDays(channel);
+    if (days == 0) return false;
     final oldestAllowed = now.subtract(Duration(days: days));
     return program.start.isAfter(oldestAllowed) && program.start.isBefore(now);
   }

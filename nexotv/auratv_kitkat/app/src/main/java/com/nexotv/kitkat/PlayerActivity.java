@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.media.MediaPlayer;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -14,6 +15,7 @@ import android.os.Handler;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
@@ -74,6 +76,8 @@ public class PlayerActivity extends Activity {
     private boolean osdVisible = true;
     private boolean zappingVisible = false;
     private boolean stretchFill = false;
+    private float touchDownX;
+    private float touchDownY;
 
     private SharedPreferences historyPrefs;
     private SharedPreferences mainPrefs;
@@ -108,7 +112,8 @@ public class PlayerActivity extends Activity {
     };
 
     private int dp(int v) {
-        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+        // The legacy player's OSD was too small on modern high-density displays.
+        return (int) (v * getResources().getDisplayMetrics().density * 1.2f + 0.5f);
     }
 
     @Override
@@ -134,6 +139,11 @@ public class PlayerActivity extends Activity {
         videoHost = new FrameLayout(this);
         videoHost.setBackgroundColor(Color.BLACK);
         videoView = new VideoView(this);
+        videoView.setOnTouchListener(new View.OnTouchListener() {
+            @Override public boolean onTouch(View view, MotionEvent event) {
+                return handlePlayerTouch(event);
+            }
+        });
         videoHost.addView(videoView, makeVideoLayoutParams());
         root.addView(videoHost, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -158,7 +168,7 @@ public class PlayerActivity extends Activity {
         badgeView = new TextView(this);
         badgeView.setText("● AO VIVO");
         badgeView.setTextColor(Color.WHITE);
-        badgeView.setTextSize(11);
+        badgeView.setTextSize(11f * 1.2f);
         badgeView.setTypeface(null, Typeface.BOLD);
         badgeView.setBackgroundColor(Color.parseColor("#FFE50914"));
         badgeView.setPadding(dp(8), dp(4), dp(8), dp(4));
@@ -169,7 +179,7 @@ public class PlayerActivity extends Activity {
 
         titleView = new TextView(this);
         titleView.setTextColor(Color.WHITE);
-        titleView.setTextSize(17);
+        titleView.setTextSize(17f * 1.2f);
         titleView.setTypeface(null, Typeface.BOLD);
         titleView.setSingleLine(true);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
@@ -180,14 +190,14 @@ public class PlayerActivity extends Activity {
 
         resView = new TextView(this);
         resView.setTextColor(Color.parseColor("#FF5AC8FA"));
-        resView.setTextSize(12);
+        resView.setTextSize(12f * 1.2f);
         resView.setTypeface(null, Typeface.BOLD);
         resView.setPadding(dp(8), 0, dp(10), 0);
         topBar.addView(resView);
 
         clockView = new TextView(this);
         clockView.setTextColor(Color.WHITE);
-        clockView.setTextSize(14);
+        clockView.setTextSize(14f * 1.2f);
         clockView.setTypeface(null, Typeface.BOLD);
         clockView.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date()));
         topBar.addView(clockView);
@@ -211,7 +221,7 @@ public class PlayerActivity extends Activity {
         posTimeView = new TextView(this);
         posTimeView.setText("00:00");
         posTimeView.setTextColor(Color.WHITE);
-        posTimeView.setTextSize(12);
+        posTimeView.setTextSize(12f * 1.2f);
         posTimeView.setTypeface(null, Typeface.BOLD);
         timeRow.addView(posTimeView);
 
@@ -222,11 +232,11 @@ public class PlayerActivity extends Activity {
             @Override public boolean onKey(View view, int keyCode, KeyEvent event) {
                 if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
                 if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    seekBy(-5 * 60 * 1000);
+                    seekBy(-1 * 60 * 1000);
                     return true;
                 }
                 if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    seekBy(5 * 60 * 1000);
+                    seekBy(1 * 60 * 1000);
                     return true;
                 }
                 return false;
@@ -260,7 +270,7 @@ public class PlayerActivity extends Activity {
         durTimeView = new TextView(this);
         durTimeView.setText("--:--");
         durTimeView.setTextColor(Color.parseColor("#B3E5E9F2"));
-        durTimeView.setTextSize(12);
+        durTimeView.setTextSize(12f * 1.2f);
         durTimeView.setTypeface(null, Typeface.BOLD);
         timeRow.addView(durTimeView);
         bottomDock.addView(timeRow);
@@ -278,15 +288,15 @@ public class PlayerActivity extends Activity {
                 @Override public void onClick(View v) { playAt(currentIndex - 1); }
             }));
         }
-        btnRow.addView(makeOsdButton(isCurrentLive() ? "⏪ -10s" : "⏪ -5m", new View.OnClickListener() {
-            @Override public void onClick(View v) { seekBy(isCurrentLive() ? -10000 : -5 * 60 * 1000); }
+        btnRow.addView(makeOsdButton(isCurrentLive() ? "⏪ -10s" : "⏪ -1m", new View.OnClickListener() {
+            @Override public void onClick(View v) { seekBy(isCurrentLive() ? -10000 : -1 * 60 * 1000); }
         }));
         btnPlayPause = makeOsdButton("⏸ Pausar", new View.OnClickListener() {
             @Override public void onClick(View v) { togglePlayPause(); }
         });
         btnRow.addView(btnPlayPause);
-        btnRow.addView(makeOsdButton(isCurrentLive() ? "⏩ +10s" : "⏩ +5m", new View.OnClickListener() {
-            @Override public void onClick(View v) { seekBy(isCurrentLive() ? 10000 : 5 * 60 * 1000); }
+        btnRow.addView(makeOsdButton(isCurrentLive() ? "⏩ +10s" : "⏩ +1m", new View.OnClickListener() {
+            @Override public void onClick(View v) { seekBy(isCurrentLive() ? 10000 : 1 * 60 * 1000); }
         }));
         if (urls.size() > 1) {
             btnRow.addView(makeOsdButton("⏭", new View.OnClickListener() {
@@ -345,7 +355,7 @@ public class PlayerActivity extends Activity {
         TextView zTitle = new TextView(this);
         zTitle.setText("ZAPPING • CANAIS / EPISÓDIOS");
         zTitle.setTextColor(Color.parseColor("#FF5AC8FA"));
-        zTitle.setTextSize(11);
+        zTitle.setTextSize(11f * 1.2f);
         zTitle.setTypeface(null, Typeface.BOLD);
         zTitle.setPadding(dp(6), 0, dp(6), dp(10));
         zappingDrawer.addView(zTitle);
@@ -439,6 +449,53 @@ public class PlayerActivity extends Activity {
         handler.postDelayed(tickTask, 1500);
     }
 
+    private boolean handlePlayerTouch(MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                touchDownX = event.getX();
+                touchDownY = event.getY();
+                return true;
+            case MotionEvent.ACTION_UP:
+                float dx = event.getX() - touchDownX;
+                float dy = event.getY() - touchDownY;
+                float threshold = dp(48);
+                if (Math.abs(dx) > threshold && Math.abs(dx) > Math.abs(dy)) {
+                    seekBy(isCurrentLive()
+                            ? (dx > 0 ? 10000 : -10000)
+                            : (dx > 0 ? 60000 : -60000));
+                    showOsd(false);
+                    return true;
+                }
+                if (Math.abs(dy) > threshold && Math.abs(dy) > Math.abs(dx)) {
+                    AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+                    if (audio != null) {
+                        int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                        int current = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+                        int steps = Math.max(1, Math.round(Math.abs(dy) / dp(80)));
+                        int next = Math.max(0, Math.min(max, current + (dy < 0 ? steps : -steps)));
+                        audio.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0);
+                    }
+                    showOsd(false);
+                    return true;
+                }
+                if (zappingVisible) {
+                    toggleZappingDrawer();
+                } else if (osdVisible) {
+                    handler.removeCallbacks(hideOsd);
+                    osdVisible = false;
+                    topBar.setVisibility(View.GONE);
+                    bottomDock.setVisibility(View.GONE);
+                } else {
+                    showOsd(false);
+                }
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                return true;
+            default:
+                return true;
+        }
+    }
+
     private FrameLayout.LayoutParams makeVideoLayoutParams() {
         if (stretchFill) {
             return new FrameLayout.LayoutParams(
@@ -452,7 +509,7 @@ public class PlayerActivity extends Activity {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
-        b.setTextSize(12);
+        b.setTextSize(12f * 1.2f);
         b.setTypeface(null, Typeface.BOLD);
         b.setTextColor(Color.WHITE);
         b.setPadding(dp(11), dp(7), dp(11), dp(7));
@@ -831,11 +888,11 @@ public class PlayerActivity extends Activity {
             }
         }
         if (keyCode == KeyEvent.KEYCODE_MEDIA_REWIND) {
-            seekBy(isCurrentLive() ? -10000 : -5 * 60 * 1000);
+            seekBy(isCurrentLive() ? -10000 : -1 * 60 * 1000);
             return true;
         }
         if (keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
-            seekBy(isCurrentLive() ? 10000 : 5 * 60 * 1000);
+            seekBy(isCurrentLive() ? 10000 : 1 * 60 * 1000);
             return true;
         }
         if (keyCode == KeyEvent.KEYCODE_MEDIA_NEXT && urls.size() > 1) {
@@ -902,7 +959,7 @@ public class PlayerActivity extends Activity {
             boolean active = pos == currentIndex;
             tv.setText((active ? "▶ " : "") + titles.get(pos));
             tv.setTextColor(active ? Color.parseColor("#FF5AC8FA") : Color.WHITE);
-            tv.setTextSize(13);
+            tv.setTextSize(13f * 1.2f);
             tv.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
             tv.setSingleLine(true);
             tv.setEllipsize(TextUtils.TruncateAt.END);

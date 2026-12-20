@@ -25,6 +25,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   Timer? _telemetryTimer;
   Timer? _timeshiftTimer;
   double _liveFps = 0;
+  double _volume = 100.0;
   int _liveBitrateKbps = 0;
   String _activeVideoDecoder = '—';
   int _decoderFrameDrops = 0;
@@ -386,7 +387,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
         await _player.stop();
         return;
       }
-      await _player.setVolume(100.0);
+      await _player.setVolume(_volume);
     } catch (e) {
       _error = 'Falha ao abrir stream: $e';
       _isBuffering = false;
@@ -439,7 +440,10 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   }
 
   @override
-  Future<void> setVolume(double volume) => _player.setVolume(volume.clamp(0.0, 100.0));
+  Future<void> setVolume(double volume) async {
+    _volume = volume.clamp(0.0, 100.0).toDouble();
+    await _player.setVolume(_volume);
+  }
 
   @override
   Future<void> setPlaybackSpeed(double speed) async {

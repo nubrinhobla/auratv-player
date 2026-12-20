@@ -136,6 +136,16 @@ void main() {
         CatchupUrlBuilder.canReplay(channel, program, DateTime(2026, 12, 26, 2)),
         isFalse,
       );
+      expect(CatchupUrlBuilder.retentionDays(channel), 4);
+      const zeroDaysChannel = IptvItem(
+        id: 'ch0',
+        title: 'Canal com retenção omitida',
+        streamUrl: 'https://iptv.example/live/1.ts',
+        groupTitle: 'Abertos',
+        catchupDays: 0,
+        catchupType: 'xc',
+      );
+      expect(CatchupUrlBuilder.retentionDays(zeroDaysChannel), 1);
     });
   });
 }

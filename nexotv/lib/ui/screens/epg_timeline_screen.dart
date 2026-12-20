@@ -158,6 +158,29 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
     }
   }
 
+  Future<void> _stopPreviewForPlayback() async {
+    _previewGeneration++;
+    _previewDebounce?.cancel();
+    _previewDebounce = null;
+    final engine = _previewEngine;
+    _previewEngine = null;
+    _previewChannel = null;
+    _previewLoading = false;
+    if (engine != null) {
+      try {
+        await engine.pause();
+      } catch (_) {}
+      try {
+        await engine.dispose();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _playLiveChannel(IptvItem channel) async {
+    await _stopPreviewForPlayback();
+    widget.onPlayChannel(channel);
+  }
+
   void _queueChannelPreview(IptvItem? channel) {
     if (!mounted) return;
     if (_previewChannel?.id == channel?.id &&
@@ -204,8 +227,11 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
       }
       _previewEngine = engine;
       setState(() => _previewLoading = true);
+      // Mute both before and after open: Windows used to force volume back to
+      // 100% during open, while Android retains the player's current volume.
       await engine.setVolume(0);
       await engine.open(channel);
+      await engine.setVolume(0);
       await engine.play();
       if (mounted && generation == _previewGeneration) {
         setState(() => _previewLoading = false);
@@ -289,7 +315,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
     final groups = <String>{'Todos', ...liveChannels.map((c) => c.groupTitle)}.toList();
     final maxCatchupDays = liveChannels
         .where(CatchupUrlBuilder.hasCatchupSupport)
-        .map((channel) => channel.catchupDays ?? 3)
+        .map(CatchupUrlBuilder.retentionDays)
         .fold<int>(0, (maxDays, days) => days > maxDays ? days : maxDays)
         .clamp(0, 30)
         .toInt();
@@ -374,12 +400,12 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
           final channel = _focusedChannel;
           final program = _focusedProgram;
           if (channel != null) {
-            _playProgramChannel(
+            unawaited(_playProgramChannel(
               channel,
               program,
               program != null &&
                   CatchupUrlBuilder.canReplay(channel, program, _now),
-            );
+            ));
           }
           return KeyEventResult.handled;
         } else if (k == LogicalKeyboardKey.keyN) {
@@ -589,7 +615,9 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
               child: FilledButton.icon(
                 onPressed: channel == null
                     ? null
-                    : () => _playProgramChannel(channel, program, hasCatchup),
+                    : () => unawaited(
+                          _playProgramChannel(channel, program, hasCatchup),
+                        ),
                 style: FilledButton.styleFrom(
                   backgroundColor: Colors.white,
                   foregroundColor: const Color(0xFF151515),
@@ -710,7 +738,10 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
                 Positioned.fill(
                   child: Material(
                     color: Colors.transparent,
-                    child: InkWell(onTap: () => widget.onPlayChannel(channel)),
+                    child: InkWell(
+                      onTap: () => unawaited(_playLiveChannel(channel)),
+                      child: const SizedBox.expand(),
+                    ),
                   ),
                 ),
             ],
@@ -787,7 +818,11 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
           Row(
             children: [
               FilledButton.icon(
-                onPressed: channel == null ? null : () => _playProgramChannel(channel, program, hasCatchup),
+                onPressed: channel == null
+                    ? null
+                    : () => unawaited(
+                          _playProgramChannel(channel, program, hasCatchup),
+                        ),
                 style: FilledButton.styleFrom(
                   backgroundColor: Colors.white,
                   foregroundColor: const Color(0xFF151515),
@@ -937,7 +972,11 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
         ),
       );
 
-  void _playProgramChannel(IptvItem channel, EpgProgram? program, bool hasCatchup) {
+  Future<void> _playProgramChannel(
+    IptvItem channel,
+    EpgProgram? program,
+    bool hasCatchup,
+  ) async {
     final isPast = program != null && program.end.isBefore(_now);
     // canReplay is true for an airing program as well as a finished one.
     // Start-Over must use the archive URL for both; otherwise the EPG button
@@ -961,6 +1000,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
         );
         return;
       }
+      await _stopPreviewForPlayback();
       widget.onPlayChannel(replayItem);
       return;
     }
@@ -972,7 +1012,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
       );
       return;
     }
-    widget.onPlayChannel(channel);
+    await _playLiveChannel(channel);
   }
 
   Future<void> _showChannelCollectionDialog(IptvItem channel) async {
@@ -1083,6 +1123,34 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
     if (dayOffset == -1) return 'Ontem · ${DateFormat('dd/MM').format(day)}';
     return DateFormat('dd/MM').format(day);
   }
+
+  Widget _buildDayControls(
+    int maxCatchupDays,
+    List<IptvItem> channels,
+  ) =>
+      Row(
+        children: [
+          IconButton(
+            tooltip: 'Dia anterior',
+            onPressed: maxCatchupDays > 0 && _dayOffset > -maxCatchupDays
+                ? () => _selectEpgDay(_dayOffset - 1, channels)
+                : null,
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints.tightFor(width: 40, height: 44),
+            icon: const Icon(Icons.chevron_left_rounded, size: 24),
+          ),
+          Expanded(child: _buildDayPicker(maxCatchupDays, channels)),
+          IconButton(
+            tooltip: 'Dia seguinte',
+            onPressed: _dayOffset < 0
+                ? () => _selectEpgDay(_dayOffset + 1, channels)
+                : null,
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints.tightFor(width: 40, height: 44),
+            icon: const Icon(Icons.chevron_right_rounded, size: 24),
+          ),
+        ],
+      );
 
   Widget _buildDayPicker(int maxCatchupDays, List<IptvItem> channels) =>
       PopupMenuButton<int>(
@@ -1271,15 +1339,17 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 14),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final compact = constraints.maxWidth < 820;
+          final compact = constraints.maxWidth < 1000;
+          final dayControlsWidth = constraints.maxWidth < 520 ? 164.0 : 204.0;
           final categoryWidth =
-              (constraints.maxWidth * 0.31).clamp(250.0, 450.0).toDouble();
+              (constraints.maxWidth * 0.29).clamp(210.0, 380.0).toDouble();
           final groupPicker = _buildGroupPicker(groups);
-          final dayPicker = _buildDayPicker(maxCatchupDays, ref
+          final channels = ref
               .read(appStateProvider)
               .items
               .where((item) => item.contentType == MediaContentType.live)
-              .toList());
+              .toList();
+          final dayControls = _buildDayControls(maxCatchupDays, channels);
           if (compact) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1288,7 +1358,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
                   children: [
                     Expanded(child: groupPicker),
                     const SizedBox(width: 8),
-                    SizedBox(width: 132, child: dayPicker),
+                    SizedBox(width: dayControlsWidth, child: dayControls),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -1302,7 +1372,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
             children: [
               SizedBox(width: categoryWidth, child: groupPicker),
               const SizedBox(width: 9),
-              SizedBox(width: 132, child: dayPicker),
+              SizedBox(width: dayControlsWidth, child: dayControls),
               const SizedBox(width: 10),
               Expanded(child: _buildEpgSearchField()),
               const SizedBox(width: 9),
@@ -1464,6 +1534,40 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
     List<IptvItem> channels,
     Map<String, List<EpgProgram>> epgMap,
   ) {
+    final hasProgramsInWindow = channels.any((channel) =>
+        EpgService.programsForChannel(channel, epgMap).any((program) =>
+            program.end.isAfter(_timelineStart) &&
+            program.start.isBefore(_timelineEnd)));
+    if (!hasProgramsInWindow) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.event_busy_rounded,
+                  size: 36, color: Color(0xFF88888D)),
+              const SizedBox(height: 12),
+              Text(
+                'Sem programação EPG para ${_dayLabel(_dayOffset)}',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'A retenção de replay da lista não garante que a fonte XMLTV inclua dias anteriores. Atualize ou configure o EPG para verificar se há grade histórica.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: Colors.white60),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     final slotCount = _timelineEnd.difference(_timelineStart).inMinutes ~/ 30;
     final slotWidth = 30 * _pixelsPerMinute;
 
@@ -1582,7 +1686,7 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
                           final ch = channels[idx];
                           final isSelected = _focusedChannel?.id == ch.id;
                           return InkWell(
-                            onTap: () => widget.onPlayChannel(ch),
+                            onTap: () => unawaited(_playLiveChannel(ch)),
                             child: AnimatedContainer(
                               duration: const Duration(milliseconds: 160),
                               padding: const EdgeInsets.symmetric(horizontal: 5),
@@ -1757,7 +1861,9 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
           });
           _queueChannelPreview(channel);
         },
-        onActivate: () => widget.onPlayChannel(channel),
+        onActivate: () => unawaited(
+          _playProgramChannel(channel, prog, hasCatchup),
+        ),
       ),
     );
   }

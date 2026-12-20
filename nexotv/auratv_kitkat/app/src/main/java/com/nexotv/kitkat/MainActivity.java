@@ -442,6 +442,8 @@ public class MainActivity extends Activity {
         b.setTextSize(14);
         b.setTypeface(null, Typeface.BOLD);
         b.setPadding(dp(12), dp(10), dp(12), dp(10));
+        b.setMinimumHeight(dp(48));
+        b.setMinHeight(dp(48));
         b.setTextColor(Color.WHITE);
         b.setBackgroundResource(R.drawable.tv_item_selector);
         b.setOnFocusChangeListener(new View.OnFocusChangeListener() {
