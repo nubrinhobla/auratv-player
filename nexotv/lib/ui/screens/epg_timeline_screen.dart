@@ -939,25 +939,21 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
 
   void _playProgramChannel(IptvItem channel, EpgProgram? program, bool hasCatchup) {
     final isPast = program != null && program.end.isBefore(_now);
-    if (isPast && program != null) {
-      if (!hasCatchup) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Este canal ou programa não está disponível no arquivo de reprises.'),
-          ),
-        );
-        return;
-      }
+    // canReplay is true for an airing program as well as a finished one.
+    // Start-Over must use the archive URL for both; otherwise the EPG button
+    // labelled "Assistir reprise" silently opens the live channel.
+    if (program != null && hasCatchup) {
       final profiles = ref.read(appStateProvider).profiles;
       final profile = profiles
-          .where((item) => item.id == channel.sourceProfileId)
-          .firstOrNull;
-      final replayUrl = CatchupUrlBuilder.buildReplayUrl(
+              .where((item) => item.id == channel.sourceProfileId)
+              .firstOrNull ??
+          (profiles.length == 1 ? profiles.first : null);
+      final replayItem = CatchupUrlBuilder.buildReplayItem(
         channel: channel,
         program: program,
         profile: profile,
       );
-      if (replayUrl == null) {
+      if (replayItem == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Não foi possível montar o endereço da reprise para este canal.'),
@@ -965,23 +961,15 @@ class _EpgTimelineScreenState extends ConsumerState<EpgTimelineScreen> {
         );
         return;
       }
-      widget.onPlayChannel(IptvItem(
-        id: '${channel.id}_replay_${program.start.millisecondsSinceEpoch}',
-        title: '[Replay] ${program.title} • ${channel.title}',
-        streamUrl: replayUrl,
-        groupTitle: channel.groupTitle,
-        contentType: MediaContentType.movie,
-        logoUrl: channel.logoUrl,
-        backdropUrl: channel.backdropUrl,
-        synopsis: program.description,
-        userAgent: channel.userAgent,
-        referrer: channel.referrer,
-        sourceProfileId: channel.sourceProfileId,
-        qualityBadges: [
-          ...channel.qualityBadges,
-          'Catch-Up ${channel.catchupDays ?? 3}d',
-        ],
-      ));
+      widget.onPlayChannel(replayItem);
+      return;
+    }
+    if (isPast) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Este canal ou programa não está disponível no arquivo de reprises.'),
+        ),
+      );
       return;
     }
     widget.onPlayChannel(channel);

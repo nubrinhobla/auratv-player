@@ -60,6 +60,43 @@ void main() {
       );
     });
 
+    test('builds start-over replay item for the currently airing program', () {
+      final now = DateTime(2026, 12, 20, 0, 45);
+      final airingProgram = EpgProgram(
+        channelId: 'xt_live_314584',
+        title: 'Faixa de combate',
+        start: DateTime(2026, 12, 20, 0, 30),
+        end: DateTime(2026, 12, 20, 1, 15),
+      );
+      const channel = IptvItem(
+        id: 'xt_live_314584',
+        title: 'Globo TV',
+        streamUrl: 'http://provider.example/live/user/pass/314584.ts',
+        groupTitle: 'Abertos',
+        catchupDays: 1,
+        catchupType: 'xc',
+      );
+      const profile = PlaylistProfile(
+        id: 'profile-1',
+        name: 'Teste',
+        type: 'xtream',
+        url: 'http://provider.example',
+        username: 'user',
+        password: 'pass',
+      );
+
+      expect(CatchupUrlBuilder.canReplay(channel, airingProgram, now), isTrue);
+      final replay = CatchupUrlBuilder.buildReplayItem(
+        channel: channel,
+        program: airingProgram,
+        profile: profile,
+      );
+      expect(replay, isNotNull);
+      expect(replay!.contentType, MediaContentType.movie);
+      expect(replay.streamUrl, contains('/timeshift/user/pass/45/'));
+      expect(replay.streamUrl, contains('/314584.ts'));
+    });
+
     test('supports M3U append templates with duration units', () {
       const channel = IptvItem(
         id: 'm3u_live_1',

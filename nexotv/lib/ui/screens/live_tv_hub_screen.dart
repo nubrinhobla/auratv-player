@@ -163,7 +163,10 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
 
   Future<void> _openReplayProgram(IptvItem channel, EpgProgram prog) async {
     final appState = ref.read(appStateProvider);
-    final profile = appState.profiles.isNotEmpty ? appState.profiles.last : null;
+    final profile = appState.profiles
+            .where((item) => item.id == channel.sourceProfileId)
+            .firstOrNull ??
+        (appState.profiles.length == 1 ? appState.profiles.first : null);
     final replayItem = CatchupUrlBuilder.buildReplayItem(
       channel: channel,
       program: prog,
