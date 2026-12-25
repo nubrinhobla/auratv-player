@@ -40,6 +40,7 @@ abstract class AuraPlayerEngine {
   Future<void> play();
   Future<void> pause();
   Future<void> seek(Duration position);
+  Future<void> seekPrecisely(Duration position);
   Future<void> seekRelative(Duration delta);
   Future<void> jumpToLive();
   Future<void> setVolume(double volume);

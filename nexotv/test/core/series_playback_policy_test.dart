@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexotv_player/core/models/iptv_models.dart';
+import 'package:nexotv_player/core/player/series_intro_marker_store.dart';
 import 'package:nexotv_player/core/player/series_playback_policy.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   test('series playback queue is sorted across season boundaries', () {
@@ -61,55 +63,98 @@ void main() {
   });
 
   group('SeriesPlaybackPolicy', () {
-    test('skip-opening action is limited to early series playback', () {
+    test('first opening needs a user-calibrated endpoint, not a guessed skip', () {
+      expect(
+        SeriesPlaybackPolicy.shouldOfferIntroCalibration(
+          isSeries: true,
+          position: const Duration(minutes: 1, seconds: 27),
+          duration: const Duration(minutes: 42),
+          marker: null,
+          markerLoaded: true,
+        ),
+        isTrue,
+      );
+      expect(
+        SeriesPlaybackPolicy.shouldOfferIntroCalibration(
+          isSeries: true,
+          position: const Duration(minutes: 6),
+          duration: const Duration(minutes: 42),
+          marker: null,
+          markerLoaded: true,
+        ),
+        isFalse,
+      );
+      expect(
+        SeriesPlaybackPolicy.shouldOfferIntroCalibration(
+          isSeries: false,
+          position: const Duration(seconds: 25),
+          duration: const Duration(minutes: 42),
+          marker: null,
+          markerLoaded: true,
+        ),
+        isFalse,
+      );
+    });
+
+    test('marker is valid only inside a plausible opening interval', () {
+      expect(
+        SeriesPlaybackPolicy.isValidMarker(
+          position: const Duration(minutes: 1, seconds: 31),
+          duration: const Duration(minutes: 42),
+        ),
+        isTrue,
+      );
+      expect(
+        SeriesPlaybackPolicy.isValidMarker(
+          position: const Duration(minutes: 6),
+          duration: const Duration(minutes: 42),
+        ),
+        isFalse,
+      );
+      expect(
+        SeriesPlaybackPolicy.isValidMarker(
+          position: const Duration(minutes: 1),
+          duration: const Duration(minutes: 1, seconds: 1),
+        ),
+        isFalse,
+      );
+    });
+
+    test('skip seeks to the saved endpoint and is hidden once reached', () {
+      const endpoint = Duration(minutes: 1, seconds: 31);
+      expect(
+        SeriesPlaybackPolicy.introTarget(
+          position: const Duration(seconds: 25),
+          duration: const Duration(minutes: 42),
+          marker: endpoint,
+        ),
+        endpoint,
+      );
       expect(
         SeriesPlaybackPolicy.shouldShowSkipIntro(
           isSeries: true,
           position: const Duration(seconds: 25),
           duration: const Duration(minutes: 42),
+          marker: endpoint,
           alreadySkipped: false,
         ),
         isTrue,
       );
       expect(
         SeriesPlaybackPolicy.shouldShowSkipIntro(
-          isSeries: false,
-          position: const Duration(seconds: 25),
-          duration: const Duration(minutes: 42),
-          alreadySkipped: false,
-        ),
-        isFalse,
-      );
-      expect(
-        SeriesPlaybackPolicy.shouldShowSkipIntro(
           isSeries: true,
-          position: const Duration(minutes: 3),
+          position: endpoint,
           duration: const Duration(minutes: 42),
+          marker: endpoint,
           alreadySkipped: false,
         ),
         isFalse,
       );
-    });
-
-    test('skip target does not seek backwards or past a short video', () {
       expect(
-        SeriesPlaybackPolicy.skipIntroTarget(
-          position: const Duration(seconds: 20),
+        SeriesPlaybackPolicy.introTarget(
+          position: const Duration(minutes: 2),
           duration: const Duration(minutes: 42),
-        ),
-        SeriesPlaybackPolicy.introSkipTarget,
-      );
-      expect(
-        SeriesPlaybackPolicy.skipIntroTarget(
-          position: const Duration(seconds: 95),
-          duration: const Duration(minutes: 42),
-        ),
-        isNull,
-      );
-      expect(
-        SeriesPlaybackPolicy.skipIntroTarget(
-          position: const Duration(seconds: 20),
-          duration: const Duration(seconds: 92),
+          marker: endpoint,
         ),
         isNull,
       );
@@ -149,5 +194,14 @@ void main() {
       expect(ended(playing: true), isFalse);
       expect(ended(buffering: true), isFalse);
     });
+  });
+
+  test('series opening marker persists and stays isolated by series', () async {
+    SharedPreferences.setMockInitialValues({});
+    const expected = Duration(minutes: 1, seconds: 32, milliseconds: 450);
+    await SeriesIntroMarkerStore.write('series-a', expected);
+
+    expect(await SeriesIntroMarkerStore.read('series-a'), expected);
+    expect(await SeriesIntroMarkerStore.read('series-b'), isNull);
   });
 }

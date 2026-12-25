@@ -27,6 +27,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import io.flutter.embedding.engine.FlutterEngine
@@ -202,6 +203,16 @@ class Media3BridgePlugin(private val context: Context) :
             "seek" -> {
                 val posMs = (call.argument<Number>("positionMs") ?: 0).toLong()
                 player?.seekTo(posMs.coerceAtLeast(0L))
+                result.success(null)
+            }
+            "seekPrecise" -> {
+                val posMs = (call.argument<Number>("positionMs") ?: 0).toLong()
+                player?.let { exo ->
+                    val previousSeekParameters = exo.seekParameters
+                    exo.setSeekParameters(SeekParameters.EXACT)
+                    exo.seekTo(posMs.coerceAtLeast(0L))
+                    exo.setSeekParameters(previousSeekParameters)
+                }
                 result.success(null)
             }
             "seekRelative" -> {

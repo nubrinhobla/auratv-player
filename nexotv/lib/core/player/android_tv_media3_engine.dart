@@ -156,6 +156,12 @@ class AndroidTvMedia3Engine implements AuraPlayerEngine {
       _method.invokeMethod('seek', {'positionMs': position.inMilliseconds});
 
   @override
+  Future<void> seekPrecisely(Duration position) => _method.invokeMethod(
+        'seekPrecise',
+        {'positionMs': position.inMilliseconds},
+      );
+
+  @override
   Future<void> setVolume(double volume) => _method.invokeMethod('setVolume', {'volume': volume});
 
   @override

@@ -313,13 +313,13 @@ public class PlayerActivity extends Activity {
             }));
         }
         if (isCurrentSeriesEpisode()) {
-            btnSkipIntro = makeOsdButton("⏭ Pular abertura", new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    int duration = getCurrentDurationMs();
-                    if (duration > 93000 && getCurrentPositionMs() < 90000) {
-                        seekToMs(Math.min(90000, duration - 3000));
-                        showOsd(false);
-                    }
+            btnSkipIntro = makeOsdButton("Marcar fim da abertura", new View.OnClickListener() {
+                @Override public void onClick(View v) { activateIntroMarker(); }
+            });
+            btnSkipIntro.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override public boolean onLongClick(View v) {
+                    saveIntroMarkerAtCurrentPosition();
+                    return true;
                 }
             });
             btnSkipIntro.setVisibility(View.GONE);
@@ -724,11 +724,21 @@ public class PlayerActivity extends Activity {
                 posTimeView.setText(formatMs(pos));
                 durTimeView.setText(formatMs(dur));
                 if (btnSkipIntro != null) {
-                    boolean showSkip = isCurrentSeriesEpisode() && dur > 93000 &&
-                            pos >= 5000 && pos < 90000;
-                    btnSkipIntro.setVisibility(showSkip ? View.VISIBLE : View.GONE);
+                    int marker = savedIntroMarkerMs();
+                    boolean showIntroControl;
+                    if (marker > 0) {
+                        showIntroControl = isCurrentSeriesEpisode() && pos >= 5000 &&
+                                pos < marker - 300 && dur > marker + 3000;
+                        btnSkipIntro.setText("⏭ Pular abertura");
+                    } else {
+                        showIntroControl = isCurrentSeriesEpisode() && pos >= 5000 &&
+                                pos <= 5 * 60 * 1000 && dur > pos + 3000;
+                        btnSkipIntro.setText("Marcar fim da abertura");
+                    }
+                    btnSkipIntro.setVisibility(showIntroControl ? View.VISIBLE : View.GONE);
                 }
             } else {
+                if (btnSkipIntro != null) btnSkipIntro.setVisibility(View.GONE);
                 progressBar.setVisibility(View.GONE);
                 posTimeView.setText("AO VIVO");
                 durTimeView.setText("");
@@ -821,6 +831,48 @@ public class PlayerActivity extends Activity {
         if (!isCurrentSeriesEpisode() || currentIndex + 1 >= urls.size() ||
                 currentIndex + 1 >= seriesIds.size()) return false;
         return currentSeriesId().equals(seriesIds.get(currentIndex + 1));
+    }
+
+    private String introMarkerKey() {
+        return "series_intro_end_ms_" + currentSeriesId();
+    }
+
+    private int savedIntroMarkerMs() {
+        if (!isCurrentSeriesEpisode()) return 0;
+        return mainPrefs.getInt(introMarkerKey(), 0);
+    }
+
+    private boolean isValidIntroMarker(int position, int duration) {
+        return position >= 5000 && position <= 5 * 60 * 1000 &&
+                duration > position + 3000;
+    }
+
+    private void activateIntroMarker() {
+        if (!isCurrentSeriesEpisode()) return;
+        int marker = savedIntroMarkerMs();
+        if (marker > 0) {
+            int position = getCurrentPositionMs();
+            if (position < marker) {
+                seekToMs(marker);
+                showOsd(false);
+            }
+        } else {
+            saveIntroMarkerAtCurrentPosition();
+        }
+    }
+
+    private void saveIntroMarkerAtCurrentPosition() {
+        if (!isCurrentSeriesEpisode()) return;
+        int position = getCurrentPositionMs();
+        int duration = getCurrentDurationMs();
+        if (!isValidIntroMarker(position, duration)) {
+            Toast.makeText(this, "Pause no fim da abertura e marque entre 0:05 e 5:00.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        mainPrefs.edit().putInt(introMarkerKey(), position).apply();
+        if (btnSkipIntro != null) btnSkipIntro.setText("⏭ Pular abertura");
+        Toast.makeText(this, "Abertura salva em " + formatMs(position) + ". Segure o botão para recalibrar.", Toast.LENGTH_LONG).show();
+        updateProgressUi();
     }
 
     private void checkLiveStreamHealth() {

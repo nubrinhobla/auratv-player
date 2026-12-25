@@ -411,6 +411,11 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   }
 
   @override
+  Future<void> seekPrecisely(Duration position) async {
+    await _player.seek(position);
+  }
+
+  @override
   Future<void> seekRelative(Duration delta) async {
     if (!_initialized || _disposed) return;
     if (_isLiveItem && _settings.enableLiveTimeshift) {

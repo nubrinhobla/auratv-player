@@ -1,34 +1,62 @@
-/// Playback decisions shared by the series player UI and its tests.
+/// Decisions for calibrating and applying per-series intro end markers.
 class SeriesPlaybackPolicy {
-  static const Duration introButtonWindow = Duration(seconds: 110);
-  static const Duration introSkipTarget = Duration(seconds: 90);
+  static const Duration markerSetupWindow = Duration(minutes: 5);
+  static const Duration minimumIntroMarker = Duration(seconds: 5);
+  static const Duration minimumRemainingAfterMarker = Duration(seconds: 3);
+  static const Duration hideSkipBeforeMarker = Duration(milliseconds: 300);
 
-  /// IPTV catalogs rarely provide per-episode intro markers. Offer a short,
-  /// user-triggered skip only near the beginning of a series episode; never
-  /// seek automatically or show the control for movies/live TV.
+  /// Before a series has a saved marker, invite the viewer to tap at the exact
+  /// end of its opening. This is safer than guessing a fixed number of seconds.
+  static bool shouldOfferIntroCalibration({
+    required bool isSeries,
+    required Duration position,
+    required Duration duration,
+    required Duration? marker,
+    required bool markerLoaded,
+  }) {
+    return isSeries &&
+        markerLoaded &&
+        marker == null &&
+        position >= minimumIntroMarker &&
+        position <= markerSetupWindow &&
+        duration > position + minimumRemainingAfterMarker;
+  }
+
+  static bool isValidMarker({
+    required Duration position,
+    required Duration duration,
+  }) {
+    return position >= minimumIntroMarker &&
+        position <= markerSetupWindow &&
+        duration > position + minimumRemainingAfterMarker;
+  }
+
+  /// Show skip only when a known endpoint is ahead. The exact per-series marker
+  /// is applied by the player; this method never invents a seek offset.
   static bool shouldShowSkipIntro({
     required bool isSeries,
     required Duration position,
     required Duration duration,
+    required Duration? marker,
     required bool alreadySkipped,
   }) {
-    return isSeries &&
-        !alreadySkipped &&
-        position >= const Duration(seconds: 5) &&
-        position < introSkipTarget &&
-        position < introButtonWindow &&
-        duration > introSkipTarget + const Duration(seconds: 3);
+    if (!isSeries || alreadySkipped || marker == null) return false;
+    return position >= minimumIntroMarker &&
+        position < marker - hideSkipBeforeMarker &&
+        duration > marker + minimumRemainingAfterMarker;
   }
 
-  static Duration? skipIntroTarget({
+  static Duration? introTarget({
     required Duration position,
     required Duration duration,
+    required Duration? marker,
   }) {
-    if (position >= introSkipTarget ||
-        duration <= introSkipTarget + const Duration(seconds: 3)) {
+    if (marker == null ||
+        position >= marker ||
+        duration <= marker + minimumRemainingAfterMarker) {
       return null;
     }
-    return introSkipTarget;
+    return marker;
   }
 
   static bool shouldShowNextEpisode({

@@ -17,6 +17,7 @@ import '../../core/iptv/catchup_url_builder.dart';
 import '../../core/models/iptv_models.dart';
 import '../../core/player/aura_player_engine.dart';
 import '../../core/player/series_playback_policy.dart';
+import '../../core/player/series_intro_marker_store.dart';
 import '../../core/player/windows_mpv_engine.dart';
 import '../../core/storage/playlist_repository.dart';
 import '../../core/theme/apple_tv_theme.dart';
@@ -77,12 +78,17 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   bool _closing = false;
   bool _replayUtcFallbackAttempted = false;
   bool _introSkippedCurrent = false;
+  bool _introMarkerLoaded = false;
+  Duration? _introEndMarker;
+  double _floatingActionsBottom = 28;
   bool _autoAdvancePending = false;
   Timer? _autoAdvanceTimer;
   DateTime? _completionIgnoreUntil;
 
   final FocusNode _playerKeyFocusNode = FocusNode(debugLabel: 'player_root');
   final FocusNode _playPauseFocusNode = FocusNode(debugLabel: 'osd_play_pause');
+  final GlobalKey _playerStackKey = GlobalKey(debugLabel: 'player_stack');
+  final GlobalKey _osdPanelKey = GlobalKey(debugLabel: 'player_osd_panel');
   final List<StreamSubscription> _subs = [];
 
   @override
@@ -90,6 +96,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     super.initState();
     _currentItem = widget.item;
     _zappingType = widget.item.contentType;
+    unawaited(_loadIntroMarkerForCurrentSeries());
 
     final appState = ref.read(appStateProvider);
     if (widget.queueItems.isNotEmpty) {
@@ -149,13 +156,99 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     }));
   }
 
-  bool _shouldShowIntroSkip(PlaybackState state) =>
-      SeriesPlaybackPolicy.shouldShowSkipIntro(
-        isSeries: _currentItem.contentType == MediaContentType.series,
+  String get _introSeriesKey {
+    final id = _currentItem.seriesId?.trim();
+    if (id != null && id.isNotEmpty) return id;
+    final title = _currentItem.seriesTitle?.trim().toLowerCase();
+    return title == null || title.isEmpty ? '' : 'title:$title';
+  }
+
+  bool _shouldShowIntroAction(PlaybackState state) {
+    if (!_introMarkerLoaded ||
+        _currentItem.contentType != MediaContentType.series) {
+      return false;
+    }
+    if (_introEndMarker == null) {
+      return SeriesPlaybackPolicy.shouldOfferIntroCalibration(
+        isSeries: true,
         position: state.position,
         duration: state.duration,
-        alreadySkipped: _introSkippedCurrent,
+        marker: null,
+        markerLoaded: true,
       );
+    }
+    return SeriesPlaybackPolicy.shouldShowSkipIntro(
+      isSeries: true,
+      position: state.position,
+      duration: state.duration,
+      marker: _introEndMarker,
+      alreadySkipped: _introSkippedCurrent,
+    );
+  }
+
+  Future<void> _loadIntroMarkerForCurrentSeries() async {
+    final seriesKey = _introSeriesKey;
+    final episodeId = _currentItem.id;
+    if (seriesKey.isEmpty || _currentItem.contentType != MediaContentType.series) {
+      if (mounted) {
+        setState(() {
+          _introMarkerLoaded = true;
+          _introEndMarker = null;
+        });
+      }
+      return;
+    }
+    final marker = await SeriesIntroMarkerStore.read(seriesKey);
+    if (!mounted || _currentItem.id != episodeId) return;
+    setState(() {
+      _introEndMarker = marker;
+      _introMarkerLoaded = true;
+      _introSkippedCurrent = false;
+    });
+  }
+
+  Future<void> _markIntroEnd() async {
+    if (!_introMarkerLoaded) return;
+    final position = _state.position;
+    if (!SeriesPlaybackPolicy.isValidMarker(
+      position: position,
+      duration: _state.duration,
+    )) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Pause no último instante da abertura e marque o fim entre 0:05 e 5:00.'),
+        ),
+      );
+      return;
+    }
+    final seriesKey = _introSeriesKey;
+    if (seriesKey.isEmpty) return;
+    final episodeId = _currentItem.id;
+    await SeriesIntroMarkerStore.write(seriesKey, position);
+    if (!mounted || _currentItem.id != episodeId) return;
+    setState(() {
+      _introEndMarker = position;
+      _introMarkerLoaded = true;
+      _introSkippedCurrent = true;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Fim da abertura salvo em ${_fmtMs(position.inMilliseconds)} para esta série.'),
+      ),
+    );
+  }
+
+  Future<void> _skipIntro() async {
+    final target = SeriesPlaybackPolicy.introTarget(
+      position: _state.position,
+      duration: _state.duration,
+      marker: _introEndMarker,
+    );
+    if (target == null) return;
+    setState(() => _introSkippedCurrent = true);
+    await _engine.seekPrecisely(target);
+    _showHudAndFocusPlay();
+  }
 
   IptvItem? get _nextEpisode {
     if (_currentItem.contentType != MediaContentType.series ||
@@ -210,17 +303,6 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     });
   }
 
-  Future<void> _skipIntro() async {
-    final target = SeriesPlaybackPolicy.skipIntroTarget(
-      position: _state.position,
-      duration: _state.duration,
-    );
-    if (target == null) return;
-    setState(() => _introSkippedCurrent = true);
-    await _engine.seek(target);
-    _showHudAndFocusPlay();
-  }
-
   Future<void> _bootPlayer(PlayerAudioVideoSettings settings) async {
     await _engine.initialize(settings);
     _subs.add(_engine.stateStream.listen((s) {
@@ -232,11 +314,11 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
           s.isEnded != previousState.isEnded ||
           s.errorMessage != previousState.errorMessage ||
           s.duration != previousState.duration;
-      final introWasVisible = _shouldShowIntroSkip(previousState);
+      final introWasVisible = _shouldShowIntroAction(previousState);
       final nextWasVisible = _shouldShowNextEpisodeCard(previousState);
       _state = s;
       final playbackOverlayChanged =
-          introWasVisible != _shouldShowIntroSkip(s) ||
+          introWasVisible != _shouldShowIntroAction(s) ||
           nextWasVisible != _shouldShowNextEpisodeCard(s);
       _maybeRetryReplayWithUtcWallClock(s);
       if (_isEpisodeComplete(s)) _scheduleNextEpisode();
@@ -363,12 +445,15 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     final wrapped = (nextIndex % _queue.length + _queue.length) % _queue.length;
     setState(() {
       _introSkippedCurrent = false;
+      _introMarkerLoaded = false;
+      _introEndMarker = null;
       _replayUtcFallbackAttempted = false;
       _queueIndex = wrapped;
       _currentItem = _queue[wrapped];
       _showZappingDrawer = false;
       _selectedZappingGroup = null;
     });
+    unawaited(_loadIntroMarkerForCurrentSeries());
     _prepareResumeForCurrentItem(ignoreSaved: false);
     _showHudAndFocusPlay();
     await _engine.open(_currentItem);
@@ -382,6 +467,8 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     final idx = groupItems.indexWhere((e) => e.id == item.id);
     setState(() {
       _introSkippedCurrent = false;
+      _introMarkerLoaded = false;
+      _introEndMarker = null;
       _replayUtcFallbackAttempted = false;
       _queue = groupItems;
       _queueIndex = idx >= 0 ? idx : 0;
@@ -389,6 +476,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
       _showZappingDrawer = false;
       _selectedZappingGroup = null;
     });
+    unawaited(_loadIntroMarkerForCurrentSeries());
     _prepareResumeForCurrentItem(ignoreSaved: false);
     _showHudAndFocusPlay();
     await _engine.open(_currentItem);
@@ -516,6 +604,31 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
       setState(() => _showHud = true);
     }
     _scheduleHudAutoHide();
+  }
+
+  void _scheduleFloatingActionPositionUpdate() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final stackRender = _playerStackKey.currentContext?.findRenderObject();
+      var nextBottom = 28.0;
+      if (_showHud && !_showZappingDrawer && stackRender is RenderBox) {
+        final panelRender = _osdPanelKey.currentContext?.findRenderObject();
+        if (panelRender is RenderBox && panelRender.hasSize && stackRender.hasSize) {
+          final panelTop = stackRender
+              .globalToLocal(panelRender.localToGlobal(Offset.zero))
+              .dy;
+          nextBottom = stackRender.size.height - panelTop + 14.0;
+        }
+      }
+      if (stackRender is RenderBox && stackRender.hasSize) {
+        nextBottom = nextBottom
+            .clamp(16.0, stackRender.size.height - 72.0)
+            .toDouble();
+      }
+      if ((nextBottom - _floatingActionsBottom).abs() > 1.0) {
+        setState(() => _floatingActionsBottom = nextBottom);
+      }
+    });
   }
 
   void _showHudAndFocusPlay() {
@@ -1006,6 +1119,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   Widget build(BuildContext context) {
     final hasNext = _queue.length > 1;
     final isSeries = _currentItem.contentType == MediaContentType.series;
+    _scheduleFloatingActionPositionUpdate();
 
     return PopScope(
       canPop: false,
@@ -1054,6 +1168,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                 }
               },
               child: Stack(
+                key: _playerStackKey,
                 fit: StackFit.expand,
                 children: [
                   Transform.scale(
@@ -1081,26 +1196,6 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                         ),
                       ),
                     ),
-                  if (!_showZappingDrawer && _shouldShowIntroSkip(_state))
-                    Positioned(
-                      right: 24,
-                      bottom: MediaQuery.sizeOf(context).height * 0.22,
-                      child: FloatingSeriesAction(
-                        icon: Icons.skip_next_rounded,
-                        label: 'Pular abertura',
-                        onActivate: _skipIntro,
-                      ),
-                    ),
-                  if (!_showZappingDrawer && _nextEpisode != null &&
-                      _shouldShowNextEpisodeCard(_state))
-                    Positioned(
-                      right: 24,
-                      bottom: MediaQuery.sizeOf(context).height * 0.22 + 62,
-                      child: NextEpisodePreview(
-                        item: _nextEpisode!,
-                        onActivate: () => _switchToIndex(_queueIndex + 1),
-                      ),
-                    ),
                   ExcludeFocus(
                     excluding: !_showHud || _showZappingDrawer,
                     child: AnimatedOpacity(
@@ -1112,6 +1207,43 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                       ),
                     ),
                   ),
+                  if (!_showZappingDrawer &&
+                      (_shouldShowIntroAction(_state) ||
+                          (_nextEpisode != null && _shouldShowNextEpisodeCard(_state))))
+                    Positioned(
+                      right: 24,
+                      bottom: _floatingActionsBottom,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_nextEpisode != null && _shouldShowNextEpisodeCard(_state))
+                            NextEpisodePreview(
+                              item: _nextEpisode!,
+                              onActivate: () => _switchToIndex(_queueIndex + 1),
+                            ),
+                          if (_nextEpisode != null &&
+                              _shouldShowNextEpisodeCard(_state) &&
+                              _shouldShowIntroAction(_state))
+                            const SizedBox(height: 10),
+                          if (_shouldShowIntroAction(_state))
+                            FloatingSeriesAction(
+                              icon: _introEndMarker == null
+                                  ? Icons.flag_outlined
+                                  : Icons.skip_next_rounded,
+                              label: _introEndMarker == null
+                                  ? 'Marcar fim da abertura'
+                                  : 'Pular abertura',
+                              hint: _introEndMarker == null
+                                  ? 'Toque no fim da abertura; fica salvo para esta série.'
+                                  : null,
+                              onActivate: _introEndMarker == null
+                                  ? _markIntroEnd
+                                  : _skipIntro,
+                            ),
+                        ],
+                      ),
+                    ),
                   if (_showZappingDrawer) _buildLeftDualZappingDrawer(context),
                 ],
               ),
@@ -1852,6 +1984,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
 
           // RICH 3-TIER BROADCAST OSD (100% Controle Remoto)
           ClipRRect(
+            key: _osdPanelKey,
             borderRadius: BorderRadius.circular(24),
             child: BackdropFilter(
               filter: ImageFilter.blur(sigmaX: 36, sigmaY: 36),
@@ -2112,6 +2245,19 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                               onActivate: _toggleZapping,
                               onFocus: _scheduleHudAutoHide,
                             ),
+                            if (isSeries &&
+                                _state.position >= SeriesPlaybackPolicy.minimumIntroMarker &&
+                                _state.position <= SeriesPlaybackPolicy.markerSetupWindow) ...[
+                              const SizedBox(width: 8),
+                              _OsdActionButton(
+                                icon: Icons.flag_outlined,
+                                label: _introEndMarker == null
+                                    ? 'Marcar fim abertura'
+                                    : 'Ajustar marca abertura',
+                                onActivate: _markIntroEnd,
+                                onFocus: _scheduleHudAutoHide,
+                              ),
+                            ],
                             const SizedBox(width: 8),
                             if (hasNext) ...[
                               _OsdActionButton(

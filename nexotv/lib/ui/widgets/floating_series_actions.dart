@@ -6,12 +6,14 @@ class FloatingSeriesAction extends StatelessWidget {
   final String label;
   final IconData icon;
   final VoidCallback onActivate;
+  final String? hint;
 
   const FloatingSeriesAction({
     super.key,
     required this.label,
     required this.icon,
     required this.onActivate,
+    this.hint,
   });
 
   @override
@@ -27,19 +29,36 @@ class FloatingSeriesAction extends StatelessWidget {
             border: Border.all(color: focused ? Colors.white : Colors.white70),
             boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 18)],
           ),
-          child: Row(
+          child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, size: 20, color: focused ? Colors.black : Colors.white),
-              const SizedBox(width: 8),
-              Text(
-                label,
-                style: TextStyle(
-                  color: focused ? Colors.black : Colors.white,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 20, color: focused ? Colors.black : Colors.white),
+                  const SizedBox(width: 8),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: focused ? Colors.black : Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
               ),
+              if (hint != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  hint!,
+                  style: TextStyle(
+                    color: focused ? Colors.black87 : Colors.white70,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
