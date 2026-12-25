@@ -53,6 +53,7 @@ class AndroidTvMedia3Engine implements AuraPlayerEngine {
         position: Duration(milliseconds: (event['positionMs'] as num?)?.toInt() ?? 0),
         duration: Duration(milliseconds: (event['durationMs'] as num?)?.toInt() ?? 0),
         errorMessage: event['error'] as String?,
+        isEnded: event['isEnded'] == true,
       ));
     } else if (type == 'telemetry') {
       _telemetryCtrl.add(StreamTelemetry(
@@ -126,6 +127,7 @@ class AndroidTvMedia3Engine implements AuraPlayerEngine {
   Future<void> open(IptvItem item) async {
     await _method.invokeMethod('open', {
       'url': item.streamUrl,
+      'isLive': item.contentType == MediaContentType.live,
       'userAgent': item.userAgent,
       'referrer': item.referrer,
       'drmScheme': item.drm?.scheme,

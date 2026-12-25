@@ -11,6 +11,7 @@ class PlaybackState {
   final Duration position;
   final Duration duration;
   final String? errorMessage;
+  final bool isEnded;
   final int timeshiftBufferSeconds;
   final int timeshiftBehindSeconds;
 
@@ -20,6 +21,7 @@ class PlaybackState {
     this.position = Duration.zero,
     this.duration = Duration.zero,
     this.errorMessage,
+    this.isEnded = false,
     this.timeshiftBufferSeconds = 0,
     this.timeshiftBehindSeconds = 0,
   });

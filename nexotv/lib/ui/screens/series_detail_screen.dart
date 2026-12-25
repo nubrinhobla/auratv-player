@@ -140,9 +140,17 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
     int episodeIdx, {
     bool startFromBeginning = false,
   }) {
-    final playlist = season.episodes
+    // Keep the complete, chronologically ordered series queue in the player so
+    // autoplay can continue across season boundaries, not only within this row.
+    final orderedEpisodes = _show.episodesInPlaybackOrder;
+    final selectedEpisode = season.episodes[episodeIdx];
+    final queueIndex = orderedEpisodes.indexWhere(
+      (episode) => episode.id == selectedEpisode.id,
+    );
+    if (queueIndex < 0) return;
+    final playlist = orderedEpisodes
         .map(
-          (ep) => ep.toPlayableItem(
+          (episode) => episode.toPlayableItem(
             _show.title,
             _show.groupTitle,
             seriesId: _show.id,
@@ -153,9 +161,9 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => CinemaPlayerScreen(
-          item: playlist[episodeIdx],
+          item: playlist[queueIndex],
           queueItems: playlist,
-          initialQueueIndex: episodeIdx,
+          initialQueueIndex: queueIndex,
           startFromBeginning: startFromBeginning,
         ),
       ),

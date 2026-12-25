@@ -16,10 +16,12 @@ import '../../core/iptv/epg_service.dart';
 import '../../core/iptv/catchup_url_builder.dart';
 import '../../core/models/iptv_models.dart';
 import '../../core/player/aura_player_engine.dart';
+import '../../core/player/series_playback_policy.dart';
 import '../../core/player/windows_mpv_engine.dart';
 import '../../core/storage/playlist_repository.dart';
 import '../../core/theme/apple_tv_theme.dart';
 import '../widgets/tv_focusable.dart';
+import '../widgets/floating_series_actions.dart';
 
 class CinemaPlayerScreen extends ConsumerStatefulWidget {
   final IptvItem item;
@@ -74,6 +76,10 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   String? _resumeNotice;
   bool _closing = false;
   bool _replayUtcFallbackAttempted = false;
+  bool _introSkippedCurrent = false;
+  bool _autoAdvancePending = false;
+  Timer? _autoAdvanceTimer;
+  DateTime? _completionIgnoreUntil;
 
   final FocusNode _playerKeyFocusNode = FocusNode(debugLabel: 'player_root');
   final FocusNode _playPauseFocusNode = FocusNode(debugLabel: 'osd_play_pause');
@@ -143,23 +149,103 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     }));
   }
 
+  bool _shouldShowIntroSkip(PlaybackState state) =>
+      SeriesPlaybackPolicy.shouldShowSkipIntro(
+        isSeries: _currentItem.contentType == MediaContentType.series,
+        position: state.position,
+        duration: state.duration,
+        alreadySkipped: _introSkippedCurrent,
+      );
+
+  IptvItem? get _nextEpisode {
+    if (_currentItem.contentType != MediaContentType.series ||
+        _queueIndex + 1 >= _queue.length) {
+      return null;
+    }
+    final candidate = _queue[_queueIndex + 1];
+    final seriesId = _currentItem.seriesId;
+    final seriesTitle = _currentItem.seriesTitle?.trim();
+    final sameSeries =
+        (seriesId?.isNotEmpty == true && candidate.seriesId == seriesId) ||
+            (seriesTitle?.isNotEmpty == true &&
+                candidate.seriesTitle?.trim() == seriesTitle);
+    return sameSeries ? candidate : null;
+  }
+
+  bool _shouldShowNextEpisodeCard(PlaybackState state) =>
+      SeriesPlaybackPolicy.shouldShowNextEpisode(
+        isSeries: _currentItem.contentType == MediaContentType.series,
+        hasNextEpisode: _nextEpisode != null,
+        position: state.position,
+        duration: state.duration,
+      );
+
+  bool _isEpisodeComplete(PlaybackState state) =>
+      _currentItem.contentType == MediaContentType.series &&
+      _nextEpisode != null &&
+      (state.isEnded ||
+          SeriesPlaybackPolicy.reachedEpisodeEnd(
+            isSeries: true,
+            isPlaying: state.isPlaying,
+            isBuffering: state.isBuffering,
+            position: state.position,
+            duration: state.duration,
+          ));
+
+  void _scheduleNextEpisode() {
+    if (_autoAdvancePending ||
+        _closing ||
+        (_completionIgnoreUntil?.isAfter(DateTime.now()) ?? false)) {
+      return;
+    }
+    _autoAdvancePending = true;
+    _autoAdvanceTimer?.cancel();
+    final completedEpisodeId = _currentItem.id;
+    _autoAdvanceTimer = Timer(const Duration(milliseconds: 700), () {
+      if (!mounted || _closing || _currentItem.id != completedEpisodeId) {
+        _autoAdvancePending = false;
+        return;
+      }
+      unawaited(_switchToIndex(_queueIndex + 1));
+    });
+  }
+
+  Future<void> _skipIntro() async {
+    final target = SeriesPlaybackPolicy.skipIntroTarget(
+      position: _state.position,
+      duration: _state.duration,
+    );
+    if (target == null) return;
+    setState(() => _introSkippedCurrent = true);
+    await _engine.seek(target);
+    _showHudAndFocusPlay();
+  }
+
   Future<void> _bootPlayer(PlayerAudioVideoSettings settings) async {
     await _engine.initialize(settings);
     _subs.add(_engine.stateStream.listen((s) {
       if (!mounted) return;
-      final wasPlaying = _state.isPlaying;
-      final statusChanged = s.isBuffering != _state.isBuffering ||
-          s.isPlaying != _state.isPlaying ||
-          s.errorMessage != _state.errorMessage ||
-          s.duration != _state.duration;
+      final previousState = _state;
+      final wasPlaying = previousState.isPlaying;
+      final statusChanged = s.isBuffering != previousState.isBuffering ||
+          s.isPlaying != previousState.isPlaying ||
+          s.isEnded != previousState.isEnded ||
+          s.errorMessage != previousState.errorMessage ||
+          s.duration != previousState.duration;
+      final introWasVisible = _shouldShowIntroSkip(previousState);
+      final nextWasVisible = _shouldShowNextEpisodeCard(previousState);
       _state = s;
+      final playbackOverlayChanged =
+          introWasVisible != _shouldShowIntroSkip(s) ||
+          nextWasVisible != _shouldShowNextEpisodeCard(s);
       _maybeRetryReplayWithUtcWallClock(s);
+      if (_isEpisodeComplete(s)) _scheduleNextEpisode();
       if (wasPlaying && !s.isPlaying && !_closing) {
         // Save a durable checkpoint only after playback pauses.
         _saveCurrentProgress();
       }
       // Só reconstrói a UI quando o HUD está visível ou o estado de reprodução/buffer muda
-      if (_showHud || _showTechHud || _showZappingDrawer || statusChanged) {
+      if (_showHud || _showTechHud || _showZappingDrawer || statusChanged || playbackOverlayChanged) {
         setState(() {});
       }
       // Retomada precisa assim que o stream informa a duração (evita falha de seek prematuro)
@@ -229,6 +315,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
       }
     }));
     _prepareResumeForCurrentItem(ignoreSaved: widget.startFromBeginning);
+    _completionIgnoreUntil = DateTime.now().add(const Duration(seconds: 3));
     if (_currentItem.contentType == MediaContentType.live) {
       ref.read(appStateProvider.notifier).recordWatchProgress(
             itemId: _currentItem.id,
@@ -270,8 +357,12 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   Future<void> _switchToIndex(int nextIndex) async {
     if (_queue.isEmpty) return;
     _saveCurrentProgress();
+    _autoAdvanceTimer?.cancel();
+    _autoAdvancePending = false;
+    _completionIgnoreUntil = DateTime.now().add(const Duration(seconds: 3));
     final wrapped = (nextIndex % _queue.length + _queue.length) % _queue.length;
     setState(() {
+      _introSkippedCurrent = false;
       _replayUtcFallbackAttempted = false;
       _queueIndex = wrapped;
       _currentItem = _queue[wrapped];
@@ -285,8 +376,12 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
 
   Future<void> _playItemFromGroup(IptvItem item, List<IptvItem> groupItems) async {
     _saveCurrentProgress();
+    _autoAdvanceTimer?.cancel();
+    _autoAdvancePending = false;
+    _completionIgnoreUntil = DateTime.now().add(const Duration(seconds: 3));
     final idx = groupItems.indexWhere((e) => e.id == item.id);
     setState(() {
+      _introSkippedCurrent = false;
       _replayUtcFallbackAttempted = false;
       _queue = groupItems;
       _queueIndex = idx >= 0 ? idx : 0;
@@ -484,6 +579,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   @override
   void dispose() {
     _resumeNoticeTimer?.cancel();
+    _autoAdvanceTimer?.cancel();
     _playerKeyFocusNode.dispose();
     _playPauseFocusNode.dispose();
     _saveCurrentProgress();
@@ -985,6 +1081,26 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                         ),
                       ),
                     ),
+                  if (!_showZappingDrawer && _shouldShowIntroSkip(_state))
+                    Positioned(
+                      right: 24,
+                      bottom: MediaQuery.sizeOf(context).height * 0.22,
+                      child: FloatingSeriesAction(
+                        icon: Icons.skip_next_rounded,
+                        label: 'Pular abertura',
+                        onActivate: _skipIntro,
+                      ),
+                    ),
+                  if (!_showZappingDrawer && _nextEpisode != null &&
+                      _shouldShowNextEpisodeCard(_state))
+                    Positioned(
+                      right: 24,
+                      bottom: MediaQuery.sizeOf(context).height * 0.22 + 62,
+                      child: NextEpisodePreview(
+                        item: _nextEpisode!,
+                        onActivate: () => _switchToIndex(_queueIndex + 1),
+                      ),
+                    ),
                   ExcludeFocus(
                     excluding: !_showHud || _showZappingDrawer,
                     child: AnimatedOpacity(
@@ -1021,12 +1137,16 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     final grouped = <String, List<IptvItem>>{};
     if (_zappingType == MediaContentType.series) {
       for (final show in visibleSeries) {
-        final eps = <IptvItem>[];
-        for (final season in show.seasons) {
-          for (final ep in season.episodes) {
-            eps.add(ep.toPlayableItem(show.title, show.groupTitle));
-          }
-        }
+        final eps = show.episodesInPlaybackOrder
+            .map(
+              (episode) => episode.toPlayableItem(
+                show.title,
+                show.groupTitle,
+                seriesId: show.id,
+                seriesPosterUrl: show.posterUrl ?? show.backdropUrl,
+              ),
+            )
+            .toList();
         if (eps.isNotEmpty) {
           grouped.putIfAbsent(show.groupTitle, () => []).addAll(eps);
         }

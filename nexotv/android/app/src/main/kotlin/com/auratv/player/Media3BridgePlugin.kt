@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.SurfaceView
 import android.view.View
 import androidx.annotation.OptIn
@@ -52,10 +53,19 @@ class Media3BridgePlugin(private val context: Context) :
     private var audioPassthrough = true
     private var matchContentFrameRate = true
     private var bufferDurationMs = 15000
+    private var currentIsLive = false
+    private var liveRecoveryAttempts = 0
+    private var liveRecoveryPending = false
+    private var liveRecoveryGeneration = 0
+    private var liveRecoveryError: String? = null
+    private var lastLivePositionMs = 0L
+    private var lastLiveProgressAtMs = 0L
+    private var liveBufferingSinceMs = 0L
 
     private val progressRunnable = object : Runnable {
         override fun run() {
             emitState()
+            checkLiveStreamHealth()
             mainHandler.postDelayed(this, 500)
         }
     }
@@ -82,12 +92,16 @@ class Media3BridgePlugin(private val context: Context) :
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
 
+        // IPTV live playlists often publish segments late or across slow CDN edges.
+        // Keep enough buffered media to bridge short network jitter without making
+        // startup excessively slow, and wait a little longer after rebuffering.
+        val minBufferMs = bufferDurationMs.coerceAtLeast(15_000)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                bufferDurationMs,
-                bufferDurationMs * 3,
-                1500,
-                3000
+                minBufferMs,
+                (minBufferMs * 3).coerceAtMost(60_000),
+                2_500,
+                5_000
             )
             .build()
 
@@ -129,6 +143,14 @@ class Media3BridgePlugin(private val context: Context) :
                 val referrer = call.argument<String>("referrer")
                 val drmScheme = call.argument<String>("drmScheme")
                 val drmLicenseUrl = call.argument<String>("drmLicenseUrl")
+                currentIsLive = call.argument<Boolean>("isLive") ?: false
+                liveRecoveryAttempts = 0
+                liveRecoveryPending = false
+                liveRecoveryGeneration += 1
+                liveRecoveryError = null
+                liveBufferingSinceMs = 0L
+                lastLivePositionMs = 0L
+                lastLiveProgressAtMs = SystemClock.elapsedRealtime()
 
                 val headers = mutableMapOf<String, String>()
                 if (!referrer.isNullOrBlank()) headers["Referer"] = referrer
@@ -136,8 +158,8 @@ class Media3BridgePlugin(private val context: Context) :
                 val httpFactory = DefaultHttpDataSource.Factory()
                     .setUserAgent(userAgent)
                     .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(15000)
-                    .setReadTimeoutMs(20000)
+                    .setConnectTimeoutMs(20000)
+                    .setReadTimeoutMs(45000)
                     .setDefaultRequestProperties(headers)
 
                 val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(url))
@@ -227,6 +249,8 @@ class Media3BridgePlugin(private val context: Context) :
             }
             "release" -> {
                 mainHandler.removeCallbacks(progressRunnable)
+                liveRecoveryGeneration += 1
+                liveRecoveryPending = false
                 player?.release()
                 player = null
                 result.success(null)
@@ -300,16 +324,82 @@ class Media3BridgePlugin(private val context: Context) :
     }
 
     override fun onPlayerError(error: PlaybackException) {
+        if (currentIsLive && player?.playWhenReady == true && scheduleLiveRecovery()) {
+            return
+        }
         eventSink?.success(
             mapOf(
                 "type" to "state",
                 "isPlaying" to false,
                 "isBuffering" to false,
+                "isEnded" to false,
                 "positionMs" to (player?.currentPosition ?: 0L),
                 "durationMs" to (player?.duration?.coerceAtLeast(0L) ?: 0L),
                 "error" to (error.message ?: error.errorCodeName)
             )
         )
+    }
+
+    private fun checkLiveStreamHealth() {
+        val p = player ?: return
+        if (!currentIsLive || !p.playWhenReady) {
+            liveBufferingSinceMs = 0L
+            lastLivePositionMs = p.currentPosition
+            lastLiveProgressAtMs = SystemClock.elapsedRealtime()
+            return
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        if (p.playbackState == Player.STATE_BUFFERING) {
+            if (liveBufferingSinceMs == 0L) liveBufferingSinceMs = now
+            if (now - liveBufferingSinceMs >= 45_000L) scheduleLiveRecovery()
+            return
+        }
+        liveBufferingSinceMs = 0L
+
+        if (p.isPlaying && p.currentPosition != lastLivePositionMs) {
+            lastLivePositionMs = p.currentPosition
+            lastLiveProgressAtMs = now
+            liveRecoveryAttempts = 0
+        } else if (p.isPlaying && now - lastLiveProgressAtMs >= 30_000L) {
+            scheduleLiveRecovery()
+        }
+    }
+
+    /** Re-prepare live streams after a prolonged stall or a transient network error. */
+    private fun scheduleLiveRecovery(): Boolean {
+        val p = player ?: return false
+        if (!currentIsLive || !p.playWhenReady || liveRecoveryPending) return liveRecoveryPending
+        if (liveRecoveryAttempts >= 5) {
+            liveRecoveryError = "A transmissão ao vivo parou de responder após várias tentativas de reconexão."
+            p.pause()
+            emitState()
+            return false
+        }
+
+        liveRecoveryAttempts += 1
+        liveRecoveryPending = true
+        liveBufferingSinceMs = SystemClock.elapsedRealtime()
+        val generation = liveRecoveryGeneration
+        val delayMs = (750L * liveRecoveryAttempts).coerceAtMost(4_000L)
+        mainHandler.postDelayed({
+            if (generation != liveRecoveryGeneration) return@postDelayed
+            liveRecoveryPending = false
+            val active = player
+            if (active == null || !currentIsLive || !active.playWhenReady) return@postDelayed
+            try {
+                active.seekToDefaultPosition()
+                active.prepare()
+                active.playWhenReady = true
+                lastLivePositionMs = active.currentPosition
+                lastLiveProgressAtMs = SystemClock.elapsedRealtime()
+                liveBufferingSinceMs = lastLiveProgressAtMs
+            } catch (_: Exception) {
+                // The normal player error callback will surface failure or schedule
+                // another bounded recovery attempt.
+            }
+        }, delayMs)
+        return true
     }
 
     private fun emitState() {
@@ -319,8 +409,10 @@ class Media3BridgePlugin(private val context: Context) :
                 "type" to "state",
                 "isPlaying" to p.isPlaying,
                 "isBuffering" to (p.playbackState == Player.STATE_BUFFERING),
+                "isEnded" to (p.playbackState == Player.STATE_ENDED),
                 "positionMs" to p.currentPosition,
-                "durationMs" to p.duration.coerceAtLeast(0L)
+                "durationMs" to p.duration.coerceAtLeast(0L),
+                "error" to liveRecoveryError
             )
         )
     }

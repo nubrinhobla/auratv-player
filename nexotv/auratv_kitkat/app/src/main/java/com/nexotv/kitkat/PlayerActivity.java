@@ -65,6 +65,14 @@ public class PlayerActivity extends Activity {
     private Button btnPlayPause;
     private Button btnAspect;
     private Button btnFav;
+    private Button btnSkipIntro;
+    private int liveRecoveryAttempts = 0;
+    private long lastLivePositionMs = 0L;
+    private long lastLiveProgressAtMs = 0L;
+    private long liveBufferingSinceMs = 0L;
+    private boolean liveRecoveryPending = false;
+    private boolean liveFailureNotified = false;
+    private int liveRecoveryGeneration = 0;
 
     private ArrayList<String> ids;
     private ArrayList<String> urls;
@@ -97,6 +105,7 @@ public class PlayerActivity extends Activity {
     private final Runnable tickTask = new Runnable() {
         @Override public void run() {
             updateProgressUi();
+            checkLiveStreamHealth();
             if (clockView != null) {
                 clockView.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date()));
             }
@@ -303,6 +312,19 @@ public class PlayerActivity extends Activity {
                 @Override public void onClick(View v) { playAt(currentIndex + 1); }
             }));
         }
+        if (isCurrentSeriesEpisode()) {
+            btnSkipIntro = makeOsdButton("⏭ Pular abertura", new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    int duration = getCurrentDurationMs();
+                    if (duration > 93000 && getCurrentPositionMs() < 90000) {
+                        seekToMs(Math.min(90000, duration - 3000));
+                        showOsd(false);
+                    }
+                }
+            });
+            btnSkipIntro.setVisibility(View.GONE);
+            btnRow.addView(btnSkipIntro);
+        }
 
         View flex = new View(this);
         btnRow.addView(flex, new LinearLayout.LayoutParams(0, 1, 1f));
@@ -391,6 +413,8 @@ public class PlayerActivity extends Activity {
             @Override public void onPrepared(MediaPlayer mp) {
                 activeMediaPlayer = mp;
                 loadingSpinner.setVisibility(View.GONE);
+                liveBufferingSinceMs = 0L;
+                lastLiveProgressAtMs = nowMs();
                 int w = mp.getVideoWidth();
                 int h = mp.getVideoHeight();
                 if (w > 0 && h > 0) {
@@ -426,12 +450,27 @@ public class PlayerActivity extends Activity {
             }
         });
 
+        videoView.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+            @Override public void onCompletion(MediaPlayer mp) {
+                if (isCurrentLive()) {
+                    scheduleLiveRecovery();
+                } else if (canAutoplayNextSeriesEpisode()) {
+                    playAt(currentIndex + 1);
+                }
+            }
+        });
+
         videoView.setOnInfoListener(new MediaPlayer.OnInfoListener() {
             @Override public boolean onInfo(MediaPlayer mp, int what, int extra) {
                 if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
                     loadingSpinner.setVisibility(View.VISIBLE);
+                    if (isCurrentLive() && liveBufferingSinceMs == 0L) {
+                        liveBufferingSinceMs = nowMs();
+                    }
                 } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
                     loadingSpinner.setVisibility(View.GONE);
+                    liveBufferingSinceMs = 0L;
+                    lastLiveProgressAtMs = nowMs();
                 }
                 return false;
             }
@@ -439,8 +478,12 @@ public class PlayerActivity extends Activity {
 
         videoView.setOnErrorListener(new MediaPlayer.OnErrorListener() {
             @Override public boolean onError(MediaPlayer mp, int what, int extra) {
-                loadingSpinner.setVisibility(View.GONE);
-                Toast.makeText(PlayerActivity.this, "Erro ao reproduzir stream (" + what + ")", Toast.LENGTH_SHORT).show();
+                if (isCurrentLive()) {
+                    scheduleLiveRecovery();
+                } else {
+                    loadingSpinner.setVisibility(View.GONE);
+                    Toast.makeText(PlayerActivity.this, "Erro ao reproduzir stream (" + what + ")", Toast.LENGTH_SHORT).show();
+                }
                 return true;
             }
         });
@@ -680,6 +723,11 @@ public class PlayerActivity extends Activity {
                 progressBar.setProgress((int) ((pos * 1000L) / dur));
                 posTimeView.setText(formatMs(pos));
                 durTimeView.setText(formatMs(dur));
+                if (btnSkipIntro != null) {
+                    boolean showSkip = isCurrentSeriesEpisode() && dur > 93000 &&
+                            pos >= 5000 && pos < 90000;
+                    btnSkipIntro.setVisibility(showSkip ? View.VISIBLE : View.GONE);
+                }
             } else {
                 progressBar.setVisibility(View.GONE);
                 posTimeView.setText("AO VIVO");
@@ -759,11 +807,100 @@ public class PlayerActivity extends Activity {
         return url.toLowerCase(Locale.ROOT).contains("/live/");
     }
 
+    private String currentSeriesId() {
+        if (seriesIds == null || currentIndex < 0 || currentIndex >= seriesIds.size()) return "";
+        String id = seriesIds.get(currentIndex);
+        return id == null ? "" : id.trim();
+    }
+
+    private boolean isCurrentSeriesEpisode() {
+        return !currentSeriesId().isEmpty();
+    }
+
+    private boolean canAutoplayNextSeriesEpisode() {
+        if (!isCurrentSeriesEpisode() || currentIndex + 1 >= urls.size() ||
+                currentIndex + 1 >= seriesIds.size()) return false;
+        return currentSeriesId().equals(seriesIds.get(currentIndex + 1));
+    }
+
+    private void checkLiveStreamHealth() {
+        if (!isCurrentLive() || liveRecoveryPending || videoView == null) return;
+        long now = System.currentTimeMillis();
+        if (liveBufferingSinceMs > 0 && now - liveBufferingSinceMs >= 45000L) {
+            scheduleLiveRecovery();
+            return;
+        }
+        if (!isCurrentPlaying()) return;
+        long position = getCurrentPositionMs();
+        if (position > 0 && position != lastLivePositionMs) {
+            lastLivePositionMs = position;
+            lastLiveProgressAtMs = now;
+            liveBufferingSinceMs = 0L;
+            liveRecoveryAttempts = 0;
+            liveFailureNotified = false;
+        } else if (position > 0 && now - lastLiveProgressAtMs >= 30000L) {
+            scheduleLiveRecovery();
+        }
+    }
+
+    private void scheduleLiveRecovery() {
+        if (!isCurrentLive() || liveRecoveryPending) return;
+        if (liveRecoveryAttempts >= 5) {
+            if (!liveFailureNotified) {
+                liveFailureNotified = true;
+                loadingSpinner.setVisibility(View.GONE);
+                Toast.makeText(this, "O canal continua sem responder. Tente outro canal ou verifique a conexão.", Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+        liveRecoveryAttempts++;
+        liveRecoveryPending = true;
+        loadingSpinner.setVisibility(View.VISIBLE);
+        final int attempt = liveRecoveryAttempts;
+        final int generation = liveRecoveryGeneration;
+        handler.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (generation != liveRecoveryGeneration) return;
+                liveRecoveryPending = false;
+                if (isFinishing() || !isCurrentLive()) return;
+                try {
+                    videoView.stopPlayback();
+                    String rawUrl = urls.get(currentIndex);
+                    Uri streamUri = Uri.parse(XtreamM3uLoader.resolveStreamUrlIfNeeded(rawUrl));
+                    if (Build.VERSION.SDK_INT >= 21) {
+                        Map<String, String> headers = new HashMap<>();
+                        headers.put("User-Agent", "VLC/3.0.20 LibVLC/3.0.20");
+                        videoView.setVideoURI(streamUri, headers);
+                    } else {
+                        videoView.setVideoURI(streamUri);
+                    }
+                    videoView.start();
+                    liveBufferingSinceMs = nowMs();
+                    lastLiveProgressAtMs = liveBufferingSinceMs;
+                    lastLivePositionMs = 0L;
+                } catch (Exception e) {
+                    scheduleLiveRecovery();
+                }
+            }
+        }, Math.min(4000L, 700L * attempt));
+    }
+
+    private long nowMs() {
+        return System.currentTimeMillis();
+    }
+
     private void playAt(int idx) {
         if (urls.isEmpty()) return;
         saveCurrentPosition();
         activeMediaPlayer = null;
         currentIndex = (idx % urls.size() + urls.size()) % urls.size();
+        liveRecoveryAttempts = 0;
+        liveRecoveryPending = false;
+        liveRecoveryGeneration++;
+        liveFailureNotified = false;
+        liveBufferingSinceMs = 0L;
+        lastLivePositionMs = 0L;
+        lastLiveProgressAtMs = nowMs();
         titleView.setText(titles != null && currentIndex < titles.size() ? titles.get(currentIndex) : "Nexo TV");
         resView.setText("");
         loadingSpinner.setVisibility(View.VISIBLE);

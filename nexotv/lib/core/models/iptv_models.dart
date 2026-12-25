@@ -540,6 +540,19 @@ class SeriesShow {
     this.rating = 0.0,
   });
 
+  /// Episodes ordered for autoplay, including season transitions.
+  List<SeriesEpisode> get episodesInPlaybackOrder {
+    final orderedSeasons = [...seasons]
+      ..sort((a, b) => a.seasonNumber.compareTo(b.seasonNumber));
+    final result = <SeriesEpisode>[];
+    for (final season in orderedSeasons) {
+      final episodes = [...season.episodes]
+        ..sort((a, b) => a.episodeNumber.compareTo(b.episodeNumber));
+      result.addAll(episodes);
+    }
+    return result;
+  }
+
   SeriesShow copyWith({
     List<SeriesSeason>? seasons,
     String? synopsis,
