@@ -4,6 +4,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import '../models/iptv_models.dart';
 import 'aura_player_engine.dart';
+import 'live_stream_url_fallback.dart';
 
 /// Motor de reprodução Windows baseado em libmpv (media_kit).
 /// Mantém o renderizador nativo de textura do media_kit_video (sem sobrescrever `vo`)
@@ -24,6 +25,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   bool _disposed = false;
   Timer? _telemetryTimer;
   Timer? _timeshiftTimer;
+  Timer? _liveHealthTimer;
   double _liveFps = 0;
   double _volume = 100.0;
   int _liveBitrateKbps = 0;
@@ -40,6 +42,15 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   int _timeshiftBufferSec = 0;
   int _timeshiftBehindSec = 0;
   int _lastPositionEmitMs = 0;
+  IptvItem? _currentItem;
+  String? _activeStreamUrl;
+  DateTime? _lastLiveProgressAt;
+  Duration _lastLiveProgressPosition = Duration.zero;
+  bool _liveHasStarted = false;
+  bool _liveFormatFallbackAttempted = false;
+  bool _liveFormatFallbackPending = false;
+  bool _liveStallReported = false;
+  bool _userPaused = false;
 
   @override
   String get engineName => 'libmpv (Windows Native GPU)';
@@ -87,6 +98,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     // Interroga as estatísticas nativas com baixa frequência para não competir com o decode.
     _telemetryTimer = Timer.periodic(const Duration(seconds: 10), (_) => _pollLiveMpvStats());
     _timeshiftTimer = Timer.periodic(const Duration(seconds: 1), (_) => _pollTimeshift());
+    _liveHealthTimer = Timer.periodic(const Duration(seconds: 1), (_) => _checkLiveHealth());
   }
 
   Future<void> _safeSetMpvProperty(String key, String value) async {
@@ -185,7 +197,10 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   void _bindListeners() {
     _subs.add(_player.stream.playing.listen((v) {
       _isPlaying = v;
-      if (v) _error = null;
+      if (v) {
+        _liveHasStarted = _isLiveItem || _liveHasStarted;
+        _error = null;
+      }
       _emitState();
     }));
     _subs.add(_player.stream.buffering.listen((v) {
@@ -194,6 +209,12 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     }));
     _subs.add(_player.stream.position.listen((v) {
       _position = v;
+      if (_isLiveItem && v > _lastLiveProgressPosition) {
+        _lastLiveProgressPosition = v;
+        _lastLiveProgressAt = DateTime.now();
+        _liveHasStarted = true;
+        _liveStallReported = false;
+      }
       final nowMs = DateTime.now().millisecondsSinceEpoch;
       if (nowMs - _lastPositionEmitMs >= 1000) {
         _lastPositionEmitMs = nowMs;
@@ -205,11 +226,21 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       _emitState();
     }));
     _subs.add(_player.stream.error.listen((err) {
-      if (err.trim().isNotEmpty) {
-        _error = err;
-        _isBuffering = false;
-        _emitState();
+      if (err.trim().isEmpty || _liveFormatFallbackPending) return;
+      if (_isLiveItem && _liveHasStarted) {
+        unawaited(() async {
+          final switched = await _tryLiveFormatFallback();
+          if (!switched && !_disposed && !_liveFormatFallbackPending) {
+            _error = err;
+            _isBuffering = false;
+            _emitState();
+          }
+        }());
+        return;
       }
+      _error = err;
+      _isBuffering = false;
+      _emitState();
     }));
     _subs.add(_player.stream.tracks.listen((tracks) {
       final activeAudio = _player.state.track.audio;
@@ -260,6 +291,68 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       timeshiftBufferSeconds: _timeshiftBufferSec,
       timeshiftBehindSeconds: _timeshiftBehindSec,
     ));
+  }
+
+  void _checkLiveHealth() {
+    if (_disposed || !_isLiveItem || _userPaused ||
+        _liveFormatFallbackPending || _liveStallReported) {
+      return;
+    }
+    final lastProgressAt = _lastLiveProgressAt;
+    if (lastProgressAt == null) return;
+    final stalledFor = DateTime.now().difference(lastProgressAt);
+
+    // Give the alternate HLS playlist a little longer to establish playback.
+    if (_liveFormatFallbackAttempted && !_liveHasStarted) {
+      if (stalledFor >= const Duration(seconds: 15)) _reportLiveStall();
+      return;
+    }
+    if (!_liveHasStarted || stalledFor < const Duration(seconds: 10)) return;
+
+    unawaited(() async {
+      final switched = await _tryLiveFormatFallback();
+      if (!switched) _reportLiveStall();
+    }());
+  }
+
+  void _reportLiveStall() {
+    if (_disposed || _liveStallReported) return;
+    _liveStallReported = true;
+    _error = _liveFormatFallbackAttempted
+        ? 'O stream ao vivo parou de avançar mesmo após tentar HLS.'
+        : 'O stream ao vivo parou de avançar. Verifique o formato ou a origem do canal.';
+    _isBuffering = false;
+    _emitState();
+  }
+
+  Future<bool> _tryLiveFormatFallback() async {
+    if (_disposed || !_isLiveItem || _liveFormatFallbackAttempted ||
+        _liveFormatFallbackPending) {
+      return false;
+    }
+    final current = _currentItem;
+    if (current == null) return false;
+    final alternateUrl = LiveStreamUrlFallback.xtreamTsToHls(_activeStreamUrl ?? current.streamUrl);
+    if (alternateUrl == null) return false;
+
+    _liveFormatFallbackAttempted = true;
+    _liveFormatFallbackPending = true;
+    _liveHasStarted = false;
+    _liveStallReported = false;
+    _lastLiveProgressAt = DateTime.now();
+    _lastLiveProgressPosition = Duration.zero;
+    _error = null;
+    _isBuffering = true;
+    _emitState();
+    try {
+      await _openItem(
+        current.copyWith(streamUrl: alternateUrl),
+        resetLiveFallback: false,
+      );
+      return true;
+    } finally {
+      _liveFormatFallbackPending = false;
+    }
   }
 
   void _pollTimeshift() {
@@ -355,13 +448,30 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   }
 
   @override
-  Future<void> open(IptvItem item) async {
+  Future<void> open(IptvItem item) =>
+      _openItem(item, resetLiveFallback: true);
+
+  Future<void> _openItem(
+    IptvItem item, {
+    required bool resetLiveFallback,
+  }) async {
     if (_disposed) return;
+    if (resetLiveFallback) {
+      _currentItem = item;
+      _liveFormatFallbackAttempted = false;
+      _liveFormatFallbackPending = false;
+      _liveStallReported = false;
+    }
+    _activeStreamUrl = item.streamUrl;
+    _userPaused = false;
     _error = null;
     _isBuffering = true;
     _activeVideoDecoder = 'Verificando…';
     _decoderFrameDrops = 0;
     _isLiveItem = item.contentType == MediaContentType.live;
+    _liveHasStarted = false;
+    _lastLiveProgressAt = _isLiveItem ? DateTime.now() : null;
+    _lastLiveProgressPosition = Duration.zero;
     _liveOpenTime = _isLiveItem ? DateTime.now() : null;
     _timeshiftBufferSec = 0;
     _timeshiftBehindSec = 0;
@@ -397,11 +507,14 @@ class WindowsMpvEngine implements AuraPlayerEngine {
 
   @override
   Future<void> play() async {
+    _userPaused = false;
+    if (_isLiveItem) _lastLiveProgressAt = DateTime.now();
     await _player.play();
   }
 
   @override
   Future<void> pause() async {
+    _userPaused = true;
     await _player.pause();
   }
 
@@ -439,7 +552,10 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       final jump = Duration(seconds: _timeshiftBehindSec);
       _timeshiftBehindSec = 0;
       await _player.seek(_position + jump);
-      if (!_isPlaying) await _player.play();
+      if (!_isPlaying) {
+        _userPaused = false;
+        await _player.play();
+      }
       _emitState();
     }
   }
@@ -505,6 +621,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     _disposed = true;
     _telemetryTimer?.cancel();
     _timeshiftTimer?.cancel();
+    _liveHealthTimer?.cancel();
     if (_initialized) {
       try {
         await _player.setVolume(0.0);
