@@ -338,12 +338,12 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       return;
     }
 
-    // Ignore ordinary 1-3 second HLS gaps. If mpv remains buffering for 8 seconds
-    // or position is otherwise stuck for 12 seconds, refresh the live request
-    // instead of waiting for the server's long retry cycle.
+    // Ignore ordinary 1-3 second HLS gaps and allow a full segment interval.
+    // Refresh only after 12 seconds of explicit buffering or 15 seconds with no
+    // position movement, rather than waiting through the server's ~30s retry.
     final stallLimit = _isBuffering
-        ? const Duration(seconds: 8)
-        : const Duration(seconds: 12);
+        ? const Duration(seconds: 12)
+        : const Duration(seconds: 15);
     if (stalledFor >= stallLimit) unawaited(_recoverLiveStream());
   }
 
