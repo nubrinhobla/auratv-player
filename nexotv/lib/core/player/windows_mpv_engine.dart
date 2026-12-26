@@ -193,11 +193,19 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     // amount of live buffer before resuming. This setting is independent of
     // timeshift: it applies to every live channel, even when timeshift is off.
     await _safeSetMpvProperty('cache-pause', 'yes');
-    await _safeSetMpvProperty('cache-pause-initial', 'yes');
+    // Keep live channel startup quick. Pre-buffering at the full user-selected
+    // wait caused an 8-second delay before the first picture; VOD retains its
+    // existing initial buffer behavior.
+    await _safeSetMpvProperty('cache-pause-initial', vod ? 'yes' : 'no');
     if (isLive) {
-      final livePrerollSeconds =
-          (_settings.bufferDurationMs.clamp(4000, 16000) / 1000).round();
-      await _safeSetMpvProperty('cache-pause-wait', '$livePrerollSeconds');
+      // Cap live rebuffer recovery to 2-4 seconds. The configured 4/8/16-second
+      // window still affects the demuxer cache, but should not turn a brief dip
+      // into an 8-16 second frozen screen.
+      final liveRebufferSeconds =
+          (_settings.bufferDurationMs.clamp(4000, 16000) / 2000)
+              .round()
+              .clamp(2, 4);
+      await _safeSetMpvProperty('cache-pause-wait', '$liveRebufferSeconds');
     } else if (vod) {
       await _safeSetMpvProperty('cache-pause-wait', '5');
     }
@@ -209,10 +217,9 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   void _bindListeners() {
     _subs.add(_player.stream.playing.listen((v) {
       _isPlaying = v;
-      if (v) {
-        _liveHasStarted = _isLiveItem || _liveHasStarted;
-        _error = null;
-      }
+      if (v) _error = null;
+      // mpv can report `playing` while it is still filling the first live
+      // packets. Only advancing media position proves that live playback began.
       _emitState();
     }));
     _subs.add(_player.stream.buffering.listen((v) {
@@ -314,12 +321,24 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     if (lastProgressAt == null) return;
     final stalledFor = DateTime.now().difference(lastProgressAt);
 
-    // Give the alternate HLS playlist a little longer to establish playback.
-    if (_liveFormatFallbackAttempted && !_liveHasStarted) {
-      if (stalledFor >= const Duration(seconds: 15)) _reportLiveStall();
+    // Do not declare a stream stalled during its initial open: mpv may report
+    // `playing` before the first timestamp, and a live HLS playlist can need time
+    // to publish its first segments.
+    if (!_liveHasStarted) {
+      if (_liveFormatFallbackAttempted &&
+          stalledFor >= const Duration(seconds: 30)) {
+        _reportLiveStall();
+      }
       return;
     }
-    if (!_liveHasStarted || stalledFor < const Duration(seconds: 10)) return;
+
+    // A brief cache underrun is expected to recover locally. Only switch formats
+    // after a sustained lack of position progress, with extra grace while mpv
+    // explicitly reports buffering.
+    final stallLimit = _isBuffering
+        ? const Duration(seconds: 30)
+        : const Duration(seconds: 15);
+    if (stalledFor < stallLimit) return;
 
     unawaited(() async {
       final switched = await _tryLiveFormatFallback();
@@ -371,7 +390,10 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     if (_disposed || !_initialized || !_isLiveItem ||
         !_settings.enableLiveTimeshift || _liveOpenTime == null) return;
     _timeshiftBufferSec = DateTime.now().difference(_liveOpenTime!).inSeconds.clamp(0, 3600);
-    if (!_isPlaying) {
+    // A cache underrun also sets mpv's `playing` state false. Count timeshift
+    // only when the user explicitly paused; buffering must not invent a growing
+    // offset behind live (or make the OSD's “Ir ao vivo” seek incorrectly).
+    if (_userPaused) {
       _timeshiftBehindSec = (_timeshiftBehindSec + 1).clamp(0, _timeshiftBufferSec);
     } else {
       _timeshiftBehindSec = _timeshiftBehindSec.clamp(0, _timeshiftBufferSec);
