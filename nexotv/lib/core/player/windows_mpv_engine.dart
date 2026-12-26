@@ -4,7 +4,6 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import '../models/iptv_models.dart';
 import 'aura_player_engine.dart';
-import 'live_stream_url_fallback.dart';
 
 /// Motor de reprodução Windows baseado em libmpv (media_kit).
 /// Mantém o renderizador nativo de textura do media_kit_video (sem sobrescrever `vo`)
@@ -25,7 +24,6 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   bool _disposed = false;
   Timer? _telemetryTimer;
   Timer? _timeshiftTimer;
-  Timer? _liveHealthTimer;
   double _liveFps = 0;
   double _volume = 100.0;
   int _liveBitrateKbps = 0;
@@ -42,15 +40,6 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   int _timeshiftBufferSec = 0;
   int _timeshiftBehindSec = 0;
   int _lastPositionEmitMs = 0;
-  IptvItem? _currentItem;
-  String? _activeStreamUrl;
-  DateTime? _lastLiveProgressAt;
-  Duration _lastLiveProgressPosition = Duration.zero;
-  bool _liveHasStarted = false;
-  bool _liveFormatFallbackAttempted = false;
-  bool _liveFormatFallbackPending = false;
-  bool _liveStallReported = false;
-  int _liveRecoveryAttempts = 0;
   bool _userPaused = false;
 
   @override
@@ -99,7 +88,6 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     // Interroga as estatísticas nativas com baixa frequência para não competir com o decode.
     _telemetryTimer = Timer.periodic(const Duration(seconds: 10), (_) => _pollLiveMpvStats());
     _timeshiftTimer = Timer.periodic(const Duration(seconds: 1), (_) => _pollTimeshift());
-    _liveHealthTimer = Timer.periodic(const Duration(seconds: 1), (_) => _checkLiveHealth());
   }
 
   Future<void> _safeSetMpvProperty(String key, String value) async {
@@ -158,7 +146,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     await _safeSetMpvProperty('cache-secs', '90');
     await _safeSetMpvProperty('demuxer-max-bytes', '192MiB');
     await _safeSetMpvProperty('demuxer-max-back-bytes', '32MiB');
-    await _safeSetMpvProperty('demuxer-seekable-cache', 'auto');
+    await _safeSetMpvProperty('demuxer-seekable-cache', 'yes');
     await _safeSetMpvProperty('force-seekable', 'no');
     await _safeSetMpvProperty('network-timeout', '15');
 
@@ -183,47 +171,28 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       'demuxer-max-back-bytes',
       useLiveTimeshift ? '64MiB' : '32MiB',
     );
-    // Let mpv detect whether each live source is genuinely seekable; forcing
-    // seekable-cache on for every IPTV endpoint can stall non-range MPEG-TS.
-    await _safeSetMpvProperty('demuxer-seekable-cache', isLive ? 'auto' : 'yes');
+    // Preserve the engine's established seekable-cache policy; don't infer a
+    // different capability from URL suffixes or rewrite the provider's format.
+    await _safeSetMpvProperty('demuxer-seekable-cache', 'yes');
     // Preserve the current window/fullscreen presentation policy when the media
     // item changes and its cache settings are reapplied.
     await _safeSetMpvProperty('video-sync', _videoSyncMode);
 
-    // Linear IPTV was previously configured with cache-pause disabled, so a
-    // short network/HLS segment gap surfaced directly as a 1-3 second freeze.
-    // Let mpv hold playback during an underrun and refill the user-selected
-    // amount of live buffer before resuming. This setting is independent of
-    // timeshift: it applies to every live channel, even when timeshift is off.
-    await _safeSetMpvProperty('cache-pause', 'yes');
-    // Keep live channel startup quick. Pre-buffering at the full user-selected
-    // wait caused an 8-second delay before the first picture; VOD retains its
-    // existing initial buffer behavior.
+    // Preserve the last known-good linear IPTV policy: don't force a cache pause
+    // on every live source. Arbitrary `.ts`/HLS feeds differ in segmenting,
+    // seekability and server behavior; a generic pause threshold can add stalls.
+    await _safeSetMpvProperty('cache-pause', vod ? 'yes' : 'no');
     await _safeSetMpvProperty('cache-pause-initial', vod ? 'yes' : 'no');
-    if (isLive) {
-      // Cap live rebuffer recovery to 2-4 seconds. The configured 4/8/16-second
-      // window still affects the demuxer cache, but should not turn a brief dip
-      // into an 8-16 second frozen screen.
-      final liveRebufferSeconds =
-          (_settings.bufferDurationMs.clamp(4000, 16000) / 2000)
-              .round()
-              .clamp(2, 4);
-      await _safeSetMpvProperty('cache-pause-wait', '$liveRebufferSeconds');
-    } else if (vod) {
-      await _safeSetMpvProperty('cache-pause-wait', '5');
-    }
-    // Never force a live HTTP response to be seekable: many IPTV MPEG-TS feeds
-    // do not support range requests. HLS exposes its own sliding seek window;
-    // other sources keep their actual capabilities and avoid costly fake seeks.
-    await _safeSetMpvProperty('force-seekable', 'no');
+    if (vod) await _safeSetMpvProperty('cache-pause-wait', '5');
+    // Keep the established optional timeshift behavior; ordinary linear channels
+    // are not forced seekable.
+    await _safeSetMpvProperty('force-seekable', useLiveTimeshift ? 'yes' : 'no');
   }
 
   void _bindListeners() {
     _subs.add(_player.stream.playing.listen((v) {
       _isPlaying = v;
       if (v) _error = null;
-      // mpv can report `playing` while it is still filling the first live
-      // packets. Only advancing media position proves that live playback began.
       _emitState();
     }));
     _subs.add(_player.stream.buffering.listen((v) {
@@ -232,13 +201,6 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     }));
     _subs.add(_player.stream.position.listen((v) {
       _position = v;
-      if (_isLiveItem && v > _lastLiveProgressPosition) {
-        _lastLiveProgressPosition = v;
-        _lastLiveProgressAt = DateTime.now();
-        _liveHasStarted = true;
-        _liveRecoveryAttempts = 0;
-        _liveStallReported = false;
-      }
       final nowMs = DateTime.now().millisecondsSinceEpoch;
       if (nowMs - _lastPositionEmitMs >= 1000) {
         _lastPositionEmitMs = nowMs;
@@ -250,19 +212,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       _emitState();
     }));
     _subs.add(_player.stream.error.listen((err) {
-      if (err.trim().isEmpty || _liveFormatFallbackPending) return;
-      if (_isLiveItem) {
-        unawaited(() async {
-          final recovered = await _recoverLiveStream();
-          if (!recovered && !_disposed && !_liveFormatFallbackPending &&
-              !_liveStallReported) {
-            _error = err;
-            _isBuffering = false;
-            _emitState();
-          }
-        }());
-        return;
-      }
+      if (err.trim().isEmpty) return;
       _error = err;
       _isBuffering = false;
       _emitState();
@@ -316,82 +266,6 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       timeshiftBufferSeconds: _timeshiftBufferSec,
       timeshiftBehindSeconds: _timeshiftBehindSec,
     ));
-  }
-
-  void _checkLiveHealth() {
-    if (_disposed || !_isLiveItem || _userPaused ||
-        _liveFormatFallbackPending || _liveStallReported) {
-      return;
-    }
-    final lastProgressAt = _lastLiveProgressAt;
-    if (lastProgressAt == null) return;
-    final stalledFor = DateTime.now().difference(lastProgressAt);
-
-    // Never infer a stall from mpv's `playing` flag alone. Before the first
-    // advancing timestamp, allow initial HLS setup to finish; after a recovery
-    // attempt, refresh that URL once if it still has not produced media.
-    if (!_liveHasStarted) {
-      if (_liveRecoveryAttempts > 0 &&
-          stalledFor >= const Duration(seconds: 12)) {
-        unawaited(_recoverLiveStream());
-      }
-      return;
-    }
-
-    // Ignore ordinary 1-3 second HLS gaps and allow a full segment interval.
-    // Refresh only after 12 seconds of explicit buffering or 15 seconds with no
-    // position movement, rather than waiting through the server's ~30s retry.
-    final stallLimit = _isBuffering
-        ? const Duration(seconds: 12)
-        : const Duration(seconds: 15);
-    if (stalledFor >= stallLimit) unawaited(_recoverLiveStream());
-  }
-
-  void _reportLiveStall() {
-    if (_disposed || _liveStallReported) return;
-    _liveStallReported = true;
-    _error = 'O canal ao vivo não avançou após duas tentativas de reconexão.';
-    _isBuffering = false;
-    _emitState();
-  }
-
-  Future<bool> _recoverLiveStream() async {
-    if (_disposed || !_isLiveItem || _liveFormatFallbackPending) return false;
-    if (_liveRecoveryAttempts >= 2) {
-      _reportLiveStall();
-      return false;
-    }
-    final current = _currentItem;
-    if (current == null) return false;
-
-    final activeUrl = _activeStreamUrl ?? current.streamUrl;
-    var targetUrl = activeUrl;
-    if (!_liveFormatFallbackAttempted) {
-      final hlsUrl = LiveStreamUrlFallback.xtreamTsToHls(activeUrl);
-      if (hlsUrl != null) {
-        targetUrl = hlsUrl;
-        _liveFormatFallbackAttempted = true;
-      }
-    }
-
-    _liveRecoveryAttempts++;
-    _liveFormatFallbackPending = true;
-    _liveHasStarted = false;
-    _liveStallReported = false;
-    _lastLiveProgressAt = DateTime.now();
-    _lastLiveProgressPosition = Duration.zero;
-    _error = null;
-    _isBuffering = true;
-    _emitState();
-    try {
-      await _openItem(
-        current.copyWith(streamUrl: targetUrl),
-        resetLiveFallback: false,
-      );
-      return true;
-    } finally {
-      _liveFormatFallbackPending = false;
-    }
   }
 
   void _pollTimeshift() {
@@ -490,22 +364,8 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   }
 
   @override
-  Future<void> open(IptvItem item) =>
-      _openItem(item, resetLiveFallback: true);
-
-  Future<void> _openItem(
-    IptvItem item, {
-    required bool resetLiveFallback,
-  }) async {
+  Future<void> open(IptvItem item) async {
     if (_disposed) return;
-    if (resetLiveFallback) {
-      _currentItem = item;
-      _liveFormatFallbackAttempted = false;
-      _liveFormatFallbackPending = false;
-      _liveStallReported = false;
-      _liveRecoveryAttempts = 0;
-    }
-    _activeStreamUrl = item.streamUrl;
     _userPaused = false;
     _error = null;
     _isPlaying = false;
@@ -515,9 +375,6 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     _activeVideoDecoder = 'Verificando…';
     _decoderFrameDrops = 0;
     _isLiveItem = item.contentType == MediaContentType.live;
-    _liveHasStarted = false;
-    _lastLiveProgressAt = _isLiveItem ? DateTime.now() : null;
-    _lastLiveProgressPosition = Duration.zero;
     _liveOpenTime = _isLiveItem ? DateTime.now() : null;
     _timeshiftBufferSec = 0;
     _timeshiftBehindSec = 0;
@@ -667,7 +524,6 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     _disposed = true;
     _telemetryTimer?.cancel();
     _timeshiftTimer?.cancel();
-    _liveHealthTimer?.cancel();
     if (_initialized) {
       try {
         await _player.setVolume(0.0);
