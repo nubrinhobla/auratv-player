@@ -186,9 +186,21 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     // Preserve the current window/fullscreen presentation policy when the media
     // item changes and its cache settings are reapplied.
     await _safeSetMpvProperty('video-sync', _videoSyncMode);
-    await _safeSetMpvProperty('cache-pause', vod ? 'yes' : 'no');
-    await _safeSetMpvProperty('cache-pause-initial', vod ? 'yes' : 'no');
-    if (vod) await _safeSetMpvProperty('cache-pause-wait', '5');
+
+    // Linear IPTV was previously configured with cache-pause disabled, so a
+    // short network/HLS segment gap surfaced directly as a 1-3 second freeze.
+    // Let mpv hold playback during an underrun and refill the user-selected
+    // amount of live buffer before resuming. This setting is independent of
+    // timeshift: it applies to every live channel, even when timeshift is off.
+    await _safeSetMpvProperty('cache-pause', 'yes');
+    await _safeSetMpvProperty('cache-pause-initial', 'yes');
+    if (isLive) {
+      final livePrerollSeconds =
+          (_settings.bufferDurationMs.clamp(4000, 16000) / 1000).round();
+      await _safeSetMpvProperty('cache-pause-wait', '$livePrerollSeconds');
+    } else if (vod) {
+      await _safeSetMpvProperty('cache-pause-wait', '5');
+    }
     // Forçar seekability é necessário para alguns streams ao vivo com timeshift,
     // mas é evitado para canais lineares e VOD.
     await _safeSetMpvProperty('force-seekable', useLiveTimeshift ? 'yes' : 'no');
