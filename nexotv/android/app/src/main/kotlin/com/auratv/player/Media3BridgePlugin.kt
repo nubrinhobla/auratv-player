@@ -93,16 +93,16 @@ class Media3BridgePlugin(private val context: Context) :
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
 
-        // IPTV live playlists often publish segments late or across slow CDN edges.
-        // Keep enough buffered media to bridge short network jitter without making
-        // startup excessively slow, and wait a little longer after rebuffering.
-        val minBufferMs = bufferDurationMs.coerceAtLeast(15_000)
+        // Respect the user's selected live buffer (4/8/16 seconds). A previous
+        // 15-second floor silently ignored the Low and Balanced settings and made
+        // channel startup/tuning unnecessarily sluggish.
+        val minBufferMs = bufferDurationMs.coerceIn(4_000, 16_000)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 minBufferMs,
-                (minBufferMs * 3).coerceAtMost(60_000),
-                2_500,
-                5_000
+                (minBufferMs * 3).coerceAtMost(48_000),
+                1_500,
+                3_000
             )
             .build()
 
@@ -159,8 +159,8 @@ class Media3BridgePlugin(private val context: Context) :
                 val httpFactory = DefaultHttpDataSource.Factory()
                     .setUserAgent(userAgent)
                     .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(20000)
-                    .setReadTimeoutMs(45000)
+                    .setConnectTimeoutMs(15000)
+                    .setReadTimeoutMs(20000)
                     .setDefaultRequestProperties(headers)
 
                 val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(url))
@@ -363,7 +363,9 @@ class Media3BridgePlugin(private val context: Context) :
         val now = SystemClock.elapsedRealtime()
         if (p.playbackState == Player.STATE_BUFFERING) {
             if (liveBufferingSinceMs == 0L) liveBufferingSinceMs = now
-            if (now - liveBufferingSinceMs >= 45_000L) scheduleLiveRecovery()
+            // Leave room for a slow segment to arrive, but don't let a stalled
+            // channel sit for 45 seconds before attempting a bounded recovery.
+            if (now - liveBufferingSinceMs >= 30_000L) scheduleLiveRecovery()
             return
         }
         liveBufferingSinceMs = 0L
@@ -372,7 +374,8 @@ class Media3BridgePlugin(private val context: Context) :
             lastLivePositionMs = p.currentPosition
             lastLiveProgressAtMs = now
             liveRecoveryAttempts = 0
-        } else if (p.isPlaying && now - lastLiveProgressAtMs >= 30_000L) {
+            liveRecoveryError = null
+        } else if (p.isPlaying && now - lastLiveProgressAtMs >= 15_000L) {
             scheduleLiveRecovery()
         }
     }

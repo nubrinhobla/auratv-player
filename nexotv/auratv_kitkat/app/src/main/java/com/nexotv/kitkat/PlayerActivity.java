@@ -12,6 +12,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -877,8 +878,8 @@ public class PlayerActivity extends Activity {
 
     private void checkLiveStreamHealth() {
         if (!isCurrentLive() || liveRecoveryPending || videoView == null) return;
-        long now = System.currentTimeMillis();
-        if (liveBufferingSinceMs > 0 && now - liveBufferingSinceMs >= 45000L) {
+        long now = nowMs();
+        if (liveBufferingSinceMs > 0 && now - liveBufferingSinceMs >= 25000L) {
             scheduleLiveRecovery();
             return;
         }
@@ -890,7 +891,7 @@ public class PlayerActivity extends Activity {
             liveBufferingSinceMs = 0L;
             liveRecoveryAttempts = 0;
             liveFailureNotified = false;
-        } else if (position > 0 && now - lastLiveProgressAtMs >= 30000L) {
+        } else if (position > 0 && now - lastLiveProgressAtMs >= 15000L) {
             scheduleLiveRecovery();
         }
     }
@@ -938,7 +939,7 @@ public class PlayerActivity extends Activity {
     }
 
     private long nowMs() {
-        return System.currentTimeMillis();
+        return SystemClock.elapsedRealtime();
     }
 
     private void playAt(int idx) {
