@@ -50,6 +50,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   bool _liveFormatFallbackAttempted = false;
   bool _liveFormatFallbackPending = false;
   bool _liveStallReported = false;
+  int _liveRecoveryAttempts = 0;
   bool _userPaused = false;
 
   @override
@@ -157,7 +158,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     await _safeSetMpvProperty('cache-secs', '90');
     await _safeSetMpvProperty('demuxer-max-bytes', '192MiB');
     await _safeSetMpvProperty('demuxer-max-back-bytes', '32MiB');
-    await _safeSetMpvProperty('demuxer-seekable-cache', 'yes');
+    await _safeSetMpvProperty('demuxer-seekable-cache', 'auto');
     await _safeSetMpvProperty('force-seekable', 'no');
     await _safeSetMpvProperty('network-timeout', '15');
 
@@ -182,7 +183,9 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       'demuxer-max-back-bytes',
       useLiveTimeshift ? '64MiB' : '32MiB',
     );
-    await _safeSetMpvProperty('demuxer-seekable-cache', 'yes');
+    // Let mpv detect whether each live source is genuinely seekable; forcing
+    // seekable-cache on for every IPTV endpoint can stall non-range MPEG-TS.
+    await _safeSetMpvProperty('demuxer-seekable-cache', isLive ? 'auto' : 'yes');
     // Preserve the current window/fullscreen presentation policy when the media
     // item changes and its cache settings are reapplied.
     await _safeSetMpvProperty('video-sync', _videoSyncMode);
@@ -209,9 +212,10 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     } else if (vod) {
       await _safeSetMpvProperty('cache-pause-wait', '5');
     }
-    // Forçar seekability é necessário para alguns streams ao vivo com timeshift,
-    // mas é evitado para canais lineares e VOD.
-    await _safeSetMpvProperty('force-seekable', useLiveTimeshift ? 'yes' : 'no');
+    // Never force a live HTTP response to be seekable: many IPTV MPEG-TS feeds
+    // do not support range requests. HLS exposes its own sliding seek window;
+    // other sources keep their actual capabilities and avoid costly fake seeks.
+    await _safeSetMpvProperty('force-seekable', 'no');
   }
 
   void _bindListeners() {
@@ -232,6 +236,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
         _lastLiveProgressPosition = v;
         _lastLiveProgressAt = DateTime.now();
         _liveHasStarted = true;
+        _liveRecoveryAttempts = 0;
         _liveStallReported = false;
       }
       final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -246,10 +251,11 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     }));
     _subs.add(_player.stream.error.listen((err) {
       if (err.trim().isEmpty || _liveFormatFallbackPending) return;
-      if (_isLiveItem && _liveHasStarted) {
+      if (_isLiveItem) {
         unawaited(() async {
-          final switched = await _tryLiveFormatFallback();
-          if (!switched && !_disposed && !_liveFormatFallbackPending) {
+          final recovered = await _recoverLiveStream();
+          if (!recovered && !_disposed && !_liveFormatFallbackPending &&
+              !_liveStallReported) {
             _error = err;
             _isBuffering = false;
             _emitState();
@@ -321,52 +327,54 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     if (lastProgressAt == null) return;
     final stalledFor = DateTime.now().difference(lastProgressAt);
 
-    // Do not declare a stream stalled during its initial open: mpv may report
-    // `playing` before the first timestamp, and a live HLS playlist can need time
-    // to publish its first segments.
+    // Never infer a stall from mpv's `playing` flag alone. Before the first
+    // advancing timestamp, allow initial HLS setup to finish; after a recovery
+    // attempt, refresh that URL once if it still has not produced media.
     if (!_liveHasStarted) {
-      if (_liveFormatFallbackAttempted &&
-          stalledFor >= const Duration(seconds: 30)) {
-        _reportLiveStall();
+      if (_liveRecoveryAttempts > 0 &&
+          stalledFor >= const Duration(seconds: 12)) {
+        unawaited(_recoverLiveStream());
       }
       return;
     }
 
-    // A brief cache underrun is expected to recover locally. Only switch formats
-    // after a sustained lack of position progress, with extra grace while mpv
-    // explicitly reports buffering.
+    // Ignore ordinary 1-3 second HLS gaps. If mpv remains buffering for 8 seconds
+    // or position is otherwise stuck for 12 seconds, refresh the live request
+    // instead of waiting for the server's long retry cycle.
     final stallLimit = _isBuffering
-        ? const Duration(seconds: 30)
-        : const Duration(seconds: 15);
-    if (stalledFor < stallLimit) return;
-
-    unawaited(() async {
-      final switched = await _tryLiveFormatFallback();
-      if (!switched) _reportLiveStall();
-    }());
+        ? const Duration(seconds: 8)
+        : const Duration(seconds: 12);
+    if (stalledFor >= stallLimit) unawaited(_recoverLiveStream());
   }
 
   void _reportLiveStall() {
     if (_disposed || _liveStallReported) return;
     _liveStallReported = true;
-    _error = _liveFormatFallbackAttempted
-        ? 'O stream ao vivo parou de avançar mesmo após tentar HLS.'
-        : 'O stream ao vivo parou de avançar. Verifique o formato ou a origem do canal.';
+    _error = 'O canal ao vivo não avançou após duas tentativas de reconexão.';
     _isBuffering = false;
     _emitState();
   }
 
-  Future<bool> _tryLiveFormatFallback() async {
-    if (_disposed || !_isLiveItem || _liveFormatFallbackAttempted ||
-        _liveFormatFallbackPending) {
+  Future<bool> _recoverLiveStream() async {
+    if (_disposed || !_isLiveItem || _liveFormatFallbackPending) return false;
+    if (_liveRecoveryAttempts >= 2) {
+      _reportLiveStall();
       return false;
     }
     final current = _currentItem;
     if (current == null) return false;
-    final alternateUrl = LiveStreamUrlFallback.xtreamTsToHls(_activeStreamUrl ?? current.streamUrl);
-    if (alternateUrl == null) return false;
 
-    _liveFormatFallbackAttempted = true;
+    final activeUrl = _activeStreamUrl ?? current.streamUrl;
+    var targetUrl = activeUrl;
+    if (!_liveFormatFallbackAttempted) {
+      final hlsUrl = LiveStreamUrlFallback.xtreamTsToHls(activeUrl);
+      if (hlsUrl != null) {
+        targetUrl = hlsUrl;
+        _liveFormatFallbackAttempted = true;
+      }
+    }
+
+    _liveRecoveryAttempts++;
     _liveFormatFallbackPending = true;
     _liveHasStarted = false;
     _liveStallReported = false;
@@ -377,7 +385,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     _emitState();
     try {
       await _openItem(
-        current.copyWith(streamUrl: alternateUrl),
+        current.copyWith(streamUrl: targetUrl),
         resetLiveFallback: false,
       );
       return true;
@@ -495,11 +503,15 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       _liveFormatFallbackAttempted = false;
       _liveFormatFallbackPending = false;
       _liveStallReported = false;
+      _liveRecoveryAttempts = 0;
     }
     _activeStreamUrl = item.streamUrl;
     _userPaused = false;
     _error = null;
+    _isPlaying = false;
     _isBuffering = true;
+    _position = Duration.zero;
+    _duration = Duration.zero;
     _activeVideoDecoder = 'Verificando…';
     _decoderFrameDrops = 0;
     _isLiveItem = item.contentType == MediaContentType.live;
