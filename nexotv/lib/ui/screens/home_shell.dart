@@ -35,8 +35,6 @@ class HomeShell extends ConsumerStatefulWidget {
 
 class _HomeShellState extends ConsumerState<HomeShell> {
   int _tabIndex = 0;
-  final List<int> _tabHistory = [0];
-  DateTime? _lastBackPressAt;
   Timer? _statusDismissTimer;
   String? _lastScheduledStatus;
   int _heroIndex = 0;
@@ -70,6 +68,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           _tabIndex = _navItems[nextIndex].index;
           _selectedMovieDetail = null;
           _selectedSeriesDetail = null;
+          _sidebarOpen = true;
+        });
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _sidebarActiveFocusNode.requestFocus();
         });
       } else if (cmd == GamepadCommand.search) {
         _openSearch();
@@ -134,9 +136,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     String? initialSearch,
   }) {
     setState(() {
-      if (_tabIndex != nextTab) {
-        _tabHistory.add(nextTab);
-      }
       _tabIndex = nextTab;
       _heroIndex = 0;
       _selectedCategory = 'Todas';
@@ -181,27 +180,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       });
       return;
     }
-    // 1. Volta página por página pelo histórico de abas até chegar na Tela Inicial
-    if (_tabIndex != 0) {
-      setState(() {
-        if (_tabHistory.length > 1) {
-          _tabHistory.removeLast();
-          _tabIndex = _tabHistory.last;
-        } else {
-          _tabIndex = 0;
-        }
-        _initialCategoryGroup = null;
-        _sidebarOpen = true;
-      });
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) SpatialFocusHelper.focusSidebar(_sidebarActiveFocusNode, null);
-      });
-      WidgetsBinding.instance.ensureVisualUpdate();
-      return;
-    }
+    final sidebarHasFocus = _sidebarItemFocusNodes.values.any((node) => node.hasFocus);
 
-    // 2. Na Tela Inicial: se barra lateral estiver recolhida, abre primeiro
-    if (!_sidebarOpen) {
+    // On a TV with a persistent left rail, Back from content reveals the rail
+    // and restores focus to the active destination.
+    if (!_sidebarOpen || !sidebarHasFocus) {
       setState(() => _sidebarOpen = true);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) SpatialFocusHelper.focusSidebar(_sidebarActiveFocusNode, null);
@@ -210,25 +193,28 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       return;
     }
 
-    // 3. Na Tela Inicial: exige apertar Voltar 2 vezes seguidas para fechar o aplicativo!
-    final now = DateTime.now();
-    if (_lastBackPressAt != null && now.difference(_lastBackPressAt!).inMilliseconds < 2500) {
-      if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
-        exit(0);
-      } else {
-        SystemNavigator.pop();
-      }
+    // Back from an active top-level destination returns to the fixed Home root.
+    if (_tabIndex != 0) {
+      setState(() {
+        _tabIndex = 0;
+        _initialCategoryGroup = null;
+        _initialCategorySearch = null;
+        _selectedMovieDetail = null;
+        _selectedSeriesDetail = null;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) SpatialFocusHelper.focusSidebar(_sidebarActiveFocusNode, null);
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
       return;
     }
-    _lastBackPressAt = now;
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        duration: Duration(milliseconds: 2200),
-        behavior: SnackBarBehavior.floating,
-        content: Text('Pressione Voltar novamente para sair do Nexo TV'),
-      ),
-    );
+
+    // At the app root, Back exits directly; don't add an exit-confirmation loop.
+    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+      exit(0);
+    } else {
+      SystemNavigator.pop();
+    }
   }
 
   void _openPlayer(IptvItem item) {
@@ -240,7 +226,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   void _openItemSmart(IptvItem item) {
     if (item.contentType == MediaContentType.movie) {
       setState(() {
-        if (_tabIndex != 2) _tabHistory.add(2);
         _tabIndex = 2;
         _sidebarOpen = true;
         _initialCategoryGroup = null;
@@ -255,7 +240,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
   void _openSeries(SeriesShow show) {
     setState(() {
-      if (_tabIndex != 3) _tabHistory.add(3);
       _tabIndex = 3;
       _sidebarOpen = true;
       _initialCategoryGroup = null;
@@ -746,7 +730,13 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             k == LogicalKeyboardKey.arrowDown ||
             k == LogicalKeyboardKey.arrowLeft ||
             k == LogicalKeyboardKey.arrowRight) {
-          SpatialFocusHelper.moveFocusInDirection(k, context);
+          final moved = SpatialFocusHelper.moveFocusInDirection(k, context);
+          if (!moved &&
+              k == LogicalKeyboardKey.arrowLeft &&
+              _sidebarOpen &&
+              !_sidebarActiveFocusNode.hasFocus) {
+            _sidebarActiveFocusNode.requestFocus();
+          }
           // Consume even at the edge so Flutter's default traversal cannot
           // unexpectedly choose a different, non-spatial target afterward.
           return KeyEventResult.handled;
@@ -759,14 +749,15 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           children: [
             // Full-bleed main canvas (Apple TV+ style)
             Positioned.fill(
-              child: Focus(
-                focusNode: _contentPanelNode,
-                skipTraversal: true,
-                child: FocusTraversalGroup(
-                  child: AnimatedPadding(
-                  duration: const Duration(milliseconds: 240),
-                  curve: Curves.easeOutCubic,
-                  padding: EdgeInsets.only(left: _sidebarOpen && _tabIndex != 0 ? 180 : 0),
+              child: FocusScope(
+                child: Focus(
+                  focusNode: _contentPanelNode,
+                  skipTraversal: true,
+                  child: FocusTraversalGroup(
+                    child: AnimatedPadding(
+                      duration: const Duration(milliseconds: 240),
+                      curve: Curves.easeOutCubic,
+                      padding: EdgeInsets.only(left: _sidebarOpen && _tabIndex != 0 ? 180 : 0),
                   child: switch (_tabIndex) {
                   1 => _buildLiveTvView(_initialCategoryGroup),
                   5 => _buildLiveTvView('__replay__'),
@@ -847,7 +838,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   9 => _buildFavoritesView(appState),
                   10 => DvrLibraryScreen(onPlayRecording: _openPlayer),
                   _ => _buildAppleTvHomeView(appState),
-                },
+                    },
+                    ),
                   ),
                 ),
               ),
@@ -904,9 +896,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 top: 0,
                 bottom: 0,
                 left: 0,
-                child: AppleTvSidebar(
-                  items: _navItems,
-                  selectedIndex: _tabIndex,
+                child: FocusScope(
+                  child: AppleTvSidebar(
+                    items: _navItems,
+                    selectedIndex: _tabIndex,
                   itemFocusNodes: _sidebarItemFocusNodes,
                   onSelected: (i) => _navigateToTab(i),
                   activeUser: appState.activeUser,
@@ -932,6 +925,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                       anchorCenter: anchor,
                     );
                   },
+                  ),
                 ),
               ),
 

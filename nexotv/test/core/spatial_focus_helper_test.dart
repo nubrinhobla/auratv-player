@@ -110,4 +110,80 @@ void main() {
     expect(season.hasPrimaryFocus, isTrue);
     expect(episode.hasPrimaryFocus, isFalse);
   });
+
+  testWidgets('directional movement stays inside the nearest navigation scope', (
+    tester,
+  ) async {
+    final source = FocusNode(debugLabel: 'source');
+    final inScopeTarget = FocusNode(debugLabel: 'in-scope-target');
+    final closerOutsideTarget = FocusNode(debugLabel: 'closer-outside-target');
+    addTearDown(source.dispose);
+    addTearDown(inScopeTarget.dispose);
+    addTearDown(closerOutsideTarget.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 360,
+            height: 160,
+            child: Stack(
+              children: [
+                Positioned(
+                  left: 0,
+                  top: 40,
+                  child: FocusScope(
+                    child: SizedBox(
+                      width: 260,
+                      height: 60,
+                      child: Stack(
+                        children: [
+                          Positioned(
+                            left: 0,
+                            child: Focus(
+                              focusNode: source,
+                              child: const SizedBox(width: 40, height: 40),
+                            ),
+                          ),
+                          Positioned(
+                            left: 180,
+                            child: Focus(
+                              focusNode: inScopeTarget,
+                              child: const SizedBox(width: 40, height: 40),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 58,
+                  top: 40,
+                  child: Focus(
+                    focusNode: closerOutsideTarget,
+                    child: const SizedBox(width: 40, height: 40),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    source.requestFocus();
+    await tester.pump();
+    expect(
+      SpatialFocusHelper.moveFocusInDirection(
+        LogicalKeyboardKey.arrowRight,
+        tester.element(find.byType(Scaffold)),
+      ),
+      isTrue,
+    );
+    await tester.pump();
+
+    expect(inScopeTarget.hasPrimaryFocus, isTrue);
+    expect(closerOutsideTarget.hasPrimaryFocus, isFalse);
+  });
 }

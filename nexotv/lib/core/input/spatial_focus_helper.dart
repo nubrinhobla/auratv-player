@@ -24,6 +24,7 @@ class SpatialFocusHelper {
     LogicalKeyboardKey direction,
     BuildContext context,
   ) {
+    if (!context.mounted) return false;
     final current = FocusManager.instance.primaryFocus;
     if (current == null || current.context == null) return false;
 
@@ -39,9 +40,9 @@ class SpatialFocusHelper {
     return _scrollForNextLazyItem(current, direction, vector.$1 == 0);
   }
 
-  /// Find a screen-wide directional neighbor, deliberately ignoring nested
-  /// FocusTraversalGroup boundaries. Axis distance is the primary factor, so a
-  /// nearby item to the right wins over a farther item in another row/panel.
+  /// Find a directional neighbor in the active FocusScope. Axis distance is
+  /// primary, preserving row/column movement without escaping into unrelated
+  /// panels; screens connect zones explicitly at their edges.
   static FocusNode? _nearestCandidate(
     FocusNode current,
     int dx,
@@ -52,7 +53,8 @@ class SpatialFocusHelper {
     var bestAlignedGap = double.infinity;
     FocusNode? bestFallback;
     var bestFallbackDistance = double.infinity;
-    final focusableNodes = FocusManager.instance.rootScope.descendants
+    final scope = _nearestFocusScope(current);
+    final focusableNodes = (scope?.descendants ?? FocusManager.instance.rootScope.descendants)
         .where((node) => _isFocusableNode(node, current))
         .toList();
     final nodesWithFocusableDescendants = <FocusNode>{};
@@ -106,6 +108,15 @@ class SpatialFocusHelper {
     }
 
     return bestAligned ?? bestFallback;
+  }
+
+  static FocusScopeNode? _nearestFocusScope(FocusNode node) {
+    FocusNode? ancestor = node.parent;
+    while (ancestor != null) {
+      if (ancestor is FocusScopeNode) return ancestor;
+      ancestor = ancestor.parent;
+    }
+    return null;
   }
 
   static bool _isFocusableNode(FocusNode node, FocusNode current) {
