@@ -83,6 +83,7 @@ class IptvItem {
   });
 
   IptvItem copyWith({
+    String? streamUrl,
     String? synopsis,
     String? backdropUrl,
     String? logoUrl,
@@ -95,7 +96,7 @@ class IptvItem {
       IptvItem(
         id: id,
         title: title,
-        streamUrl: streamUrl,
+        streamUrl: streamUrl ?? this.streamUrl,
         groupTitle: groupTitle,
         contentType: contentType,
         logoUrl: logoUrl ?? this.logoUrl,
@@ -261,6 +262,9 @@ class StreamTelemetry {
   final AudioSpatialFormat spatialFormat;
   final bool passthroughActive;
   final int videoBitrateKbps;
+  /// Active libmpv hardware decoder (`no` means software decoding).
+  final String videoDecoder;
+  final int decoderFrameDrops;
 
   const StreamTelemetry({
     this.videoCodec = 'HEVC',
@@ -273,6 +277,8 @@ class StreamTelemetry {
     this.spatialFormat = AudioSpatialFormat.stereo,
     this.passthroughActive = false,
     this.videoBitrateKbps = 0,
+    this.videoDecoder = '—',
+    this.decoderFrameDrops = 0,
   });
 
   String get resolutionLabel {
@@ -331,7 +337,8 @@ class PlayerAudioVideoSettings {
   final int bufferDurationMs;
   final bool enableLiveTimeshift; // Gravação automática em buffer para pausar/voltar TV ao vivo
   final String autoUpdateInterval; // 'manual', 'daily', 'weekly', 'monthly'
-  final bool bigPictureMode; // Modo TV / Big Picture (tela cheia sem mouse)
+  final bool bigPictureMode; // Tela cheia, controle remoto prioritário e mouse utilizável
+  final String videoDownloadDirectory;
 
   const PlayerAudioVideoSettings({
     this.audioPassthrough = false,
@@ -344,6 +351,7 @@ class PlayerAudioVideoSettings {
     this.enableLiveTimeshift = true,
     this.autoUpdateInterval = 'manual',
     this.bigPictureMode = false,
+    this.videoDownloadDirectory = '',
   });
 
   PlayerAudioVideoSettings copyWith({
@@ -357,6 +365,7 @@ class PlayerAudioVideoSettings {
     bool? enableLiveTimeshift,
     String? autoUpdateInterval,
     bool? bigPictureMode,
+    String? videoDownloadDirectory,
   }) =>
       PlayerAudioVideoSettings(
         audioPassthrough: audioPassthrough ?? this.audioPassthrough,
@@ -372,6 +381,7 @@ class PlayerAudioVideoSettings {
         enableLiveTimeshift: enableLiveTimeshift ?? this.enableLiveTimeshift,
         autoUpdateInterval: autoUpdateInterval ?? this.autoUpdateInterval,
         bigPictureMode: bigPictureMode ?? this.bigPictureMode,
+        videoDownloadDirectory: videoDownloadDirectory ?? this.videoDownloadDirectory,
       );
 
   Map<String, dynamic> toJson() => {
@@ -385,6 +395,7 @@ class PlayerAudioVideoSettings {
         'enableLiveTimeshift': enableLiveTimeshift,
         'autoUpdateInterval': autoUpdateInterval,
         'bigPictureMode': bigPictureMode,
+        'videoDownloadDirectory': videoDownloadDirectory,
       };
 
   factory PlayerAudioVideoSettings.fromJson(Map<String, dynamic> json) =>
@@ -400,6 +411,7 @@ class PlayerAudioVideoSettings {
         enableLiveTimeshift: json['enableLiveTimeshift'] as bool? ?? true,
         autoUpdateInterval: json['autoUpdateInterval'] as String? ?? 'manual',
         bigPictureMode: json['bigPictureMode'] as bool? ?? false,
+        videoDownloadDirectory: json['videoDownloadDirectory'] as String? ?? '',
       );
 }
 

@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:file_picker/file_picker.dart';
 import '../../core/models/iptv_models.dart';
 import '../../core/storage/playlist_repository.dart';
 import '../../core/theme/apple_tv_theme.dart';
@@ -20,6 +21,7 @@ import 'live_tv_hub_screen.dart';
 import 'cinema_player_screen.dart';
 import 'movie_detail_screen.dart';
 import 'dvr_library_screen.dart';
+import 'video_downloads_screen.dart';
 import 'epg_timeline_screen.dart';
 import 'global_search_screen.dart';
 import 'multiview_screen.dart';
@@ -78,8 +80,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     SidebarNavItem('Séries', Icons.tv_rounded, 3),
     SidebarNavItem('Guia EPG', Icons.view_timeline_rounded, 4),
     SidebarNavItem('DVR', Icons.fiber_manual_record_outlined, 5),
-    SidebarNavItem('Multi-View', Icons.grid_view_rounded, 6),
-    SidebarNavItem('Ajustes', Icons.settings_outlined, 7),
+    SidebarNavItem('Downloads', Icons.download_for_offline_outlined, 6),
+    SidebarNavItem('Multi-View', Icons.grid_view_rounded, 7),
+    SidebarNavItem('Ajustes', Icons.settings_outlined, 8),
   ];
 
   @override
@@ -593,8 +596,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     ),
                   4 => EpgTimelineScreen(onPlayChannel: _openPlayer),
                   5 => DvrLibraryScreen(onPlayRecording: _openPlayer),
-                  6 => const MultiViewScreen(),
-                  7 => _buildAppleTvSettingsView(appState),
+                  6 => VideoDownloadsScreen(onPlayDownload: _openPlayer),
+                  7 => const MultiViewScreen(),
+                  8 => _buildAppleTvSettingsView(appState),
                   _ => _buildAppleTvHomeView(appState),
                 },
                   ),
@@ -753,7 +757,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     );
   }
 
+  bool _isOscar2025Group(String group) =>
+      group.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '').contains('oscar2025');
+
   bool _isReleaseLabel(String group, String title) {
+    if (_isOscar2025Group(group)) return false;
     final hay = '$group $title'.toLowerCase();
     return hay.contains('lançamento') ||
         hay.contains('lancamento') ||
@@ -763,13 +771,40 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         hay.contains('2025');
   }
 
+  String? _findReleaseGroupKey(Iterable<String> groupNames) {
+    final candidates = groupNames
+        .toSet()
+        .where((group) => _isReleaseLabel(group, ''))
+        .toList();
+    // If several existing playlist groups match the release heuristic, prefer
+    // an explicit releases label over a year-only group (e.g. Oscar 2025).
+    int priority(String group) {
+      final label = group.toLowerCase();
+      if (label.contains('lançamento') ||
+          label.contains('lancamento') ||
+          label.contains('novidade') ||
+          label.contains('estreia') ||
+          label.contains('releases')) {
+        return 0;
+      }
+      return 1;
+    }
+
+    candidates.sort((a, b) => priority(a).compareTo(priority(b)));
+    return candidates.firstOrNull;
+  }
+
   Widget _buildAppleTvHomeView(AppState appState) {
     final leftPad = _sidebarOpen ? 236.0 : 38.0;
 
     final allMovies = appState.visibleItems
-        .where((i) => i.contentType == MediaContentType.movie)
+        .where((i) =>
+            i.contentType == MediaContentType.movie &&
+            !_isOscar2025Group(i.groupTitle))
         .toList();
-    final allSeries = appState.visibleSeries;
+    final allSeries = appState.visibleSeries
+        .where((s) => !_isOscar2025Group(s.groupTitle))
+        .toList();
 
     // 1. Filtra Lançamentos de Filmes e Séries e ordena pelos MAIS NOVOS adicionados na lista IPTV!
     final releaseMovies = allMovies
@@ -788,15 +823,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       ..sort((a, b) => b.addedTimestamp.compareTo(a.addedTimestamp));
     final featuredSeries = releaseSeries.isNotEmpty ? releaseSeries : sortedAllSeries;
 
-    // Descobre o nome exato do grupo de Lançamentos na lista IPTV para abrir ao clicar no cabeçalho!
-    final movieReleasesGroupKey = allMovies
-        .where((m) => _isReleaseLabel(m.groupTitle, ''))
-        .map((m) => m.groupTitle)
-        .firstOrNull;
-    final seriesReleasesGroupKey = allSeries
-        .where((s) => _isReleaseLabel(s.groupTitle, ''))
-        .map((s) => s.groupTitle)
-        .firstOrNull;
+    // Os atalhos da Home apontam para grupos reais da playlist, não para uma
+    // categoria sintética de Lançamentos.
+    final movieReleasesGroupKey =
+        _findReleaseGroupKey(allMovies.map((movie) => movie.groupTitle));
+    final seriesReleasesGroupKey =
+        _findReleaseGroupKey(allSeries.map((series) => series.groupTitle));
 
     // 2. TOP 10 REAL: procura grupo de ranking/mais vistos na lista IPTV (ex: Top 10, Mais Assistidos, Em Alta);
     //    se não houver grupo dedicado, ranqueia pela maior nota (rating) + mais recentes!
@@ -1624,7 +1656,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 ),
               ),
               _AppleSettingSwitchRow(
-                title: 'Modo TV / Big Picture (Tela cheia, ignora mouse, 100% controle)',
+                title: 'Modo TV / Big Picture (tela cheia, controle prioritário e mouse disponível)',
                 value: ref.watch(consoleInputProvider).bigPictureMode,
                 onChanged: (v) async {
                   await ref.read(consoleInputProvider.notifier).setBigPictureMode(v);
@@ -1636,11 +1668,22 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 value: s.enableLiveTimeshift,
                 onChanged: (v) => notifier.updateAvSettings(s.copyWith(enableLiveTimeshift: v)),
               ),
-              _AppleSettingSwitchRow(
-                title: 'Decodificação por Hardware (GPU 4K/HDR)',
-                value: s.preferHardwareDecoding,
-                onChanged: (v) => notifier.updateAvSettings(s.copyWith(preferHardwareDecoding: v)),
-              ),
+              if (Platform.isWindows)
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  child: Text(
+                    'No Windows, a saída de vídeo usa a GPU e a decodificação D3D11 é automática, com fallback seguro para software quando necessário.',
+                    style: TextStyle(color: Color(0xB3FFFFFF), fontSize: 13),
+                  ),
+                )
+              else
+                _AppleSettingSwitchRow(
+                  title: 'Decodificação por Hardware (GPU 4K/HDR)',
+                  value: s.preferHardwareDecoding,
+                  onChanged: (v) => notifier.updateAvSettings(
+                    s.copyWith(preferHardwareDecoding: v),
+                  ),
+                ),
               _AppleSettingSwitchRow(
                 title: 'HDMI / SPDIF Audio Passthrough (Atmos / DTS-HD)',
                 value: s.audioPassthrough,
@@ -1655,6 +1698,30 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 title: 'Dolby Vision & HDR10+',
                 value: s.enableDolbyVision,
                 onChanged: (v) => notifier.updateAvSettings(s.copyWith(enableDolbyVision: v)),
+              ),
+              _AppleSettingRow(
+                title: 'Pasta para downloads de filmes e séries',
+                valueText: s.videoDownloadDirectory.isEmpty
+                    ? (Platform.isWindows ? 'Downloads do Windows (padrão)' : 'Pasta AuraTV (padrão)')
+                    : s.videoDownloadDirectory,
+                onTap: () async {
+                  try {
+                    final selected = await FilePicker.platform.getDirectoryPath(
+                      dialogTitle: 'Escolha a pasta para downloads do AuraTV',
+                    );
+                    if (selected != null && selected.trim().isNotEmpty && mounted) {
+                      await notifier.updateAvSettings(
+                        s.copyWith(videoDownloadDirectory: selected.trim()),
+                      );
+                    }
+                  } catch (error) {
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Não foi possível selecionar a pasta: $error')),
+                      );
+                    }
+                  }
+                },
               ),
               StorageAndBackupPanel(
                 onRestored: () => ref.invalidate(appStateProvider),
@@ -1872,10 +1939,16 @@ class _AppleSettingRow extends StatelessWidget {
                   ),
                 ),
               ),
-              Text(
-                valueText,
-                style: TextStyle(
-                  color: focused ? const Color(0x99111114) : const Color(0x99FFFFFF),
+              SizedBox(
+                width: 220,
+                child: Text(
+                  valueText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    color: focused ? const Color(0x99111114) : const Color(0x99FFFFFF),
+                  ),
                 ),
               ),
               const SizedBox(width: 6),

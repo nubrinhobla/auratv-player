@@ -9,9 +9,12 @@ import 'package:window_manager/window_manager.dart';
 import '../../core/dvr/dvr_models.dart';
 import '../../core/input/console_input_controller.dart';
 import '../../core/dvr/dvr_recording_service.dart';
+import '../../core/download/download_manager.dart';
+import '../../core/download/video_download_service.dart';
 import '../../core/iptv/epg_service.dart';
 import '../../core/models/iptv_models.dart';
 import '../../core/player/aura_player_engine.dart';
+import '../../core/player/windows_mpv_engine.dart';
 import '../../core/storage/playlist_repository.dart';
 import '../../core/theme/apple_tv_theme.dart';
 import '../widgets/tv_focusable.dart';
@@ -63,7 +66,6 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   String? _selectedZappingGroup;
 
   Timer? _hudTimer;
-  Timer? _progressSaveTimer;
   Timer? _resumeNoticeTimer;
   int? _pendingResumeMs;
   String? _resumeNotice;
@@ -95,6 +97,16 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     }
 
     _engine = AuraPlayerEngine.createForCurrentPlatform(appState.avSettings);
+    ref.listenManual<bool>(
+      consoleInputProvider.select((state) => state.bigPictureMode),
+      (_, isFullscreen) {
+        final engine = _engine;
+        if (engine is WindowsMpvEngine) {
+          unawaited(engine.setFullscreenPresentationMode(isFullscreen));
+        }
+      },
+      fireImmediately: true,
+    );
     _bootPlayer(appState.avSettings);
     _subs.add(ref.read(consoleInputProvider.notifier).commands.listen((cmd) {
       if (!mounted || _closing || _isModalOpen) return;
@@ -104,11 +116,15 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
           if (hasNext) _switchToIndex(_queueIndex - 1);
         case GamepadCommand.nextTab: // R1 / RB -> Próximo Canal ou Episódio
           if (hasNext) _switchToIndex(_queueIndex + 1);
-        case GamepadCommand.rewind: // L2 / LT -> Voltar 10s (VOD e Live Timeshift)
-          _engine.seekRelative(const Duration(seconds: -10));
+        case GamepadCommand.rewind: // L2 / LT -> 5 min no VOD; 10 s no timeshift ao vivo
+          _engine.seekRelative(_currentItem.contentType == MediaContentType.live
+              ? const Duration(seconds: -10)
+              : const Duration(minutes: -5));
           _bumpHud();
-        case GamepadCommand.fastForward: // R2 / RT -> Avançar 10s (VOD e Live Timeshift)
-          _engine.seekRelative(const Duration(seconds: 10));
+        case GamepadCommand.fastForward: // R2 / RT -> 5 min no VOD; 10 s no timeshift ao vivo
+          _engine.seekRelative(_currentItem.contentType == MediaContentType.live
+              ? const Duration(seconds: 10)
+              : const Duration(minutes: 5));
           _bumpHud();
         case GamepadCommand.options: // △ / Y -> Zapping / Grupos
           _toggleZapping();
@@ -127,11 +143,16 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     await _engine.initialize(settings);
     _subs.add(_engine.stateStream.listen((s) {
       if (!mounted) return;
+      final wasPlaying = _state.isPlaying;
       final statusChanged = s.isBuffering != _state.isBuffering ||
           s.isPlaying != _state.isPlaying ||
           s.errorMessage != _state.errorMessage ||
           s.duration != _state.duration;
       _state = s;
+      if (wasPlaying && !s.isPlaying && !_closing) {
+        // Save a durable checkpoint only after playback pauses.
+        _saveCurrentProgress();
+      }
       // Só reconstrói a UI quando o HUD está visível ou o estado de reprodução/buffer muda
       if (_showHud || _showTechHud || _showZappingDrawer || statusChanged) {
         setState(() {});
@@ -193,8 +214,6 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
           );
     }
     await _engine.open(_currentItem);
-    _progressSaveTimer =
-        Timer.periodic(const Duration(seconds: 15), (_) => _saveCurrentProgress());
     _showHudAndFocusPlay();
   }
 
@@ -246,6 +265,60 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     });
   }
 
+  Future<void> _queueCurrentDownload() async {
+    if (_currentItem.contentType == MediaContentType.live) return;
+    try {
+      final settings = ref.read(appStateProvider).avSettings;
+      final directory = await VideoDownloadService.resolveDirectory(settings.videoDownloadDirectory);
+      if (!mounted) return;
+      final existing = ref.read(downloadManagerProvider).downloads
+          .where((entry) => entry.item.id == _currentItem.id)
+          .firstOrNull;
+      if (existing?.status == DownloadStatus.completed) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Este vídeo já está disponível offline.')),
+          );
+        }
+        return;
+      }
+      await ref.read(downloadManagerProvider.notifier).enqueue(
+            _currentItem,
+            directory: directory.path,
+          );
+      if (mounted) _scheduleHudAutoHide();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Não foi possível iniciar o download: $error')),
+        );
+      }
+    }
+  }
+
+  Future<void> _resumeOrRetryDownload(ManagedDownload task) async {
+    final settings = ref.read(appStateProvider).avSettings;
+    final directory = await VideoDownloadService.resolveDirectory(settings.videoDownloadDirectory);
+    if (!mounted) return;
+    final manager = ref.read(downloadManagerProvider.notifier);
+    if (task.status == DownloadStatus.failed) {
+      await manager.retry(task.id, directory: directory.path);
+    } else {
+      manager.resume(task.id, directory: directory.path);
+    }
+    _scheduleHudAutoHide();
+  }
+
+  Future<void> _stopCurrentItemDownload() async {
+    final tasks = ref.read(downloadManagerProvider).downloads;
+    for (final task in tasks) {
+      if (task.item.id == _currentItem.id && task.status != DownloadStatus.completed) {
+        await ref.read(downloadManagerProvider.notifier).stop(task.id);
+        return;
+      }
+    }
+  }
+
   String _fmtMs(int ms) {
     final sec = ms ~/ 1000;
     final h = sec ~/ 3600;
@@ -270,7 +343,6 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     if (_closing) return;
     _closing = true;
     _saveCurrentProgress();
-    _progressSaveTimer?.cancel();
     _hudTimer?.cancel();
     _resumeNoticeTimer?.cancel();
     try {
@@ -321,6 +393,10 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   Future<void> _toggleFullscreen() async {
     if (!Platform.isWindows) return;
     _isFullscreen = !_isFullscreen;
+    final engine = _engine;
+    if (engine is WindowsMpvEngine) {
+      await engine.setFullscreenPresentationMode(_isFullscreen);
+    }
     await windowManager.setFullScreen(_isFullscreen);
     if (mounted) setState(() {});
   }
@@ -359,7 +435,6 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     _playerKeyFocusNode.dispose();
     _playPauseFocusNode.dispose();
     _saveCurrentProgress();
-    _progressSaveTimer?.cancel();
     _hudTimer?.cancel();
     for (final s in _subs) {
       s.cancel();
@@ -574,7 +649,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   /// Hierarquia inteligente de teclas do controle remoto (Claro tv+ / TiviMate / Apple TV+):
   /// - Quando o OSD está VISÍVEL: nunca rouba Setas nem OK dos botões/scrubber em foco!
   /// - Quando o OSD está OCULTO: OK abre OSD focado no Play/Pause; ▲/▼ trocam canal ao vivo;
-  ///   ◀ abre Zapping ao vivo (ou volta 10s no VOD); ▶ avança 10s no VOD.
+  ///   ◀ abre Zapping ao vivo (ou volta 5 min no VOD); ▶ avança 5 min no VOD.
   /// - Voltar/Esc: fecha Barra 2 do Zapping -> fecha Barra 1 -> oculta OSD -> sai do player.
   KeyEventResult _handlePlayerKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
@@ -693,13 +768,13 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
       return KeyEventResult.handled;
     }
     if (k == LogicalKeyboardKey.mediaRewind && !isLive) {
-      final t = _state.position - const Duration(seconds: 10);
+      final t = _state.position - const Duration(minutes: 5);
       _engine.seek(t.isNegative ? Duration.zero : t);
       _bumpHud();
       return KeyEventResult.handled;
     }
     if (k == LogicalKeyboardKey.mediaFastForward && !isLive) {
-      _engine.seek(_state.position + const Duration(seconds: 10));
+      _engine.seek(_state.position + const Duration(minutes: 5));
       _bumpHud();
       return KeyEventResult.handled;
     }
@@ -739,7 +814,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
         if (isLive) {
           _toggleZapping();
         } else {
-          final target = _state.position - const Duration(seconds: 10);
+          final target = _state.position - const Duration(minutes: 5);
           _engine.seek(target.isNegative ? Duration.zero : target);
           _showHudAndFocusPlay();
         }
@@ -747,7 +822,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
       }
       if (k == LogicalKeyboardKey.arrowRight) {
         if (!isLive) {
-          _engine.seek(_state.position + const Duration(seconds: 10));
+          _engine.seek(_state.position + const Duration(minutes: 5));
         }
         _showHudAndFocusPlay();
         return KeyEventResult.handled;
@@ -876,13 +951,17 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   /// - Barra 1: Abas (Canais | Filmes | Séries) + Lista de Grupos (OK ou ▶ abre Barra 2)
   /// - Barra 2: Conteúdos do grupo selecionado (◀ ou Voltar retorna para Barra 1)
   Widget _buildLeftDualZappingDrawer(BuildContext context) {
-    final appState = ref.watch(appStateProvider);
+    // This drawer is rebuilt when opened; subscribing to AppState here would
+    // rebuild the entire player for unrelated history/progress writes.
+    final appState = ref.read(appStateProvider);
     final epg = appState.epgByChannel;
+    final visibleSeries = appState.visibleSeries;
+    final visibleItems = appState.visibleItems;
     final now = DateTime.now();
 
     final grouped = <String, List<IptvItem>>{};
     if (_zappingType == MediaContentType.series) {
-      for (final show in appState.visibleSeries) {
+      for (final show in visibleSeries) {
         final eps = <IptvItem>[];
         for (final season in show.seasons) {
           for (final ep in season.episodes) {
@@ -893,12 +972,12 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
           grouped.putIfAbsent(show.groupTitle, () => []).addAll(eps);
         }
       }
-      for (final item in appState.visibleItems
+      for (final item in visibleItems
           .where((i) => i.contentType == MediaContentType.series)) {
         grouped.putIfAbsent(item.groupTitle, () => []).add(item);
       }
     } else {
-      for (final item in appState.visibleItems
+      for (final item in visibleItems
           .where((i) => i.contentType == _zappingType)) {
         grouped.putIfAbsent(item.groupTitle, () => []).add(item);
       }
@@ -1299,7 +1378,16 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     required bool hasNext,
     required bool isSeries,
   }) {
-    final epg = ref.watch(appStateProvider).epgByChannel;
+    final downloadState = ref.watch(downloadManagerProvider);
+    final ManagedDownload? currentDownload = downloadState.downloads
+        .where((entry) => entry.item.id == _currentItem.id)
+        .firstOrNull;
+
+    // Watch only EPG data: watch-progress is persisted every 15 s. Watching the full
+    // AppState here rebuilt the active video screen on each history write.
+    final epg = ref.watch(
+      appStateProvider.select((state) => state.epgByChannel),
+    );
     final now = DateTime.now();
     final progs = EpgService.programsForChannel(_currentItem, epg);
     final nowProg = EpgService.currentProgram(progs, now);
@@ -1561,6 +1649,10 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                           const SizedBox(height: 10),
                           _TechRow('Resolução', '$resDimensions (${_telemetry.resolutionLabel})'),
                           _TechRow('Codec de Vídeo', _telemetry.videoCodec),
+                          if (Platform.isWindows) ...[
+                            _TechRow('Decodificação', _telemetry.videoDecoder),
+                            _TechRow('Descartes no decoder', '${_telemetry.decoderFrameDrops}'),
+                          ],
                           _TechRow('Alcance Dinâmico', _telemetry.dynamicRangeLabel),
                           _TechRow(
                             'Áudio',
@@ -1763,7 +1855,10 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                     const SizedBox(height: 12),
 
                     // TIER 2: Linha de Timeshift ao Vivo (quando habilitada) + Barra EPG ou Scrubber VOD
-                    if (isLive && ref.watch(appStateProvider).avSettings.enableLiveTimeshift) ...[
+                    if (isLive &&
+                        ref.watch(appStateProvider.select(
+                          (state) => state.avSettings.enableLiveTimeshift,
+                        ))) ...[
                       FocusTraversalGroup(
                         child: TvTimeshiftBar(
                           bufferedSeconds: _state.timeshiftBufferSeconds,
@@ -1849,10 +1944,12 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                               const SizedBox(width: 6),
                             ],
                             _OsdActionButton(
-                              icon: Icons.replay_10_rounded,
-                              label: '-10s',
+                              icon: isLive ? Icons.replay_10_rounded : Icons.fast_rewind_rounded,
+                              label: isLive ? '-10s' : '-5m',
                               onActivate: () {
-                                _engine.seekRelative(const Duration(seconds: -10));
+                                _engine.seekRelative(isLive
+                                    ? const Duration(seconds: -10)
+                                    : const Duration(minutes: -5));
                                 _scheduleHudAutoHide();
                               },
                               onFocus: _scheduleHudAutoHide,
@@ -1874,10 +1971,12 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                             ),
                             const SizedBox(width: 8),
                             _OsdActionButton(
-                              icon: Icons.forward_10_rounded,
-                              label: '+10s',
+                              icon: isLive ? Icons.forward_10_rounded : Icons.fast_forward_rounded,
+                              label: isLive ? '+10s' : '+5m',
                               onActivate: () {
-                                _engine.seekRelative(const Duration(seconds: 10));
+                                _engine.seekRelative(isLive
+                                    ? const Duration(seconds: 10)
+                                    : const Duration(minutes: 5));
                                 _scheduleHudAutoHide();
                               },
                               onFocus: _scheduleHudAutoHide,
@@ -1938,6 +2037,57 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                                 },
                                 onFocus: _scheduleHudAutoHide,
                               ),
+                              const SizedBox(width: 8),
+                              _OsdActionButton(
+                                icon: switch (currentDownload?.status) {
+                                  DownloadStatus.downloading => Icons.pause_rounded,
+                                  DownloadStatus.paused => Icons.play_arrow_rounded,
+                                  DownloadStatus.queued => Icons.pause_rounded,
+                                  DownloadStatus.failed => Icons.refresh_rounded,
+                                  DownloadStatus.completed => Icons.check_circle_rounded,
+                                  null => Icons.download_rounded,
+                                  _ => Icons.download_rounded,
+                                },
+                                label: switch (currentDownload?.status) {
+                                  DownloadStatus.downloading => currentDownload!.progress > 0
+                                      ? 'Baixando ${(currentDownload.progress * 100).round()}%'
+                                      : 'Baixando…',
+                                  DownloadStatus.paused => 'Retomar',
+                                  DownloadStatus.queued => 'Na fila • Pausar',
+                                  DownloadStatus.failed => 'Tentar novamente',
+                                  DownloadStatus.completed => 'Baixado offline',
+                                  null => 'Baixar',
+                                  _ => 'Baixar',
+                                },
+                                onActivate: () {
+                                  final task = currentDownload;
+                                  if (task == null) {
+                                    _queueCurrentDownload();
+                                  } else if (task.status == DownloadStatus.downloading ||
+                                      task.status == DownloadStatus.queued) {
+                                    ref.read(downloadManagerProvider.notifier).pause(task.id);
+                                  } else if (task.status == DownloadStatus.paused ||
+                                      task.status == DownloadStatus.failed) {
+                                    _resumeOrRetryDownload(task);
+                                  } else {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('Este vídeo já está na biblioteca offline.')),
+                                    );
+                                  }
+                                },
+                                onFocus: _scheduleHudAutoHide,
+                              ),
+                              if (downloadState.downloads.any((task) =>
+                                  task.item.id == _currentItem.id &&
+                                  task.status != DownloadStatus.completed)) ...[
+                                const SizedBox(width: 8),
+                                _OsdActionButton(
+                                  icon: Icons.stop_circle_outlined,
+                                  label: 'Parar download',
+                                  onActivate: _stopCurrentItemDownload,
+                                  onFocus: _scheduleHudAutoHide,
+                                ),
+                              ],
                               const SizedBox(width: 8),
                             ],
                             if (isLive && _state.timeshiftBehindSeconds > 3) ...[
@@ -2053,7 +2203,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
                     Text(
                       isLive
                           ? 'Setas: navegar controles • OK: confirmar • C: Grupos • G: Áudio • L: Legendas • Voltar: ocultar/sair'
-                          : '▲ para barra de tempo (◀ -10s / ▶ +10s) • Setas: controles • G: Áudio • L: Legendas • Voltar: ocultar/sair',
+                          : '▲ para barra de tempo (◀ -5 min / ▶ +5 min) • Setas: controles • G: Áudio • L: Legendas • Voltar: ocultar/sair',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 11, color: Colors.white54),

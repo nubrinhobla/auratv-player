@@ -161,6 +161,7 @@ class ConsoleInputController extends StateNotifier<ConsoleInputState> {
   static const int _vkRight = 0x27;
   static const int _vkDown = 0x28;
   static const int _keyEventFKeyUp = 0x0002;
+  static const int _xInputThumbDeadzone = 10000;
 
   final _commandCtrl = StreamController<GamepadCommand>.broadcast();
   Stream<GamepadCommand> get commands => _commandCtrl.stream;
@@ -365,6 +366,19 @@ class ConsoleInputController extends StateNotifier<ConsoleInputState> {
         }
       }
     }
+
+    // Limpe o estado ao desconectar para que o próximo controle não herde botões pressionados.
+    _prevJoyButtons = 0;
+    _prevXButtons = 0;
+    _prevXLt = false;
+    _prevXRt = false;
+    _heldDir = null;
+    if (state.device != ActiveInputDevice.remote) {
+      state = state.copyWith(
+        device: ActiveInputDevice.remote,
+        deviceLabel: 'Controle Remoto',
+      );
+    }
   }
 
   void _emitDirectionWithRepeat(GamepadCommand? dir) {
@@ -498,13 +512,13 @@ class ConsoleInputController extends StateNotifier<ConsoleInputState> {
           }
 
           GamepadCommand? dir;
-          if ((btns & 0x0001) != 0 || gp.sThumbLY > 16000) {
+          if ((btns & 0x0001) != 0 || gp.sThumbLY > _xInputThumbDeadzone) {
             dir = GamepadCommand.up;
-          } else if ((btns & 0x0002) != 0 || gp.sThumbLY < -16000) {
+          } else if ((btns & 0x0002) != 0 || gp.sThumbLY < -_xInputThumbDeadzone) {
             dir = GamepadCommand.down;
-          } else if ((btns & 0x0004) != 0 || gp.sThumbLX < -16000) {
+          } else if ((btns & 0x0004) != 0 || gp.sThumbLX < -_xInputThumbDeadzone) {
             dir = GamepadCommand.left;
-          } else if ((btns & 0x0008) != 0 || gp.sThumbLX > 16000) {
+          } else if ((btns & 0x0008) != 0 || gp.sThumbLX > _xInputThumbDeadzone) {
             dir = GamepadCommand.right;
           }
           if (dir != null) {
@@ -518,23 +532,23 @@ class ConsoleInputController extends StateNotifier<ConsoleInputState> {
   }
 
   void setConsoleMode(ActiveInputDevice device, String label) {
-    if (state.device != device || !state.hideMouseCursor) {
+    final shouldHideCursor = !state.bigPictureMode;
+    if (state.device != device || state.hideMouseCursor != shouldHideCursor) {
       state = state.copyWith(
         device: device,
         deviceLabel: label,
-        hideMouseCursor: true,
+        hideMouseCursor: shouldHideCursor,
       );
     }
   }
 
   void notifyRemoteKeyPressed() {
-    if (!state.hideMouseCursor) {
+    if (!state.bigPictureMode && !state.hideMouseCursor) {
       state = state.copyWith(hideMouseCursor: true);
     }
   }
 
   void notifyMouseMoved() {
-    if (state.bigPictureMode) return;
     if (state.hideMouseCursor) {
       state = state.copyWith(hideMouseCursor: false);
     }
@@ -543,7 +557,7 @@ class ConsoleInputController extends StateNotifier<ConsoleInputState> {
   Future<void> setBigPictureMode(bool enabled) async {
     state = state.copyWith(
       bigPictureMode: enabled,
-      hideMouseCursor: enabled ? true : state.hideMouseCursor,
+      hideMouseCursor: enabled ? false : state.hideMouseCursor,
     );
     if (Platform.isWindows) {
       try {

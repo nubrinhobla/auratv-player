@@ -10,8 +10,8 @@ android {
         applicationId "com.auratv.kitkat"
         minSdk 19
         targetSdk 28
-        versionCode 1
-        versionName "3.0.0-KitKat"
+        versionCode 2
+        versionName "3.0.1-KitKat"
     }
 
     buildTypes {

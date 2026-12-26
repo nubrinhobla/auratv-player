@@ -23,6 +23,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.VideoView;
@@ -55,7 +56,9 @@ public class PlayerActivity extends Activity {
     private TextView clockView;
     private TextView posTimeView;
     private TextView durTimeView;
-    private ProgressBar progressBar;
+    private SeekBar progressBar;
+    private boolean isUserSeeking = false;
+    private long lastPeriodicPositionSaveMs = 0L;
 
     private Button btnPlayPause;
     private Button btnAspect;
@@ -65,6 +68,7 @@ public class PlayerActivity extends Activity {
     private ArrayList<String> urls;
     private ArrayList<String> titles;
     private ArrayList<String> seriesIds;
+    private ArrayList<String> contentTypes;
     private boolean startFromBeginning = false;
     private int currentIndex = 0;
     private boolean osdVisible = true;
@@ -92,7 +96,13 @@ public class PlayerActivity extends Activity {
             if (clockView != null) {
                 clockView.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date()));
             }
-            saveCurrentPosition();
+            long now = System.currentTimeMillis();
+            // On slower KitKat devices, avoid writing watch history every UI tick.
+            // Live streams only need their recent-channel timestamp when leaving/zapping.
+            if (!isCurrentLive() && now - lastPeriodicPositionSaveMs >= 15000L) {
+                lastPeriodicPositionSaveMs = now;
+                saveCurrentPosition();
+            }
             handler.postDelayed(this, 1500);
         }
     };
@@ -113,6 +123,7 @@ public class PlayerActivity extends Activity {
         urls = getIntent().getStringArrayListExtra("urls");
         titles = getIntent().getStringArrayListExtra("titles");
         seriesIds = getIntent().getStringArrayListExtra("seriesIds");
+        contentTypes = getIntent().getStringArrayListExtra("contentTypes");
         startFromBeginning = getIntent().getBooleanExtra("startFromBeginning", false);
         currentIndex = getIntent().getIntExtra("index", 0);
         if (urls == null || urls.isEmpty()) { finish(); return; }
@@ -204,8 +215,43 @@ public class PlayerActivity extends Activity {
         posTimeView.setTypeface(null, Typeface.BOLD);
         timeRow.addView(posTimeView);
 
-        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar = new SeekBar(this);
         progressBar.setMax(1000);
+        progressBar.setFocusable(true);
+        progressBar.setOnKeyListener(new View.OnKeyListener() {
+            @Override public boolean onKey(View view, int keyCode, KeyEvent event) {
+                if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    seekBy(-5 * 60 * 1000);
+                    return true;
+                }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    seekBy(5 * 60 * 1000);
+                    return true;
+                }
+                return false;
+            }
+        });
+        progressBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (fromUser && videoView != null) {
+                    int duration = getCurrentDurationMs();
+                    if (duration > 0) {
+                        posTimeView.setText(formatMs((int) ((duration * (long) progress) / 1000L)));
+                    }
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) { isUserSeeking = true; }
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                isUserSeeking = false;
+                int duration = getCurrentDurationMs();
+                if (duration > 0) {
+                    seekToMs((int) ((duration * (long) bar.getProgress()) / 1000L));
+                    updateProgressUi();
+                    scheduleHideOsd();
+                }
+            }
+        });
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, dp(8), 1f);
         plp.leftMargin = dp(12);
         plp.rightMargin = dp(12);
@@ -232,15 +278,15 @@ public class PlayerActivity extends Activity {
                 @Override public void onClick(View v) { playAt(currentIndex - 1); }
             }));
         }
-        btnRow.addView(makeOsdButton("⏪ -10s", new View.OnClickListener() {
-            @Override public void onClick(View v) { seekBy(-10000); }
+        btnRow.addView(makeOsdButton(isCurrentLive() ? "⏪ -10s" : "⏪ -5m", new View.OnClickListener() {
+            @Override public void onClick(View v) { seekBy(isCurrentLive() ? -10000 : -5 * 60 * 1000); }
         }));
         btnPlayPause = makeOsdButton("⏸ Pausar", new View.OnClickListener() {
             @Override public void onClick(View v) { togglePlayPause(); }
         });
         btnRow.addView(btnPlayPause);
-        btnRow.addView(makeOsdButton("⏩ +10s", new View.OnClickListener() {
-            @Override public void onClick(View v) { seekBy(10000); }
+        btnRow.addView(makeOsdButton(isCurrentLive() ? "⏩ +10s" : "⏩ +5m", new View.OnClickListener() {
+            @Override public void onClick(View v) { seekBy(isCurrentLive() ? 10000 : 5 * 60 * 1000); }
         }));
         if (urls.size() > 1) {
             btnRow.addView(makeOsdButton("⏭", new View.OnClickListener() {
@@ -325,6 +371,11 @@ public class PlayerActivity extends Activity {
         root.addView(zappingDrawer, zlp);
 
         setContentView(root);
+        btnPlayPause.post(new Runnable() {
+            @Override public void run() {
+                if (btnPlayPause != null && btnPlayPause.isShown()) btnPlayPause.requestFocus();
+            }
+        });
 
         videoView.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
             @Override public void onPrepared(MediaPlayer mp) {
@@ -527,7 +578,7 @@ public class PlayerActivity extends Activity {
     }
 
     private void togglePlayPause() {
-        if (videoView.isPlaying()) {
+        if (isCurrentPlaying()) {
             saveCurrentPosition();
             videoView.pause();
         } else {
@@ -539,16 +590,16 @@ public class PlayerActivity extends Activity {
 
     private void updatePlayPauseLabel() {
         if (btnPlayPause != null) {
-            btnPlayPause.setText(videoView.isPlaying() ? "⏸ Pausar" : "▶ Play");
+            btnPlayPause.setText(isCurrentPlaying() ? "⏸ Pausar" : "▶ Play");
         }
     }
 
     private void seekBy(int deltaMs) {
         try {
-            int dur = videoView.getDuration();
+            int dur = getCurrentDurationMs();
             if (dur > 0) {
-                int target = Math.max(0, Math.min(dur, videoView.getCurrentPosition() + deltaMs));
-                videoView.seekTo(target);
+                int target = Math.max(0, Math.min(dur, getCurrentPositionMs() + deltaMs));
+                seekToMs(target);
                 updateProgressUi();
             }
         } catch (Exception ignored) {}
@@ -563,10 +614,10 @@ public class PlayerActivity extends Activity {
     }
 
     private void updateProgressUi() {
-        if (videoView == null) return;
+        if (videoView == null || isUserSeeking) return;
         try {
-            int pos = videoView.getCurrentPosition();
-            int dur = videoView.getDuration();
+            int pos = getCurrentPositionMs();
+            int dur = getCurrentDurationMs();
             if (dur > 0) {
                 progressBar.setVisibility(View.VISIBLE);
                 progressBar.setProgress((int) ((pos * 1000L) / dur));
@@ -584,8 +635,8 @@ public class PlayerActivity extends Activity {
         if (videoView == null || urls == null || urls.isEmpty()) return;
         try {
             String key = currentItemId();
-            int pos = videoView.getCurrentPosition();
-            int dur = videoView.getDuration();
+            int pos = getCurrentPositionMs();
+            int dur = getCurrentDurationMs();
             SharedPreferences.Editor ed = historyPrefs.edit();
             long now = System.currentTimeMillis();
             if (dur > 15000 && pos >= 3000) {
@@ -623,6 +674,34 @@ public class PlayerActivity extends Activity {
         return String.format("%02d:%02d", m, s);
     }
 
+    private int getCurrentDurationMs() {
+        try { return videoView != null ? videoView.getDuration() : 0; }
+        catch (Exception ignored) { return 0; }
+    }
+
+    private int getCurrentPositionMs() {
+        try { return videoView != null ? videoView.getCurrentPosition() : 0; }
+        catch (Exception ignored) { return 0; }
+    }
+
+    private boolean isCurrentPlaying() {
+        try { return videoView != null && videoView.isPlaying(); }
+        catch (Exception ignored) { return false; }
+    }
+
+    private void seekToMs(int positionMs) {
+        if (videoView != null) videoView.seekTo(positionMs);
+    }
+
+    private boolean isCurrentLive() {
+        if (contentTypes != null && currentIndex >= 0 && currentIndex < contentTypes.size()) {
+            return "live".equalsIgnoreCase(contentTypes.get(currentIndex));
+        }
+        String url = urls != null && currentIndex >= 0 && currentIndex < urls.size()
+                ? urls.get(currentIndex) : "";
+        return url.toLowerCase(Locale.ROOT).contains("/live/");
+    }
+
     private void playAt(int idx) {
         if (urls.isEmpty()) return;
         saveCurrentPosition();
@@ -636,6 +715,8 @@ public class PlayerActivity extends Activity {
         String rawUrl = urls.get(currentIndex);
         String resolvedUrl = XtreamM3uLoader.resolveStreamUrlIfNeeded(rawUrl);
         Uri streamUri = Uri.parse(resolvedUrl);
+        // Keep the same KitKat MediaPlayer/Surface pipeline for live and VOD; the separate
+        // ExoPlayer-only live path was introduced with the reported live-playback regression.
         if (Build.VERSION.SDK_INT >= 21) {
             Map<String, String> headers = new HashMap<>();
             headers.put("User-Agent", "VLC/3.0.20 LibVLC/3.0.20");
@@ -666,7 +747,31 @@ public class PlayerActivity extends Activity {
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_A) {
+            if (event.getRepeatCount() > 0) return true;
+            if (!osdVisible && !zappingVisible) {
+                showOsd(true);
+                return true;
+            }
+            if (zappingVisible && zappingListView != null && zappingListView.hasFocus()) {
+                int position = zappingListView.getSelectedItemPosition();
+                if (position >= 0) {
+                    zappingListView.performItemClick(
+                            zappingListView.getSelectedView(), position,
+                            zappingListView.getSelectedItemId());
+                }
+                return true;
+            }
+            View focused = getCurrentFocus();
+            if (focused != null && focused.isShown() && focused.isClickable()) {
+                focused.performClick();
+                scheduleHideOsd();
+                return true;
+            }
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_BUTTON_B) {
+            if (keyCode == KeyEvent.KEYCODE_BUTTON_B && event.getRepeatCount() > 0) return true;
             if (zappingVisible) {
                 zappingVisible = false;
                 zappingDrawer.setVisibility(View.GONE);

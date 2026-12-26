@@ -7,7 +7,7 @@ import 'aura_player_engine.dart';
 
 /// Motor de reprodução Windows baseado em libmpv (media_kit).
 /// Mantém o renderizador nativo de textura do media_kit_video (sem sobrescrever `vo`)
-/// para garantir reprodução estável de HLS, MPEG-TS, DASH, MKV, MP4, 4K, HDR e áudio 5.1/7.1/Atmos.
+/// para reprodução de HLS, MPEG-TS, DASH, MKV, MP4, 4K, HDR e áudio 5.1/7.1/Atmos.
 class WindowsMpvEngine implements AuraPlayerEngine {
   late final Player _player;
   late final VideoController _videoController;
@@ -23,14 +23,18 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   bool _initialized = false;
   bool _disposed = false;
   Timer? _telemetryTimer;
+  Timer? _timeshiftTimer;
   double _liveFps = 0;
   int _liveBitrateKbps = 0;
+  String _activeVideoDecoder = '—';
+  int _decoderFrameDrops = 0;
   bool _isPlaying = false;
   bool _isBuffering = true;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   String? _error;
   bool _isLiveItem = false;
+  bool _fullscreenPresentationMode = false;
   DateTime? _liveOpenTime;
   int _timeshiftBufferSec = 0;
   int _timeshiftBehindSec = 0;
@@ -63,7 +67,11 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     _videoController = VideoController(
       _player,
       configuration: VideoControllerConfiguration(
-        enableHardwareAcceleration: settings.preferHardwareDecoding,
+        // On Windows, keep media_kit_video's GPU texture output enabled. Disabling
+        // this selects CPU pixel-buffer presentation, which can stall even when
+        // mpv reports zero decoder drops. Decoder hardware acceleration is set
+        // separately to auto-safe below, retaining software decode as a fallback.
+        enableHardwareAcceleration: true,
       ),
     );
 
@@ -75,7 +83,9 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     }
     await applySettings(settings);
     _bindListeners();
-    _telemetryTimer = Timer.periodic(const Duration(seconds: 3), (_) => _pollLiveMpvStats());
+    // Interroga as estatísticas nativas com baixa frequência para não competir com o decode.
+    _telemetryTimer = Timer.periodic(const Duration(seconds: 10), (_) => _pollLiveMpvStats());
+    _timeshiftTimer = Timer.periodic(const Duration(seconds: 1), (_) => _pollTimeshift());
   }
 
   Future<void> _safeSetMpvProperty(String key, String value) async {
@@ -85,16 +95,32 @@ class WindowsMpvEngine implements AuraPlayerEngine {
         await platform.setProperty(key, value);
       }
     } catch (_) {
-      // Nunca interrompe o boot do player se uma propriedade opcional não existir no build do mpv
+      // Ignora propriedades não aceitas pelo backend sem interromper a reprodução.
     }
   }
+
+  Future<void> setFullscreenPresentationMode(bool enabled) async {
+    _fullscreenPresentationMode = enabled;
+    final videoSync = enabled ? 'display-resample' : 'audio';
+    if (_initialized && !_disposed) {
+      await _safeSetMpvProperty('video-sync', videoSync);
+    }
+  }
+
+  String get _videoSyncMode =>
+      _fullscreenPresentationMode ? 'display-resample' : 'audio';
 
   @override
   Future<void> applySettings(PlayerAudioVideoSettings settings) async {
     _settings = settings;
 
-    // Decodificação por hardware segura (d3d11va/nvdec com fallback automático para software)
-    await _safeSetMpvProperty('hwdec', settings.preferHardwareDecoding ? 'auto-safe' : 'no');
+    // Always prefer D3D11 hardware decoding on Windows. `auto-safe` deliberately
+    // falls back to software decoding for unsupported codecs/drivers, while the
+    // GPU texture output remains enabled independently in VideoController.
+    await _safeSetMpvProperty('hwdec', 'auto-safe');
+    // Use display-aware pacing only in fullscreen, where refresh-cadence judder is
+    // more visible; retain the audio clock in ordinary windowed playback.
+    await _safeSetMpvProperty('video-sync', _videoSyncMode);
     await _safeSetMpvProperty('tone-mapping', 'bt.2446a');
     await _safeSetMpvProperty('hdr-compute-peak', 'no');
 
@@ -102,27 +128,57 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     // Só ativa passthrough SPDIF/HDMI quando o usuário ligar explicitamente nos Ajustes.
     if (settings.audioPassthrough) {
       await _safeSetMpvProperty('audio-spdif', 'ac3,eac3,dts,dts-hd,truehd');
+      // Deixe o mpv negociar o melhor layout suportado (stereo, 5.1, 7.1 etc.).
       await _safeSetMpvProperty('audio-channels', 'auto');
     } else {
       await _safeSetMpvProperty('audio-spdif', '');
       await _safeSetMpvProperty('audio-exclusive', 'no');
-      await _safeSetMpvProperty('audio-channels', 'auto-safe');
+      // Shared mode ainda permite PCM multicanal quando o dispositivo oferece suporte.
+      await _safeSetMpvProperty('audio-channels', 'auto');
     }
 
-    // Cache em RAM pura (sem escrita em disco para evitar micro-travadas) + Timeshift ao vivo
+    // Cache de reprodução VOD: mantém uma janela útil para absorver variações da rede,
+    // mas não reserva a janela de timeshift (30 min) para filmes e episódios.
     await _safeSetMpvProperty('cache', 'yes');
     await _safeSetMpvProperty('cache-on-disk', 'no');
-    if (settings.enableLiveTimeshift) {
-      await _safeSetMpvProperty('cache-secs', '1800');
-      await _safeSetMpvProperty('demuxer-max-bytes', '128MiB');
-      await _safeSetMpvProperty('demuxer-max-back-bytes', '64MiB');
-      await _safeSetMpvProperty('demuxer-seekable-cache', 'yes');
-      await _safeSetMpvProperty('force-seekable', 'yes');
-    } else {
-      await _safeSetMpvProperty('demuxer-max-bytes', '80MiB');
-      await _safeSetMpvProperty('demuxer-max-back-bytes', '32MiB');
-    }
+    await _safeSetMpvProperty('cache-secs', '90');
+    await _safeSetMpvProperty('demuxer-max-bytes', '192MiB');
+    await _safeSetMpvProperty('demuxer-max-back-bytes', '32MiB');
+    await _safeSetMpvProperty('demuxer-seekable-cache', 'yes');
+    await _safeSetMpvProperty('force-seekable', 'no');
     await _safeSetMpvProperty('network-timeout', '15');
+
+    await _configureCacheForCurrentItem();
+  }
+
+  Future<void> _configureCacheForCurrentItem() async {
+    final isLive = _isLiveItem;
+    final useLiveTimeshift = isLive && _settings.enableLiveTimeshift;
+    final vod = !isLive;
+    // VOD ganha cache maior e pausa controlada para reabastecer em vez de deixar
+    // o vídeo ficar irregular quando a origem entrega dados em rajadas.
+    await _safeSetMpvProperty(
+      'cache-secs',
+      useLiveTimeshift ? '1800' : (vod ? '180' : '90'),
+    );
+    await _safeSetMpvProperty(
+      'demuxer-max-bytes',
+      useLiveTimeshift ? '128MiB' : (vod ? '256MiB' : '192MiB'),
+    );
+    await _safeSetMpvProperty(
+      'demuxer-max-back-bytes',
+      useLiveTimeshift ? '64MiB' : '32MiB',
+    );
+    await _safeSetMpvProperty('demuxer-seekable-cache', 'yes');
+    // Preserve the current window/fullscreen presentation policy when the media
+    // item changes and its cache settings are reapplied.
+    await _safeSetMpvProperty('video-sync', _videoSyncMode);
+    await _safeSetMpvProperty('cache-pause', vod ? 'yes' : 'no');
+    await _safeSetMpvProperty('cache-pause-initial', vod ? 'yes' : 'no');
+    if (vod) await _safeSetMpvProperty('cache-pause-wait', '5');
+    // Forçar seekability é necessário para alguns streams ao vivo com timeshift,
+    // mas é evitado para canais lineares e VOD.
+    await _safeSetMpvProperty('force-seekable', useLiveTimeshift ? 'yes' : 'no');
   }
 
   void _bindListeners() {
@@ -138,7 +194,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     _subs.add(_player.stream.position.listen((v) {
       _position = v;
       final nowMs = DateTime.now().millisecondsSinceEpoch;
-      if (nowMs - _lastPositionEmitMs >= 500) {
+      if (nowMs - _lastPositionEmitMs >= 1000) {
         _lastPositionEmitMs = nowMs;
         _emitState();
       }
@@ -205,16 +261,19 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     ));
   }
 
-  Future<void> _pollLiveMpvStats() async {
-    if (_isLiveItem && _settings.enableLiveTimeshift && _liveOpenTime != null) {
-      _timeshiftBufferSec = DateTime.now().difference(_liveOpenTime!).inSeconds.clamp(0, 3600);
-      if (!_isPlaying) {
-        _timeshiftBehindSec = (_timeshiftBehindSec + 1).clamp(0, _timeshiftBufferSec);
-      } else {
-        _timeshiftBehindSec = _timeshiftBehindSec.clamp(0, _timeshiftBufferSec);
-      }
-      _emitState();
+  void _pollTimeshift() {
+    if (_disposed || !_initialized || !_isLiveItem ||
+        !_settings.enableLiveTimeshift || _liveOpenTime == null) return;
+    _timeshiftBufferSec = DateTime.now().difference(_liveOpenTime!).inSeconds.clamp(0, 3600);
+    if (!_isPlaying) {
+      _timeshiftBehindSec = (_timeshiftBehindSec + 1).clamp(0, _timeshiftBufferSec);
+    } else {
+      _timeshiftBehindSec = _timeshiftBehindSec.clamp(0, _timeshiftBufferSec);
     }
+    _emitState();
+  }
+
+  Future<void> _pollLiveMpvStats() async {
     if (_disposed || !_initialized) return;
     final platform = _player.platform;
     if (platform is! NativePlayer) return;
@@ -222,6 +281,19 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       final fpsRaw = await platform.getProperty('estimated-vf-fps');
       final fps = double.tryParse(fpsRaw) ?? 0;
       if (fps > 0) _liveFps = fps;
+    } catch (_) {}
+    // hwdec-current is authoritative: `no` means software decode; a value such as
+    // `d3d11va` means libmpv has an active hardware decoder for this stream.
+    try {
+      final decoder = await platform.getProperty('hwdec-current');
+      if (decoder.isNotEmpty) {
+        _activeVideoDecoder = decoder == 'no' ? 'Software (CPU)' : 'GPU ($decoder)';
+      }
+    } catch (_) {}
+    try {
+      final dropsRaw = await platform.getProperty('decoder-frame-drop-count');
+      final drops = int.tryParse(dropsRaw);
+      if (drops != null) _decoderFrameDrops = drops;
     } catch (_) {}
     try {
       final brRaw = await platform.getProperty('video-bitrate');
@@ -276,6 +348,8 @@ class WindowsMpvEngine implements AuraPlayerEngine {
       audioChannels: channels,
       spatialFormat: spatial,
       passthroughActive: _settings.audioPassthrough,
+      videoDecoder: _activeVideoDecoder,
+      decoderFrameDrops: _decoderFrameDrops,
     ));
   }
 
@@ -284,6 +358,8 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     if (_disposed) return;
     _error = null;
     _isBuffering = true;
+    _activeVideoDecoder = 'Verificando…';
+    _decoderFrameDrops = 0;
     _isLiveItem = item.contentType == MediaContentType.live;
     _liveOpenTime = _isLiveItem ? DateTime.now() : null;
     _timeshiftBufferSec = 0;
@@ -300,6 +376,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     }
 
     try {
+      await _configureCacheForCurrentItem();
       await _player.open(
         Media(item.streamUrl, httpHeaders: headers),
         play: true,
@@ -318,13 +395,19 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   }
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() async {
+    await _player.play();
+  }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() async {
+    await _player.pause();
+  }
 
   @override
-  Future<void> seek(Duration position) => _player.seek(position);
+  Future<void> seek(Duration position) async {
+    await _player.seek(position);
+  }
 
   @override
   Future<void> seekRelative(Duration delta) async {
@@ -359,7 +442,10 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   Future<void> setVolume(double volume) => _player.setVolume(volume.clamp(0.0, 100.0));
 
   @override
-  Future<void> setPlaybackSpeed(double speed) => _player.setRate(speed.clamp(0.5, 2.0));
+  Future<void> setPlaybackSpeed(double speed) async {
+    final clamped = speed.clamp(0.5, 2.0).toDouble();
+    await _player.setRate(clamped);
+  }
 
   @override
   Future<void> selectAudioTrack(String trackId) async {
@@ -409,6 +495,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     if (_disposed) return;
     _disposed = true;
     _telemetryTimer?.cancel();
+    _timeshiftTimer?.cancel();
     if (_initialized) {
       try {
         await _player.setVolume(0.0);

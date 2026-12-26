@@ -241,7 +241,11 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
     _focusFirstGridItem(waitForRebuild: changed);
   }
 
+  bool _isOscar2025Group(String name) =>
+      name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '').contains('oscar2025');
+
   bool _isReleasesGroup(String name) {
+    if (_isOscar2025Group(name)) return false;
     final l = name.toLowerCase();
     return l.contains('lançamento') ||
         l.contains('lancamento') ||
@@ -319,9 +323,11 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
       ..sort((a, b) => hist[b.id]!.updatedAt.compareTo(hist[a.id]!.updatedAt));
     final recentItems = allItems.where((i) => hist.containsKey(i.id)).toList()
       ..sort((a, b) => hist[b.id]!.updatedAt.compareTo(hist[a.id]!.updatedAt));
-
     final orderedGroupNames = _orderPlaylistGroups(
-      allItems.map((i) => i.groupTitle).toList(),
+      allItems
+          .map((i) => i.groupTitle)
+          .where((group) => !_isOscar2025Group(group))
+          .toList(),
     );
 
     final countsByGroup = <String, int>{};
@@ -519,7 +525,10 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
       });
 
     final orderedGroupNames = _orderPlaylistGroups(
-      allSeries.map((s) => s.groupTitle).toList(),
+      allSeries
+          .map((s) => s.groupTitle)
+          .where((group) => !_isOscar2025Group(group))
+          .toList(),
     );
 
     final countsByGroup = <String, int>{};

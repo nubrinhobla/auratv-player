@@ -1,0 +1,280 @@
+name: Build Nexo TV
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'nexotv/**'
+      - '.github/workflows/build-nexotv.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test_flutter:
+    name: Flutter analysis and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2.23.0
+        with:
+          channel: stable
+          flutter-version: '3.32.8'
+      - name: Resolve dependencies
+        working-directory: nexotv
+        run: |
+          if ! flutter pub get > "$RUNNER_TEMP/nexo-pub-get.log" 2>&1; then
+            cat "$RUNNER_TEMP/nexo-pub-get.log"
+            detail="$(tail -n 18 "$RUNNER_TEMP/nexo-pub-get.log" | tr '\n' ' ' | sed 's/%/%25/g; s/::/%3A%3A/g')"
+            echo "::error title=Flutter pub get failed::$detail"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/nexo-pub-get.log"
+      - name: Analyze Dart sources
+        working-directory: nexotv
+        run: |
+          if ! flutter analyze --no-fatal-infos --no-fatal-warnings > "$RUNNER_TEMP/nexo-analyze.log" 2>&1; then
+            cat "$RUNNER_TEMP/nexo-analyze.log"
+            detail="$(tail -n 100 "$RUNNER_TEMP/nexo-analyze.log" | tr '\n' ' ' | sed 's/%/%25/g; s/::/%3A%3A/g')"
+            echo "::error title=Flutter analyze failed::$detail"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/nexo-analyze.log"
+      - name: Run Flutter tests
+        working-directory: nexotv
+        run: |
+          if ! flutter test test/core > "$RUNNER_TEMP/nexo-tests.log" 2>&1; then
+            cat "$RUNNER_TEMP/nexo-tests.log"
+            detail="$(tail -n 24 "$RUNNER_TEMP/nexo-tests.log" | tr '\n' ' ' | sed 's/%/%25/g; s/::/%3A%3A/g')"
+            echo "::error title=Flutter tests failed::$detail"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/nexo-tests.log"
+
+  build_android_tv14:
+    name: Android TV 14 split-ABI APKs
+    needs: test_flutter
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2.23.0
+        with:
+          channel: stable
+          flutter-version: '3.32.8'
+      - name: Bootstrap Android host
+        working-directory: nexotv
+        run: |
+          mkdir -p "$RUNNER_TEMP/nexo_android"
+          cp android/app/src/main/AndroidManifest.xml "$RUNNER_TEMP/nexo_android/"
+          cp -R android/app/src/main/kotlin "$RUNNER_TEMP/nexo_android/kotlin"
+          mkdir -p "$RUNNER_TEMP/nexo_android/launcher"
+          cp -R android/app/src/main/res/mipmap-* "$RUNNER_TEMP/nexo_android/launcher/"
+          cp -R android/app/src/main/res/drawable-nodpi "$RUNNER_TEMP/nexo_android/launcher/"
+          cp android/app/src/main/res/values/colors.xml "$RUNNER_TEMP/nexo_android/launcher/colors.xml"
+          flutter create --platforms=android --org com.nexotv --project-name nexotv_player .
+          cp "$RUNNER_TEMP/nexo_android/AndroidManifest.xml" android/app/src/main/AndroidManifest.xml
+          rm -rf android/app/src/main/kotlin
+          cp -R "$RUNNER_TEMP/nexo_android/kotlin" android/app/src/main/kotlin
+          cp -R "$RUNNER_TEMP/nexo_android/launcher/mipmap-"* android/app/src/main/res/
+          cp -R "$RUNNER_TEMP/nexo_android/launcher/drawable-nodpi" android/app/src/main/res/
+          cp "$RUNNER_TEMP/nexo_android/launcher/colors.xml" android/app/src/main/res/values/colors.xml
+          cat > android/app/build.gradle.kts <<'GRADLE'
+          plugins {
+              id("com.android.application")
+              id("kotlin-android")
+              id("dev.flutter.flutter-gradle-plugin")
+          }
+
+          android {
+              namespace = "com.nexotv.player"
+              compileSdk = 36
+              ndkVersion = flutter.ndkVersion
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+
+              defaultConfig {
+                  applicationId = "com.nexotv.player"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = flutter.versionCode
+                  versionName = flutter.versionName
+              }
+              packaging { jniLibs { useLegacyPackaging = true } }
+              buildTypes {
+                  release {
+                      signingConfig = signingConfigs.getByName("debug")
+                      isMinifyEnabled = false
+                      isShrinkResources = false
+                  }
+              }
+          }
+
+          flutter { source = "../.." }
+
+          dependencies {
+              val media3Version = "1.5.1"
+              implementation("androidx.media3:media3-exoplayer:$media3Version")
+              implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
+              implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
+              implementation("androidx.media3:media3-exoplayer-rtsp:$media3Version")
+              implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
+              implementation("androidx.media3:media3-ui:$media3Version")
+              implementation("androidx.media3:media3-common:$media3Version")
+          }
+          GRADLE
+      - name: Resolve Android dependencies
+        working-directory: nexotv
+        run: |
+          if ! flutter pub get > "$RUNNER_TEMP/nexo-android-pub.log" 2>&1; then
+            cat "$RUNNER_TEMP/nexo-android-pub.log"
+            detail="$(tail -n 18 "$RUNNER_TEMP/nexo-android-pub.log" | tr '\n' ' ' | sed 's/%/%25/g; s/::/%3A%3A/g')"
+            echo "::error title=Android pub get failed::$detail"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/nexo-android-pub.log"
+      - name: Build and verify split-ABI APKs
+        working-directory: nexotv
+        run: |
+          if ! flutter build apk --release --split-per-abi --target-platform android-x64,android-arm64,android-arm > "$RUNNER_TEMP/nexo-android-build.log" 2>&1; then
+            cat "$RUNNER_TEMP/nexo-android-build.log"
+            detail="$(tail -n 100 "$RUNNER_TEMP/nexo-android-build.log" | tr '\n' ' ' | sed 's/%/%25/g; s/::/%3A%3A/g')"
+            echo "::error title=Android split-ABI build failed::$detail"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/nexo-android-build.log"
+          mkdir -p "$RUNNER_TEMP/nexo_apks"
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$RUNNER_TEMP/nexo_apks/NexoTV-AndroidTV14-x86_64.apk"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$RUNNER_TEMP/nexo_apks/NexoTV-AndroidTV14-arm64-v8a.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "$RUNNER_TEMP/nexo_apks/NexoTV-AndroidTV14-armeabi-v7a.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NexoTV-AndroidTV14-APKs
+          path: ${{ runner.temp }}/nexo_apks/*.apk
+
+  build_poco_x6:
+    name: Android phone (POCO X6 5G, arm64)
+    needs: test_flutter
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2.23.0
+        with:
+          channel: stable
+          flutter-version: '3.32.8'
+      - name: Bootstrap Android host and retain Nexo plugins
+        working-directory: nexotv
+        run: |
+          mkdir -p "$RUNNER_TEMP/nexo_phone_android"
+          cp android/app/src/main/AndroidManifest.xml "$RUNNER_TEMP/nexo_phone_android/"
+          cp -R android/app/src/main/kotlin "$RUNNER_TEMP/nexo_phone_android/kotlin"
+          mkdir -p "$RUNNER_TEMP/nexo_phone_android/launcher"
+          cp -R android/app/src/main/res/mipmap-* "$RUNNER_TEMP/nexo_phone_android/launcher/"
+          cp -R android/app/src/main/res/drawable-nodpi "$RUNNER_TEMP/nexo_phone_android/launcher/"
+          cp android/app/src/main/res/values/colors.xml "$RUNNER_TEMP/nexo_phone_android/launcher/colors.xml"
+          flutter create --platforms=android --org com.nexotv --project-name nexotv_player .
+          cp "$RUNNER_TEMP/nexo_phone_android/AndroidManifest.xml" android/app/src/main/AndroidManifest.xml
+          rm -rf android/app/src/main/kotlin
+          cp -R "$RUNNER_TEMP/nexo_phone_android/kotlin" android/app/src/main/kotlin
+          cp -R "$RUNNER_TEMP/nexo_phone_android/launcher/mipmap-"* android/app/src/main/res/
+          cp -R "$RUNNER_TEMP/nexo_phone_android/launcher/drawable-nodpi" android/app/src/main/res/
+          cp "$RUNNER_TEMP/nexo_phone_android/launcher/colors.xml" android/app/src/main/res/values/colors.xml
+      - name: Build arm64 APK for POCO X6 5G
+        working-directory: nexotv
+        run: |
+          if ! flutter pub get > "$RUNNER_TEMP/nexo-phone-pub.log" 2>&1; then
+            cat "$RUNNER_TEMP/nexo-phone-pub.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/nexo-phone-pub.log"
+          if ! flutter build apk --release --target-platform android-arm64 > "$RUNNER_TEMP/nexo-phone-build.log" 2>&1; then
+            cat "$RUNNER_TEMP/nexo-phone-build.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/nexo-phone-build.log"
+          mkdir -p "$RUNNER_TEMP/nexo_phone_apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/nexo_phone_apk/NexoTV-POCO-X6-5G-arm64.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NexoTV-POCO-X6-5G
+          path: ${{ runner.temp }}/nexo_phone_apk/*.apk
+
+  build_windows:
+    name: Windows x64 release
+    needs: test_flutter
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Flutter setup prerequisites
+        shell: pwsh
+        run: |
+          choco install jq unzip --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: subosito/flutter-action@v2.23.0
+        with:
+          channel: stable
+          flutter-version: '3.32.8'
+      - name: Build Windows release
+        shell: pwsh
+        working-directory: nexotv
+        run: |
+          flutter config --enable-windows-desktop
+          flutter create --platforms=windows --org com.nexotv --project-name nexotv_player .
+          flutter pub get
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $buildLog = "$env:RUNNER_TEMP/nexo-windows-build.log"
+          flutter build windows --release *> $buildLog
+          $buildExitCode = $LASTEXITCODE
+          Get-Content $buildLog
+          if ($buildExitCode -ne 0) {
+            $detail = (Get-Content $buildLog | Select-Object -Last 100) -join ' '
+            $detail = $detail.Replace('%', '%25').Replace('::', '%3A%3A')
+            Write-Host "::error title=Windows release build failed::$detail"
+            exit $buildExitCode
+          }
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "$env:RUNNER_TEMP/NexoTV-Windows-x64.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NexoTV-Windows-x64
+          path: ${{ runner.temp }}/NexoTV-Windows-x64.zip
+
+  build_kitkat:
+    name: Android KitKat 4.4 APK
+    needs: test_flutter
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '7.6.4'
+      - name: Build KitKat release APK
+        working-directory: nexotv/auratv_kitkat
+        run: |
+          if ! gradle assembleRelease --no-daemon > "$RUNNER_TEMP/nexo-kitkat.log" 2>&1; then
+            cat "$RUNNER_TEMP/nexo-kitkat.log"
+            detail="$(tail -n 24 "$RUNNER_TEMP/nexo-kitkat.log" | tr '\n' ' ' | sed 's/%/%25/g; s/::/%3A%3A/g')"
+            echo "::error title=KitKat release build failed::$detail"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/nexo-kitkat.log"
+          mkdir -p "$RUNNER_TEMP/nexo_kitkat"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/nexo_kitkat/NexoTV-KitKat4.4.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NexoTV-KitKat4.4
+          path: ${{ runner.temp }}/nexo_kitkat/*.apk

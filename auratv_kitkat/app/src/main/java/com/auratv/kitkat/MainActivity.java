@@ -51,6 +51,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
     private static final String PREFS = "auratv_kitkat_prefs";
@@ -65,6 +67,7 @@ public class MainActivity extends Activity {
 
     private List<IptvModel> allItems = new ArrayList<>();
     private final List<GroupEntry> currentGroups = new ArrayList<>();
+    private final GroupAdapter groupAdapter = new GroupAdapter();
     private List<IptvModel> currentItems = new ArrayList<>();
     private String activeTab = "home"; // home, live, movie, series
     private int heroIndex = 0;
@@ -78,6 +81,8 @@ public class MainActivity extends Activity {
     private ListView groupListView;
     private ListView liveListView;
     private GridView posterGridView;
+    private LiveListAdapter liveAdapter;
+    private PosterGridAdapter posterAdapter;
     private TextView headerTitle;
     private TextView headerSub;
     private TextView clockView;
@@ -93,12 +98,42 @@ public class MainActivity extends Activity {
     private SharedPreferences histPrefs;
     private final Set<String> favoriteIds = new HashSet<>();
     private final Handler clockHandler = new Handler();
+    private final ExecutorService catalogWorker = Executors.newSingleThreadExecutor();
+    private volatile int groupsRequestId = 0;
+    private volatile int contentRequestId = 0;
+    private volatile int homeRequestId = 0;
+    private HomeShelfData cachedHomeData;
 
     private static class GroupEntry {
         final String key;
         final String label;
         final int count;
         GroupEntry(String k, String l, int c) { key = k; label = l; count = c; }
+    }
+
+    private static class HomeShelfData {
+        final List<IptvModel> movies;
+        final List<IptvModel> series;
+        final List<IptvModel> continueMovies;
+        final List<IptvModel> continueSeries;
+        final List<IptvModel> recentLive;
+        final List<IptvModel> releaseMovies;
+        final List<IptvModel> releaseSeries;
+        final List<IptvModel> heroPool;
+
+        HomeShelfData(List<IptvModel> movies, List<IptvModel> series,
+                List<IptvModel> continueMovies, List<IptvModel> continueSeries,
+                List<IptvModel> recentLive, List<IptvModel> releaseMovies,
+                List<IptvModel> releaseSeries, List<IptvModel> heroPool) {
+            this.movies = movies;
+            this.series = series;
+            this.continueMovies = continueMovies;
+            this.continueSeries = continueSeries;
+            this.recentLive = recentLive;
+            this.releaseMovies = releaseMovies;
+            this.releaseSeries = releaseSeries;
+            this.heroPool = heroPool;
+        }
     }
 
     private final Runnable clockTick = new Runnable() {
@@ -304,6 +339,9 @@ public class MainActivity extends Activity {
         root.addView(homeScroll, hlpRoot);
 
         setContentView(root);
+        navHome.post(new Runnable() {
+            @Override public void run() { navHome.requestFocus(); }
+        });
         clockTick.run();
 
         groupListView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
@@ -367,6 +405,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (!allItems.isEmpty() && !showingEpisodes) {
+            cachedHomeData = null; // histórico pode ter mudado durante a reprodução.
             refreshGroups();
         }
     }
@@ -596,6 +635,7 @@ public class MainActivity extends Activity {
                     @Override public void run() {
                         if (cached != null && !cached.isEmpty()) {
                             allItems = cached;
+                            cachedHomeData = null;
                             refreshGroups();
                         } else {
                             loadSavedPlaylist(false);
@@ -631,6 +671,7 @@ public class MainActivity extends Activity {
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
                             allItems = loaded;
+                            cachedHomeData = null;
                             refreshGroups();
                             Toast.makeText(MainActivity.this,
                                     "Lista carregada (" + loaded.size() + " itens)",
@@ -732,118 +773,176 @@ public class MainActivity extends Activity {
 
     private void refreshGroups() {
         updateNavHighlight();
+        contentRequestId++;
         if ("home".equals(activeTab)) {
+            groupsRequestId++;
             buildAppleTvHomeView();
             return;
         }
-        List<IptvModel> tabItems = new ArrayList<>();
-        Map<String, Integer> counts = new HashMap<>();
-        LinkedHashSet<String> groupOrder = new LinkedHashSet<>();
-        int favCount = 0, contCount = 0, histCount = 0, relCount = 0;
 
-        for (IptvModel m : allItems) {
-            if (!activeTab.equals(m.type)) continue;
-            tabItems.add(m);
-            groupOrder.add(m.group);
-            Integer c = counts.get(m.group);
-            counts.put(m.group, c == null ? 1 : c + 1);
-            if (favoriteIds.contains(m.id)) favCount++;
-            if (isResumableFor(m)) contCount++;
-            if (historyTsFor(m) > 0) histCount++;
-            if (isReleaseItem(m)) relCount++;
-        }
+        homeRequestId++;
+        groupListView.setEnabled(false);
+        final int requestId = ++groupsRequestId;
+        final String tabSnapshot = activeTab;
+        final List<IptvModel> itemsSnapshot = new ArrayList<>(allItems);
+        final Set<String> favoritesSnapshot = new HashSet<>(favoriteIds);
+        catalogWorker.execute(new Runnable() {
+            @Override public void run() {
+                if (requestId != groupsRequestId) return;
+                List<IptvModel> tabItems = new ArrayList<>();
+                Map<String, Integer> counts = new HashMap<>();
+                LinkedHashSet<String> groupOrder = new LinkedHashSet<>();
+                int favCount = 0, contCount = 0, histCount = 0, relCount = 0;
 
-        currentGroups.clear();
-        currentGroups.add(new GroupEntry(K_FAV, "♥  Favoritos", favCount));
-        if ("live".equals(activeTab)) {
-            currentGroups.add(new GroupEntry(K_CONTINUE, "▶  Canais Recentes", Math.min(histCount, 15)));
-            currentGroups.add(new GroupEntry(K_HISTORY, "📜  Histórico de Canais", histCount));
-            currentGroups.add(new GroupEntry(K_ALL, "📺  Todos os Canais", tabItems.size()));
-        } else if ("movie".equals(activeTab)) {
-            currentGroups.add(new GroupEntry(K_CONTINUE, "▶  Continue Assistindo", contCount));
-            currentGroups.add(new GroupEntry(K_HISTORY, "📜  Histórico de Filmes", histCount));
-            currentGroups.add(new GroupEntry(K_RELEASES, "✨  Lançamentos", relCount));
-            currentGroups.add(new GroupEntry(K_ALL, "🎬  Todos os Filmes", tabItems.size()));
-        } else {
-            currentGroups.add(new GroupEntry(K_CONTINUE, "▶  Continue Assistindo", contCount));
-            currentGroups.add(new GroupEntry(K_HISTORY, "📜  Histórico de Séries", histCount));
-            currentGroups.add(new GroupEntry(K_RECENT_ADDED, "🆕  Adicionadas Recentes", Math.min(tabItems.size(), 150)));
-            currentGroups.add(new GroupEntry(K_RELEASES, "✨  Lançamentos", relCount));
-            currentGroups.add(new GroupEntry(K_ALL, "🎞  Todas as Séries", tabItems.size()));
-        }
+                for (int i = 0; i < itemsSnapshot.size(); i++) {
+                    if ((i & 255) == 0 && requestId != groupsRequestId) return;
+                    IptvModel m = itemsSnapshot.get(i);
+                    if (!tabSnapshot.equals(m.type)) continue;
+                    tabItems.add(m);
+                    groupOrder.add(m.group);
+                    Integer count = counts.get(m.group);
+                    counts.put(m.group, count == null ? 1 : count + 1);
+                    if (favoritesSnapshot.contains(m.id)) favCount++;
+                    if (isResumableFor(m)) contCount++;
+                    if (historyTsFor(m) > 0) histCount++;
+                    if (isReleaseItem(m)) relCount++;
+                }
 
-        for (String g : groupOrder) {
-            Integer c = counts.get(g);
-            currentGroups.add(new GroupEntry(g, g, c == null ? 0 : c));
-        }
+                final List<GroupEntry> result = new ArrayList<>();
+                result.add(new GroupEntry(K_FAV, "♥  Favoritos", favCount));
+                if ("live".equals(tabSnapshot)) {
+                    result.add(new GroupEntry(K_CONTINUE, "▶  Canais Recentes", Math.min(histCount, 15)));
+                    result.add(new GroupEntry(K_HISTORY, "📜  Histórico de Canais", histCount));
+                    result.add(new GroupEntry(K_ALL, "📺  Todos os Canais", tabItems.size()));
+                } else if ("movie".equals(tabSnapshot)) {
+                    result.add(new GroupEntry(K_CONTINUE, "▶  Continue Assistindo", contCount));
+                    result.add(new GroupEntry(K_HISTORY, "📜  Histórico de Filmes", histCount));
+                    result.add(new GroupEntry(K_RELEASES, "✨  Lançamentos", relCount));
+                    result.add(new GroupEntry(K_ALL, "🎬  Todos os Filmes", tabItems.size()));
+                } else {
+                    result.add(new GroupEntry(K_CONTINUE, "▶  Continue Assistindo", contCount));
+                    result.add(new GroupEntry(K_HISTORY, "📜  Histórico de Séries", histCount));
+                    result.add(new GroupEntry(K_RECENT_ADDED, "🆕  Adicionadas Recentes", Math.min(tabItems.size(), 150)));
+                    result.add(new GroupEntry(K_RELEASES, "✨  Lançamentos", relCount));
+                    result.add(new GroupEntry(K_ALL, "🎞  Todas as Séries", tabItems.size()));
+                }
+                for (String group : groupOrder) {
+                    Integer count = counts.get(group);
+                    result.add(new GroupEntry(group, group, count == null ? 0 : count));
+                }
 
-        groupListView.setAdapter(new GroupAdapter());
-        refreshContent();
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (isFinishing() || requestId != groupsRequestId ||
+                                !tabSnapshot.equals(activeTab) || "home".equals(activeTab)) return;
+                        currentGroups.clear();
+                        currentGroups.addAll(result);
+                        groupListView.setEnabled(true);
+                        if (groupListView.getAdapter() != groupAdapter) {
+                            groupListView.setAdapter(groupAdapter);
+                        } else {
+                            groupAdapter.notifyDataSetChanged();
+                        }
+                        refreshContent();
+                    }
+                });
+            }
+        });
     }
 
     private void refreshContent() {
-        List<IptvModel> filtered = new ArrayList<>();
-        String q = searchQuery.toLowerCase(Locale.ROOT);
-        for (IptvModel m : allItems) {
-            if (!activeTab.equals(m.type)) continue;
-            boolean match;
-            if (K_FAV.equals(activeGroupKey)) match = favoriteIds.contains(m.id);
-            else if (K_CONTINUE.equals(activeGroupKey)) match = "live".equals(activeTab) ? historyTsFor(m) > 0 : isResumableFor(m);
-            else if (K_HISTORY.equals(activeGroupKey)) match = historyTsFor(m) > 0;
-            else if (K_RELEASES.equals(activeGroupKey)) match = isReleaseItem(m);
-            else if (K_RECENT_ADDED.equals(activeGroupKey) || K_ALL.equals(activeGroupKey)) match = true;
-            else match = activeGroupKey.equals(m.group);
+        final int requestId = ++contentRequestId;
+        final String tabSnapshot = activeTab;
+        final String groupSnapshot = activeGroupKey;
+        final String querySnapshot = searchQuery == null ? "" : searchQuery.toLowerCase(Locale.ROOT);
+        final int sortSnapshot = sortMode;
+        final List<IptvModel> itemsSnapshot = new ArrayList<>(allItems);
+        final List<GroupEntry> groupsSnapshot = new ArrayList<>(currentGroups);
+        final Set<String> favoritesSnapshot = new HashSet<>(favoriteIds);
 
-            if (!match) continue;
-            if (!q.isEmpty() && !m.title.toLowerCase(Locale.ROOT).contains(q) && !m.group.toLowerCase(Locale.ROOT).contains(q)) {
-                continue;
-            }
-            filtered.add(m);
-        }
+        catalogWorker.execute(new Runnable() {
+            @Override public void run() {
+                if (requestId != contentRequestId) return;
+                List<IptvModel> filtered = new ArrayList<>();
+                for (int i = 0; i < itemsSnapshot.size(); i++) {
+                    if ((i & 255) == 0 && requestId != contentRequestId) return;
+                    IptvModel m = itemsSnapshot.get(i);
+                    if (!tabSnapshot.equals(m.type)) continue;
+                    boolean match;
+                    if (K_FAV.equals(groupSnapshot)) match = favoritesSnapshot.contains(m.id);
+                    else if (K_CONTINUE.equals(groupSnapshot)) {
+                        match = "live".equals(tabSnapshot) ? historyTsFor(m) > 0 : isResumableFor(m);
+                    } else if (K_HISTORY.equals(groupSnapshot)) match = historyTsFor(m) > 0;
+                    else if (K_RELEASES.equals(groupSnapshot)) match = isReleaseItem(m);
+                    else if (K_RECENT_ADDED.equals(groupSnapshot) || K_ALL.equals(groupSnapshot)) match = true;
+                    else match = groupSnapshot.equals(m.group);
 
-        if (K_CONTINUE.equals(activeGroupKey) || K_HISTORY.equals(activeGroupKey)) {
-            Collections.sort(filtered, new Comparator<IptvModel>() {
-                @Override public int compare(IptvModel a, IptvModel b) {
-                    return Long.compare(historyTsFor(b), historyTsFor(a));
+                    if (!match) continue;
+                    if (!querySnapshot.isEmpty() &&
+                            !m.title.toLowerCase(Locale.ROOT).contains(querySnapshot) &&
+                            !m.group.toLowerCase(Locale.ROOT).contains(querySnapshot)) continue;
+                    filtered.add(m);
                 }
-            });
-            if ("live".equals(activeTab) && K_CONTINUE.equals(activeGroupKey) && filtered.size() > 15) {
-                filtered = new ArrayList<>(filtered.subList(0, 15));
-            }
-        } else if (!"live".equals(activeTab)) {
-            Collections.sort(filtered, new Comparator<IptvModel>() {
-                @Override public int compare(IptvModel a, IptvModel b) {
-                    if (sortMode == 1) return Long.compare(a.added, b.added);
-                    if (sortMode == 2) return a.title.compareToIgnoreCase(b.title);
-                    if (sortMode == 3) return b.title.compareToIgnoreCase(a.title);
-                    return Long.compare(b.added, a.added);
+
+                if (K_CONTINUE.equals(groupSnapshot) || K_HISTORY.equals(groupSnapshot)) {
+                    Collections.sort(filtered, new Comparator<IptvModel>() {
+                        @Override public int compare(IptvModel a, IptvModel b) {
+                            return Long.compare(historyTsFor(b), historyTsFor(a));
+                        }
+                    });
+                    if ("live".equals(tabSnapshot) && K_CONTINUE.equals(groupSnapshot) && filtered.size() > 15) {
+                        filtered = new ArrayList<>(filtered.subList(0, 15));
+                    }
+                } else if (!"live".equals(tabSnapshot)) {
+                    Collections.sort(filtered, new Comparator<IptvModel>() {
+                        @Override public int compare(IptvModel a, IptvModel b) {
+                            if (sortSnapshot == 1) return Long.compare(a.added, b.added);
+                            if (sortSnapshot == 2) return a.title.compareToIgnoreCase(b.title);
+                            if (sortSnapshot == 3) return b.title.compareToIgnoreCase(a.title);
+                            return Long.compare(b.added, a.added);
+                        }
+                    });
+                    if (K_RECENT_ADDED.equals(groupSnapshot) && filtered.size() > 150) {
+                        filtered = new ArrayList<>(filtered.subList(0, 150));
+                    }
                 }
-            });
-            if (K_RECENT_ADDED.equals(activeGroupKey) && filtered.size() > 150) {
-                filtered = new ArrayList<>(filtered.subList(0, 150));
+
+                final List<IptvModel> result = filtered;
+                String label = "Todos";
+                for (GroupEntry ge : groupsSnapshot) {
+                    if (ge.key.equals(groupSnapshot)) { label = ge.label; break; }
+                }
+                final String activeLabel = label;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (isFinishing() || requestId != contentRequestId || showingEpisodes ||
+                                !tabSnapshot.equals(activeTab) || !groupSnapshot.equals(activeGroupKey) ||
+                                sortSnapshot != sortMode || !querySnapshot.equals(
+                                        searchQuery == null ? "" : searchQuery.toLowerCase(Locale.ROOT))) return;
+                        currentItems = result;
+                        headerTitle.setText(activeLabel);
+                        headerSub.setText(result.size() + " item(ns) • Segure OK para favoritar");
+                        if ("live".equals(tabSnapshot)) {
+                            posterGridView.setVisibility(View.GONE);
+                            liveListView.setVisibility(View.VISIBLE);
+                            if (liveAdapter == null) liveAdapter = new LiveListAdapter(currentItems);
+                            else liveAdapter.setItems(currentItems);
+                            if (liveListView.getAdapter() != liveAdapter) liveListView.setAdapter(liveAdapter);
+                        } else {
+                            liveListView.setVisibility(View.GONE);
+                            posterGridView.setVisibility(View.VISIBLE);
+                            if (posterAdapter == null) posterAdapter = new PosterGridAdapter(currentItems);
+                            else posterAdapter.setItems(currentItems);
+                            if (posterGridView.getAdapter() != posterAdapter) posterGridView.setAdapter(posterAdapter);
+                        }
+                    }
+                });
             }
-        }
-
-        currentItems = filtered;
-        String activeLabel = "Todos";
-        for (GroupEntry ge : currentGroups) {
-            if (ge.key.equals(activeGroupKey)) { activeLabel = ge.label; break; }
-        }
-        headerTitle.setText(activeLabel);
-        headerSub.setText(filtered.size() + " item(ns) • Segure OK para favoritar");
-
-        if ("live".equals(activeTab)) {
-            posterGridView.setVisibility(View.GONE);
-            liveListView.setVisibility(View.VISIBLE);
-            liveListView.setAdapter(new LiveListAdapter(currentItems));
-        } else {
-            liveListView.setVisibility(View.GONE);
-            posterGridView.setVisibility(View.VISIBLE);
-            posterGridView.setAdapter(new PosterGridAdapter(currentItems));
-        }
+        });
     }
 
     private void loadEpisodes(final IptvModel seriesItem) {
+        final int requestId = ++contentRequestId;
         final String url = prefs.getString("url", "");
         final String user = prefs.getString("user", "");
         final String pass = prefs.getString("pass", "");
@@ -859,6 +958,7 @@ public class MainActivity extends Activity {
                             url, user, pass, seriesItem.seriesId, seriesItem.title);
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
+                            if (isFinishing() || requestId != contentRequestId || activeSeriesShow != seriesItem) return;
                             showingEpisodes = true;
                             currentItems = eps;
                             headerTitle.setText(seriesItem.title);
@@ -885,25 +985,48 @@ public class MainActivity extends Activity {
         ArrayList<String> urls = new ArrayList<>();
         ArrayList<String> titles = new ArrayList<>();
         ArrayList<String> sids = new ArrayList<>();
+        ArrayList<String> types = new ArrayList<>();
         for (IptvModel m : currentItems) {
             ids.add(m.id);
             urls.add(m.url);
             titles.add(m.title);
             sids.add(m.seriesId);
+            types.add(m.type);
         }
         Intent it = new Intent(this, PlayerActivity.class);
         it.putStringArrayListExtra("ids", ids);
         it.putStringArrayListExtra("urls", urls);
         it.putStringArrayListExtra("titles", titles);
         it.putStringArrayListExtra("seriesIds", sids);
+        it.putStringArrayListExtra("contentTypes", types);
         it.putExtra("index", index);
         it.putExtra("startFromBeginning", startFromBeginning);
         startActivity(it);
     }
 
+    private boolean activateFocusedItem(AdapterView<?> adapter) {
+        if (adapter == null || !adapter.hasFocus()) return false;
+        int position = adapter.getSelectedItemPosition();
+        if (position < 0 || position >= adapter.getCount()) return false;
+        return adapter.performItemClick(adapter.getSelectedView(), position, adapter.getSelectedItemId());
+    }
+
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_A) {
+            if (event.getRepeatCount() > 0) return true;
+            if (activateFocusedItem(groupListView) ||
+                    activateFocusedItem(liveListView) ||
+                    activateFocusedItem(posterGridView)) return true;
+            View focused = getCurrentFocus();
+            if (focused != null && focused.isShown() && focused.isClickable()) {
+                focused.performClick();
+                return true;
+            }
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_BUTTON_B) {
+            if (keyCode == KeyEvent.KEYCODE_BUTTON_B && event.getRepeatCount() > 0) return true;
             if (showingEpisodes) {
                 showingEpisodes = false;
                 activeSeriesShow = null;
@@ -935,14 +1058,24 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         clockHandler.removeCallbacks(clockTick);
+        groupsRequestId++;
+        contentRequestId++;
+        homeRequestId++;
+        catalogWorker.shutdownNow();
         super.onDestroy();
     }
 
     // --- TELA INÍCIO ESTILO APPLE TV+ (HERO + PRATELEIRAS POR CATEGORIA) ---
 
     private void buildAppleTvHomeView() {
-        homeContainer.removeAllViews();
-        if (allItems.isEmpty()) {
+        final int requestId = ++homeRequestId;
+        if (cachedHomeData != null) {
+            renderAppleTvHomeView(cachedHomeData);
+            return;
+        }
+        final List<IptvModel> snapshot = new ArrayList<>(allItems);
+        if (snapshot.isEmpty()) {
+            homeContainer.removeAllViews();
             TextView empty = new TextView(this);
             empty.setText("Nenhuma lista IPTV carregada.\nAbra 'Listas IPTV' no menu lateral para adicionar sua lista.");
             empty.setTextColor(Color.parseColor("#B3E5E9F2"));
@@ -951,65 +1084,97 @@ public class MainActivity extends Activity {
             homeContainer.addView(empty);
             return;
         }
+        catalogWorker.execute(new Runnable() {
+            @Override public void run() {
+                final HomeShelfData data = prepareHomeShelfData(snapshot, requestId);
+                if (data == null) return;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (isFinishing() || requestId != homeRequestId || !"home".equals(activeTab)) return;
+                        cachedHomeData = data;
+                        renderAppleTvHomeView(data);
+                    }
+                });
+            }
+        });
+    }
 
-        List<IptvModel> liveList = new ArrayList<>();
+    private HomeShelfData prepareHomeShelfData(List<IptvModel> items, int requestId) {
         List<IptvModel> movies = new ArrayList<>();
         List<IptvModel> series = new ArrayList<>();
-        List<IptvModel> contMovies = new ArrayList<>();
-        List<IptvModel> contSeries = new ArrayList<>();
+        List<IptvModel> continueMovies = new ArrayList<>();
+        List<IptvModel> continueSeries = new ArrayList<>();
         List<IptvModel> recentLive = new ArrayList<>();
+        final Map<IptvModel, Long> historyTimes = new HashMap<>();
 
-        for (IptvModel m : allItems) {
-            if ("live".equals(m.type)) {
-                liveList.add(m);
-                if (historyTsFor(m) > 0) recentLive.add(m);
-            } else if ("movie".equals(m.type)) {
-                movies.add(m);
-                if (isResumableFor(m)) contMovies.add(m);
-            } else if ("series".equals(m.type)) {
-                series.add(m);
-                if (isResumableFor(m)) contSeries.add(m);
+        for (int i = 0; i < items.size(); i++) {
+            if ((i & 255) == 0 && requestId != homeRequestId) return null;
+            IptvModel item = items.get(i);
+            long historyTime = historyTsFor(item);
+            historyTimes.put(item, historyTime);
+            if ("live".equals(item.type)) {
+                if (historyTime > 0) recentLive.add(item);
+            } else if ("movie".equals(item.type)) {
+                movies.add(item);
+                if (isResumableFor(item)) continueMovies.add(item);
+            } else if ("series".equals(item.type)) {
+                series.add(item);
+                if (isResumableFor(item)) continueSeries.add(item);
             }
         }
 
-        Comparator<IptvModel> byHistDesc = new Comparator<IptvModel>() {
+        Comparator<IptvModel> byHistory = new Comparator<IptvModel>() {
             @Override public int compare(IptvModel a, IptvModel b) {
-                return Long.compare(historyTsFor(b), historyTsFor(a));
+                Long aTime = historyTimes.get(a);
+                Long bTime = historyTimes.get(b);
+                return Long.compare(bTime == null ? 0L : bTime, aTime == null ? 0L : aTime);
             }
         };
-        Comparator<IptvModel> byAddedDesc = new Comparator<IptvModel>() {
+        Comparator<IptvModel> byAdded = new Comparator<IptvModel>() {
             @Override public int compare(IptvModel a, IptvModel b) {
                 return Long.compare(b.added, a.added);
             }
         };
-        Collections.sort(contMovies, byHistDesc);
-        Collections.sort(contSeries, byHistDesc);
-        Collections.sort(recentLive, byHistDesc);
-        Collections.sort(movies, byAddedDesc);
-        Collections.sort(series, byAddedDesc);
+        Collections.sort(continueMovies, byHistory);
+        Collections.sort(continueSeries, byHistory);
+        Collections.sort(recentLive, byHistory);
+        Collections.sort(movies, byAdded);
+        Collections.sort(series, byAdded);
 
-        List<IptvModel> relMovies = new ArrayList<>();
-        for (IptvModel m : movies) {
-            if (isReleaseItem(m)) relMovies.add(m);
-            if (relMovies.size() >= 18) break;
+        List<IptvModel> releaseMovies = new ArrayList<>();
+        for (IptvModel movie : movies) {
+            if (isReleaseItem(movie)) releaseMovies.add(movie);
+            if (releaseMovies.size() >= 18) break;
         }
-        if (relMovies.isEmpty() && !movies.isEmpty()) {
-            relMovies = movies.subList(0, Math.min(18, movies.size()));
+        if (releaseMovies.isEmpty() && !movies.isEmpty()) {
+            releaseMovies.addAll(movies.subList(0, Math.min(18, movies.size())));
         }
+        List<IptvModel> releaseSeries = new ArrayList<>();
+        for (IptvModel show : series) {
+            if (isReleaseItem(show)) releaseSeries.add(show);
+            if (releaseSeries.size() >= 18) break;
+        }
+        if (releaseSeries.isEmpty() && !series.isEmpty()) {
+            releaseSeries.addAll(series.subList(0, Math.min(18, series.size())));
+        }
+        List<IptvModel> heroPool = new ArrayList<>();
+        for (int i = 0; i < Math.min(6, releaseMovies.size()); i++) heroPool.add(releaseMovies.get(i));
+        for (int i = 0; i < Math.min(4, releaseSeries.size()); i++) heroPool.add(releaseSeries.get(i));
+        return new HomeShelfData(movies, series, continueMovies, continueSeries,
+                recentLive, releaseMovies, releaseSeries, heroPool);
+    }
 
-        List<IptvModel> relSeries = new ArrayList<>();
-        for (IptvModel s : series) {
-            if (isReleaseItem(s)) relSeries.add(s);
-            if (relSeries.size() >= 18) break;
-        }
-        if (relSeries.isEmpty() && !series.isEmpty()) {
-            relSeries = series.subList(0, Math.min(18, series.size()));
-        }
-
+    private void renderAppleTvHomeView(final HomeShelfData data) {
+        homeContainer.removeAllViews();
+        final List<IptvModel> movies = data.movies;
+        final List<IptvModel> series = data.series;
+        final List<IptvModel> contMovies = data.continueMovies;
+        final List<IptvModel> contSeries = data.continueSeries;
+        final List<IptvModel> recentLive = data.recentLive;
+        final List<IptvModel> relMovies = data.releaseMovies;
+        final List<IptvModel> relSeries = data.releaseSeries;
+        final List<IptvModel> heroPool = data.heroPool;
         // 1. HERO BANNER CINEMATOGRÁFICO
-        final List<IptvModel> heroPool = new ArrayList<>();
-        for (int i = 0; i < Math.min(6, relMovies.size()); i++) heroPool.add(relMovies.get(i));
-        for (int i = 0; i < Math.min(4, relSeries.size()); i++) heroPool.add(relSeries.get(i));
         if (!heroPool.isEmpty()) {
             final IptvModel hero = heroPool.get(Math.abs(heroIndex) % heroPool.size());
             FrameLayout heroBox = new FrameLayout(this);
@@ -1330,6 +1495,7 @@ public class MainActivity extends Activity {
                                     Toast.LENGTH_SHORT).show();
                         } else if (which == 1) {
                             histPrefs.edit().clear().apply();
+                            cachedHomeData = null;
                             Toast.makeText(MainActivity.this, "Histórico limpo!", Toast.LENGTH_SHORT).show();
                             refreshGroups();
                         } else if (which == 2) {
@@ -1350,81 +1516,103 @@ public class MainActivity extends Activity {
         @Override public long getItemId(int pos) { return pos; }
         @Override public View getView(int pos, View cv, ViewGroup parent) {
             GroupEntry ge = currentGroups.get(pos);
-            LinearLayout row = new LinearLayout(MainActivity.this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(10), dp(9), dp(10), dp(9));
-            row.setBackgroundResource(R.drawable.tv_item_selector);
+            TextView tv;
+            TextView cnt;
+            LinearLayout row;
+            if (cv == null) {
+                row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(10), dp(9), dp(10), dp(9));
+                row.setBackgroundResource(R.drawable.tv_item_selector);
+                tv = new TextView(MainActivity.this);
+                tv.setTextSize(13);
+                tv.setSingleLine(true);
+                tv.setEllipsize(TextUtils.TruncateAt.END);
+                row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                cnt = new TextView(MainActivity.this);
+                cnt.setTextColor(Color.parseColor("#88E5E9F2"));
+                cnt.setTextSize(11);
+                cnt.setPadding(dp(6), 0, 0, 0);
+                row.addView(cnt);
+                row.setTag(new TextView[]{tv, cnt});
+            } else {
+                row = (LinearLayout) cv;
+                TextView[] fields = (TextView[]) row.getTag();
+                tv = fields[0];
+                cnt = fields[1];
+            }
             boolean active = ge.key.equals(activeGroupKey);
             row.setSelected(active);
-
-            TextView tv = new TextView(MainActivity.this);
             tv.setText(ge.label);
             tv.setTextColor(active ? Color.parseColor("#FF5AC8FA") : Color.WHITE);
-            tv.setTextSize(13);
             tv.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
-            tv.setSingleLine(true);
-            tv.setEllipsize(TextUtils.TruncateAt.END);
-            row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            TextView cnt = new TextView(MainActivity.this);
             cnt.setText(String.valueOf(ge.count));
-            cnt.setTextColor(Color.parseColor("#88E5E9F2"));
-            cnt.setTextSize(11);
-            cnt.setPadding(dp(6), 0, 0, 0);
-            row.addView(cnt);
             return row;
         }
     }
 
     private class LiveListAdapter extends BaseAdapter {
-        private final List<IptvModel> data;
+        private List<IptvModel> data;
         LiveListAdapter(List<IptvModel> d) { data = d; }
+        void setItems(List<IptvModel> next) { data = next; notifyDataSetChanged(); }
         @Override public int getCount() { return data.size(); }
         @Override public Object getItem(int pos) { return data.get(pos); }
         @Override public long getItemId(int pos) { return pos; }
         @Override public View getView(int pos, View cv, ViewGroup parent) {
             IptvModel m = data.get(pos);
-            LinearLayout card = new LinearLayout(MainActivity.this);
-            card.setOrientation(LinearLayout.HORIZONTAL);
-            card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setBackgroundResource(R.drawable.tv_card_selector);
-            card.setPadding(dp(12), dp(10), dp(14), dp(10));
+            LinearLayout card;
+            ImageView logo;
+            TextView title;
+            TextView subtitle;
+            TextView heart;
+            if (cv == null) {
+                card = new LinearLayout(MainActivity.this);
+                card.setOrientation(LinearLayout.HORIZONTAL);
+                card.setGravity(Gravity.CENTER_VERTICAL);
+                card.setBackgroundResource(R.drawable.tv_card_selector);
+                card.setPadding(dp(12), dp(10), dp(14), dp(10));
 
-            ImageView logo = new ImageView(MainActivity.this);
-            logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            logo.setBackgroundColor(Color.parseColor("#18FFFFFF"));
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(54), dp(36));
-            ilp.rightMargin = dp(12);
-            card.addView(logo, ilp);
-            ImageLoader.load(m.logoUrl, logo, 108, 72);
+                logo = new ImageView(MainActivity.this);
+                logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                logo.setBackgroundColor(Color.parseColor("#18FFFFFF"));
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(54), dp(36));
+                ilp.rightMargin = dp(12);
+                card.addView(logo, ilp);
 
-            LinearLayout col = new LinearLayout(MainActivity.this);
-            col.setOrientation(LinearLayout.VERTICAL);
-            TextView t = new TextView(MainActivity.this);
-            t.setText(m.title);
-            t.setTextColor(Color.WHITE);
-            t.setTextSize(14);
-            t.setTypeface(null, Typeface.BOLD);
-            t.setSingleLine(true);
-            t.setEllipsize(TextUtils.TruncateAt.END);
-            col.addView(t);
-
-            TextView sub = new TextView(MainActivity.this);
-            sub.setText("● AO VIVO  •  " + m.group);
-            sub.setTextColor(Color.parseColor("#99E5E9F2"));
-            sub.setTextSize(11);
-            sub.setSingleLine(true);
-            col.addView(sub);
-            card.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            if (favoriteIds.contains(m.id)) {
-                TextView heart = new TextView(MainActivity.this);
+                LinearLayout col = new LinearLayout(MainActivity.this);
+                col.setOrientation(LinearLayout.VERTICAL);
+                title = new TextView(MainActivity.this);
+                title.setTextColor(Color.WHITE);
+                title.setTextSize(14);
+                title.setTypeface(null, Typeface.BOLD);
+                title.setSingleLine(true);
+                title.setEllipsize(TextUtils.TruncateAt.END);
+                col.addView(title);
+                subtitle = new TextView(MainActivity.this);
+                subtitle.setTextColor(Color.parseColor("#99E5E9F2"));
+                subtitle.setTextSize(11);
+                subtitle.setSingleLine(true);
+                col.addView(subtitle);
+                card.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                heart = new TextView(MainActivity.this);
                 heart.setText("♥");
                 heart.setTextColor(Color.parseColor("#FFFF3B30"));
                 heart.setTextSize(16);
                 card.addView(heart);
+                card.setTag(new View[]{logo, title, subtitle, heart});
+            } else {
+                card = (LinearLayout) cv;
+                View[] fields = (View[]) card.getTag();
+                logo = (ImageView) fields[0];
+                title = (TextView) fields[1];
+                subtitle = (TextView) fields[2];
+                heart = (TextView) fields[3];
             }
+            title.setText(m.title);
+            subtitle.setText("● AO VIVO  •  " + m.group);
+            heart.setVisibility(favoriteIds.contains(m.id) ? View.VISIBLE : View.GONE);
+            ImageLoader.load(m.logoUrl, logo, 108, 72);
             return card;
         }
     }
@@ -1437,133 +1625,167 @@ public class MainActivity extends Activity {
         @Override public long getItemId(int pos) { return pos; }
         @Override public View getView(int pos, View cv, ViewGroup parent) {
             IptvModel ep = data.get(pos);
-            int savedPos = histPrefs.getInt("pos_" + ep.id, 0);
-            int savedDur = histPrefs.getInt("dur_" + ep.id, 0);
-            boolean done = histPrefs.getBoolean("done_" + ep.id, false);
-
-            LinearLayout card = new LinearLayout(MainActivity.this);
-            card.setOrientation(LinearLayout.HORIZONTAL);
-            card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setBackgroundResource(R.drawable.tv_card_selector);
-            card.setPadding(dp(10), dp(10), dp(14), dp(10));
-
-            ImageView thumb = new ImageView(MainActivity.this);
-            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            thumb.setBackgroundColor(Color.parseColor("#FF1B2030"));
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(116), dp(66));
-            tlp.rightMargin = dp(12);
-            card.addView(thumb, tlp);
-            ImageLoader.load(ep.logoUrl, thumb, 220, 124);
-
-            LinearLayout col = new LinearLayout(MainActivity.this);
-            col.setOrientation(LinearLayout.VERTICAL);
-
-            TextView t = new TextView(MainActivity.this);
-            t.setText(ep.title);
-            t.setTextColor(Color.WHITE);
-            t.setTextSize(14);
-            t.setTypeface(null, Typeface.BOLD);
-            t.setSingleLine(true);
-            t.setEllipsize(TextUtils.TruncateAt.END);
-            col.addView(t);
-
-            if (done || savedPos >= 5000) {
-                TextView badge = new TextView(MainActivity.this);
-                badge.setText(done ? "✓ Assistido" : "Parou em " + PlayerActivity.formatMs(savedPos)
-                        + (savedDur > 0 ? " / " + PlayerActivity.formatMs(savedDur) : ""));
-                badge.setTextColor(done ? Color.parseColor("#FF30D158") : Color.parseColor("#FF5AC8FA"));
+            LinearLayout card;
+            ImageView thumb;
+            TextView title;
+            TextView badge;
+            TextView plot;
+            if (cv == null) {
+                card = new LinearLayout(MainActivity.this);
+                card.setOrientation(LinearLayout.HORIZONTAL);
+                card.setGravity(Gravity.CENTER_VERTICAL);
+                card.setBackgroundResource(R.drawable.tv_card_selector);
+                card.setPadding(dp(10), dp(10), dp(14), dp(10));
+                thumb = new ImageView(MainActivity.this);
+                thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                thumb.setBackgroundColor(Color.parseColor("#FF1B2030"));
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(116), dp(66));
+                tlp.rightMargin = dp(12);
+                card.addView(thumb, tlp);
+                LinearLayout col = new LinearLayout(MainActivity.this);
+                col.setOrientation(LinearLayout.VERTICAL);
+                title = new TextView(MainActivity.this);
+                title.setTextColor(Color.WHITE);
+                title.setTextSize(14);
+                title.setTypeface(null, Typeface.BOLD);
+                title.setSingleLine(true);
+                title.setEllipsize(TextUtils.TruncateAt.END);
+                col.addView(title);
+                badge = new TextView(MainActivity.this);
                 badge.setTextSize(11);
                 badge.setTypeface(null, Typeface.BOLD);
                 col.addView(badge);
-            }
-
-            if (!ep.synopsis.isEmpty()) {
-                TextView plot = new TextView(MainActivity.this);
-                plot.setText(ep.synopsis);
+                plot = new TextView(MainActivity.this);
                 plot.setTextColor(Color.parseColor("#AAE5E9F2"));
                 plot.setTextSize(11);
                 plot.setMaxLines(2);
                 plot.setEllipsize(TextUtils.TruncateAt.END);
                 col.addView(plot);
+                card.addView(col, new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                card.setTag(new View[]{thumb, title, badge, plot});
+            } else {
+                card = (LinearLayout) cv;
+                View[] fields = (View[]) card.getTag();
+                thumb = (ImageView) fields[0];
+                title = (TextView) fields[1];
+                badge = (TextView) fields[2];
+                plot = (TextView) fields[3];
             }
-            card.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            int savedPos = histPrefs.getInt("pos_" + ep.id, 0);
+            int savedDur = histPrefs.getInt("dur_" + ep.id, 0);
+            boolean done = histPrefs.getBoolean("done_" + ep.id, false);
+            title.setText(ep.title);
+            if (done || savedPos >= 5000) {
+                badge.setVisibility(View.VISIBLE);
+                badge.setText(done ? "✓ Assistido" : "Parou em " + PlayerActivity.formatMs(savedPos)
+                        + (savedDur > 0 ? " / " + PlayerActivity.formatMs(savedDur) : ""));
+                badge.setTextColor(done ? Color.parseColor("#FF30D158") : Color.parseColor("#FF5AC8FA"));
+            } else {
+                badge.setVisibility(View.GONE);
+            }
+            if (ep.synopsis != null && !ep.synopsis.isEmpty()) {
+                plot.setVisibility(View.VISIBLE);
+                plot.setText(ep.synopsis);
+            } else {
+                plot.setVisibility(View.GONE);
+            }
+            ImageLoader.load(ep.logoUrl, thumb, 220, 124);
             return card;
         }
     }
 
     private class PosterGridAdapter extends BaseAdapter {
-        private final List<IptvModel> data;
+        private List<IptvModel> data;
         PosterGridAdapter(List<IptvModel> d) { data = d; }
+        void setItems(List<IptvModel> next) { data = next; notifyDataSetChanged(); }
         @Override public int getCount() { return data.size(); }
         @Override public Object getItem(int pos) { return data.get(pos); }
         @Override public long getItemId(int pos) { return pos; }
         @Override public View getView(int pos, View cv, ViewGroup parent) {
             IptvModel m = data.get(pos);
-            LinearLayout card = new LinearLayout(MainActivity.this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setBackgroundResource(R.drawable.tv_card_selector);
-            card.setPadding(dp(6), dp(6), dp(6), dp(8));
+            LinearLayout card;
+            ImageView poster;
+            TextView fav;
+            ProgressBar progress;
+            TextView title;
+            TextView subtitle;
+            if (cv == null) {
+                card = new LinearLayout(MainActivity.this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setBackgroundResource(R.drawable.tv_card_selector);
+                card.setPadding(dp(6), dp(6), dp(6), dp(8));
 
-            FrameLayout imgHost = new FrameLayout(MainActivity.this);
-            ImageView poster = new ImageView(MainActivity.this);
-            poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            poster.setBackgroundColor(Color.parseColor("#FF181C28"));
-            imgHost.addView(poster, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(156)));
-            ImageLoader.load(m.logoUrl, poster, 180, 260);
-
-            if (favoriteIds.contains(m.id)) {
-                TextView fav = new TextView(MainActivity.this);
+                FrameLayout imgHost = new FrameLayout(MainActivity.this);
+                poster = new ImageView(MainActivity.this);
+                poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                poster.setBackgroundColor(Color.parseColor("#FF181C28"));
+                imgHost.addView(poster, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(156)));
+                fav = new TextView(MainActivity.this);
                 fav.setText("♥");
                 fav.setTextColor(Color.parseColor("#FFFF3B30"));
                 fav.setTextSize(14);
                 fav.setPadding(dp(6), dp(2), dp(6), dp(2));
                 fav.setBackgroundColor(Color.parseColor("#AA000000"));
                 FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT);
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.TOP | Gravity.RIGHT);
                 imgHost.addView(fav, flp);
-            }
-
-            // Barra de progresso no rodapé da capa (Filmes e Séries)
-            int pMs = "series".equals(m.type)
-                    ? histPrefs.getInt("pos_ser_" + m.seriesId, 0)
-                    : histPrefs.getInt("pos_" + m.id, 0);
-            int dMs = "series".equals(m.type)
-                    ? histPrefs.getInt("dur_ser_" + m.seriesId, 0)
-                    : histPrefs.getInt("dur_" + m.id, 0);
-            boolean done = "series".equals(m.type)
-                    ? histPrefs.getBoolean("done_ser_" + m.seriesId, false)
-                    : histPrefs.getBoolean("done_" + m.id, false);
-            if (done || (pMs >= 5000 && dMs > 0)) {
-                ProgressBar pb = new ProgressBar(MainActivity.this, null, android.R.attr.progressBarStyleHorizontal);
-                pb.setMax(100);
-                pb.setProgress(done ? 100 : Math.min(100, (int) ((pMs * 100L) / dMs)));
+                progress = new ProgressBar(MainActivity.this, null,
+                        android.R.attr.progressBarStyleHorizontal);
+                progress.setMax(100);
                 FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, dp(4), Gravity.BOTTOM);
-                imgHost.addView(pb, plp);
-            }
-            card.addView(imgHost, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(156)));
+                imgHost.addView(progress, plp);
+                card.addView(imgHost, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(156)));
 
-            TextView title = new TextView(MainActivity.this);
+                title = new TextView(MainActivity.this);
+                title.setTextColor(Color.WHITE);
+                title.setTextSize(12);
+                title.setTypeface(null, Typeface.BOLD);
+                title.setMaxLines(2);
+                title.setEllipsize(TextUtils.TruncateAt.END);
+                title.setPadding(dp(2), dp(6), dp(2), 0);
+                card.addView(title);
+                subtitle = new TextView(MainActivity.this);
+                subtitle.setTextSize(10);
+                subtitle.setSingleLine(true);
+                subtitle.setPadding(dp(2), dp(2), dp(2), 0);
+                card.addView(subtitle);
+                card.setTag(new View[]{poster, fav, progress, title, subtitle});
+            } else {
+                card = (LinearLayout) cv;
+                View[] fields = (View[]) card.getTag();
+                poster = (ImageView) fields[0];
+                fav = (TextView) fields[1];
+                progress = (ProgressBar) fields[2];
+                title = (TextView) fields[3];
+                subtitle = (TextView) fields[4];
+            }
+
+            boolean series = "series".equals(m.type);
+            int pMs = series ? histPrefs.getInt("pos_ser_" + m.seriesId, 0)
+                    : histPrefs.getInt("pos_" + m.id, 0);
+            int dMs = series ? histPrefs.getInt("dur_ser_" + m.seriesId, 0)
+                    : histPrefs.getInt("dur_" + m.id, 0);
+            boolean done = series ? histPrefs.getBoolean("done_ser_" + m.seriesId, false)
+                    : histPrefs.getBoolean("done_" + m.id, false);
+            fav.setVisibility(favoriteIds.contains(m.id) ? View.VISIBLE : View.GONE);
+            boolean hasProgress = done || (pMs >= 5000 && dMs > 0);
+            progress.setVisibility(hasProgress ? View.VISIBLE : View.GONE);
+            progress.setProgress(done ? 100 : (dMs > 0 ? Math.min(100, (int) ((pMs * 100L) / dMs)) : 0));
             title.setText(m.title);
-            title.setTextColor(Color.WHITE);
-            title.setTextSize(12);
-            title.setTypeface(null, Typeface.BOLD);
-            title.setMaxLines(2);
-            title.setEllipsize(TextUtils.TruncateAt.END);
-            title.setPadding(dp(2), dp(6), dp(2), 0);
-            card.addView(title);
-
             if (done || pMs >= 5000) {
-                TextView sub = new TextView(MainActivity.this);
-                sub.setText(done ? "✓ Assistido" : "Parou em " + PlayerActivity.formatMs(pMs));
-                sub.setTextColor(done ? Color.parseColor("#FF30D158") : Color.parseColor("#FF5AC8FA"));
-                sub.setTextSize(10);
-                sub.setSingleLine(true);
-                sub.setPadding(dp(2), dp(2), dp(2), 0);
-                card.addView(sub);
+                subtitle.setVisibility(View.VISIBLE);
+                subtitle.setText(done ? "✓ Assistido" : "Parou em " + PlayerActivity.formatMs(pMs));
+                subtitle.setTextColor(done ? Color.parseColor("#FF30D158") : Color.parseColor("#FF5AC8FA"));
+            } else {
+                subtitle.setVisibility(View.GONE);
             }
+            ImageLoader.load(m.logoUrl, poster, 180, 260);
             return card;
         }
     }
