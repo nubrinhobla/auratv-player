@@ -4,6 +4,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import '../models/iptv_models.dart';
 import 'aura_player_engine.dart';
+import 'live_stream_transport_policy.dart';
 
 /// Motor de reprodução Windows baseado em libmpv (media_kit).
 /// Mantém o renderizador nativo de textura do media_kit_video (sem sobrescrever `vo`)
@@ -35,6 +36,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   Duration _duration = Duration.zero;
   String? _error;
   bool _isLiveItem = false;
+  bool _isDirectLiveMpegTs = false;
   bool _fullscreenPresentationMode = false;
   DateTime? _liveOpenTime;
   int _timeshiftBufferSec = 0;
@@ -159,9 +161,14 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     final vod = !isLive;
     // VOD ganha cache maior e pausa controlada para reabastecer em vez de deixar
     // o vídeo ficar irregular quando a origem entrega dados em rajadas.
+    // When FFmpeg reconnects an endless TS response, some providers restart at
+    // their live buffer start. Keep only a sub-second forward window so the
+    // decoder doesn't replay a large amount already-watched content.
     await _safeSetMpvProperty(
       'cache-secs',
-      useLiveTimeshift ? '1800' : (vod ? '180' : '90'),
+      _isDirectLiveMpegTs
+          ? '0.5'
+          : (useLiveTimeshift ? '1800' : (vod ? '180' : '90')),
     );
     await _safeSetMpvProperty(
       'demuxer-max-bytes',
@@ -169,7 +176,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     );
     await _safeSetMpvProperty(
       'demuxer-max-back-bytes',
-      useLiveTimeshift ? '64MiB' : '32MiB',
+      _isDirectLiveMpegTs ? '0' : (useLiveTimeshift ? '64MiB' : '32MiB'),
     );
     // Preserve the engine's established seekable-cache policy; don't infer a
     // different capability from URL suffixes or rewrite the provider's format.
@@ -184,9 +191,12 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     await _safeSetMpvProperty('cache-pause', vod ? 'yes' : 'no');
     await _safeSetMpvProperty('cache-pause-initial', vod ? 'yes' : 'no');
     if (vod) await _safeSetMpvProperty('cache-pause-wait', '5');
-    // Keep the established optional timeshift behavior; ordinary linear channels
-    // are not forced seekable.
-    await _safeSetMpvProperty('force-seekable', useLiveTimeshift ? 'yes' : 'no');
+    // A direct live TS response is commonly non-seekable; don't emulate seekability
+    // or issue range-style seeks even when timeshift is enabled in preferences.
+    await _safeSetMpvProperty(
+      'force-seekable',
+      useLiveTimeshift && !_isDirectLiveMpegTs ? 'yes' : 'no',
+    );
   }
 
   void _bindListeners() {
@@ -269,7 +279,7 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   }
 
   void _pollTimeshift() {
-    if (_disposed || !_initialized || !_isLiveItem ||
+    if (_disposed || !_initialized || !_isLiveItem || _isDirectLiveMpegTs ||
         !_settings.enableLiveTimeshift || _liveOpenTime == null) return;
     _timeshiftBufferSec = DateTime.now().difference(_liveOpenTime!).inSeconds.clamp(0, 3600);
     // A cache underrun also sets mpv's `playing` state false. Count timeshift
@@ -375,6 +385,10 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     _activeVideoDecoder = 'Verificando…';
     _decoderFrameDrops = 0;
     _isLiveItem = item.contentType == MediaContentType.live;
+    _isDirectLiveMpegTs = LiveStreamTransportPolicy.isDirectLiveMpegTs(
+      item.streamUrl,
+      isLive: _isLiveItem,
+    );
     _liveOpenTime = _isLiveItem ? DateTime.now() : null;
     _timeshiftBufferSec = 0;
     _timeshiftBehindSec = 0;
@@ -390,6 +404,16 @@ class WindowsMpvEngine implements AuraPlayerEngine {
     }
 
     try {
+      // Apply FFmpeg HTTP reconnect policy at the stream layer before open.
+      // Only direct live MPEG-TS opts into reconnect_streamed; applying it to
+      // HLS manifests/segments can turn ordinary segment EOFs into bad retries.
+      await _safeSetMpvProperty(
+        'stream-lavf-o',
+        LiveStreamTransportPolicy.avOptionsFor(
+          item.streamUrl,
+          isLive: _isLiveItem,
+        ),
+      );
       await _configureCacheForCurrentItem();
       await _player.open(
         Media(item.streamUrl, httpHeaders: headers),
