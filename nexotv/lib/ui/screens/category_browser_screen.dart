@@ -82,11 +82,16 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
   bool _listLayout = false;
   final TextEditingController _searchCtrl = TextEditingController();
 
-  final FocusNode _activeGroupFocusNode = FocusNode(debugLabel: 'cat_active_group');
+  final Map<String, FocusNode> _groupFocusNodes = {};
   final FocusNode _firstGridItemFocusNode = FocusNode(debugLabel: 'cat_first_grid_item');
   final FocusNode _searchFocusNode = FocusNode(debugLabel: 'cat_search');
   final FocusNode _sidebarScopeNode = FocusNode(debugLabel: 'cat_sidebar_scope');
   final FocusNode _gridPanelNode = FocusNode(debugLabel: 'cat_grid_panel');
+
+  FocusNode _groupFocusNode(String key) => _groupFocusNodes.putIfAbsent(
+        key,
+        () => FocusNode(debugLabel: 'cat_group_$key'),
+      );
 
   @override
   void initState() {
@@ -97,7 +102,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
     _searchText = widget.initialSearchQuery?.trim() ?? '';
     _searchCtrl.text = _searchText;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _activeGroupFocusNode.requestFocus();
+      if (mounted) _groupFocusNode(_selectedGroupKey).requestFocus();
     });
   }
 
@@ -111,7 +116,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
       _searchText = widget.initialSearchQuery?.trim() ?? '';
       _searchCtrl.text = _searchText;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _activeGroupFocusNode.requestFocus();
+        if (mounted) _groupFocusNode(_selectedGroupKey).requestFocus();
       });
     }
   }
@@ -119,7 +124,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
   @override
   void dispose() {
     _searchCtrl.dispose();
-    _activeGroupFocusNode.dispose();
+    for (final node in _groupFocusNodes.values) {
+      node.dispose();
+    }
     _firstGridItemFocusNode.dispose();
     _searchFocusNode.dispose();
     _sidebarScopeNode.dispose();
@@ -258,7 +265,10 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
 
   void _focusActiveGroup() {
     if (!mounted) return;
-    SpatialFocusHelper.focusSidebar(_activeGroupFocusNode, _sidebarScopeNode);
+    SpatialFocusHelper.focusSidebar(
+      _groupFocusNode(_selectedGroupKey),
+      _sidebarScopeNode,
+    );
   }
 
   void _selectGroupAndEnterGrid(String key) {
@@ -895,7 +905,8 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                       final entry = entries[idx];
                       final isSelected = entry.key == _selectedGroupKey;
                       return TvFocusable(
-                        focusNode: isSelected ? _activeGroupFocusNode : null,
+                        key: ValueKey('group-${entry.key}'),
+                        focusNode: _groupFocusNode(entry.key),
                         autofocus: isSelected,
                         borderRadius: 13,
                         focusScale: 1.025,
@@ -948,7 +959,17 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 6),
+                                if (isSelected) ...[
+                                  Container(
+                                    width: 6,
+                                    height: 6,
+                                    decoration: const BoxDecoration(
+                                      color: Color(0xFF9B6DFF),
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                ],
                                 Text(
                                   '${entry.count}',
                                   style: TextStyle(
