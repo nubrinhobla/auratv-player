@@ -10,6 +10,7 @@ import '../../core/storage/playlist_repository.dart';
 import '../../core/theme/apple_tv_theme.dart';
 import '../widgets/apple_tv_focus_card.dart';
 import '../widgets/apple_tv_sidebar.dart';
+import '../widgets/nexo_nav_rail.dart';
 import '../widgets/netflix_top10_card.dart';
 import '../widgets/storage_backup_panel.dart';
 import '../../core/input/console_input_controller.dart';
@@ -36,13 +37,18 @@ class HomeShell extends ConsumerStatefulWidget {
 class _HomeShellState extends ConsumerState<HomeShell> {
   int _tabIndex = 0;
   Timer? _statusDismissTimer;
+  Timer? _heroTimer;
   String? _lastScheduledStatus;
   int _heroIndex = 0;
+  int _heroPoolLength = 0;
+  bool _heroHasFocus = false;
+  bool _railExpanded = false;
   String _favoriteFilter = 'Todos';
   bool _sidebarOpen = true;
-  bool _phoneLayoutInitialized = false;
   bool _isPhoneLayout = false;
   final FocusNode _homeFocusNode = FocusNode();
+  final FocusNode _reopenPillFocusNode = FocusNode(debugLabel: 'reopen_pill');
+  final FocusScopeNode _railScopeNode = FocusScopeNode(debugLabel: 'rail_scope');
   final Map<int, FocusNode> _sidebarItemFocusNodes = {
     for (final item in _navItems)
       item.index: FocusNode(debugLabel: 'sidebar_${item.index}'),
@@ -83,7 +89,79 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         WidgetsBinding.instance.ensureVisualUpdate();
       }
     });
+
+    // Foco inicial previsível: o app abre com a seção "Início" da barra em foco
+    // (menu aberto), na TV e no celular.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _sidebarActiveFocusNode.requestFocus();
+    });
+    _startHeroAutoAdvance();
   }
+
+  /// Abre a barra global e coloca o foco na seção atual.
+  void _focusRail() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) SpatialFocusHelper.focusSidebar(_sidebarActiveFocusNode, null);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// Coloca o foco no conteúdo da seção atual (a barra recolhe em seguida).
+  /// Abre ou recolhe o menu por completo, deixando o foco sempre em um lugar útil.
+  void _setSidebarOpen(bool open) {
+    if (_sidebarOpen == open) return;
+    setState(() => _sidebarOpen = open);
+    if (open) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _sidebarOpen) _sidebarActiveFocusNode.requestFocus();
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    } else {
+      _focusReopenPill();
+    }
+  }
+
+  void _focusContent({bool fromRail = false}) {
+    if (!mounted) return;
+    // Na tela Inicial o foco cai no botão principal do destaque (Assistir).
+    if (_tabIndex == 0 &&
+        _homeFirstContentFocusNode.context != null &&
+        _homeFirstContentFocusNode.canRequestFocus) {
+      _homeFirstContentFocusNode.requestFocus();
+      return;
+    }
+    final anchor =
+        fromRail ? FocusManager.instance.primaryFocus?.rect.center : null;
+    SpatialFocusHelper.focusBestVisibleInNode(
+      _contentPanelNode,
+      context,
+      anchorCenter: anchor,
+      minRightX: 0,
+    );
+  }
+
+  /// Depois de recolher o menu por completo, o foco vai para o botão que o reabre.
+  void _focusReopenPill() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_sidebarOpen) _reopenPillFocusNode.requestFocus();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// O destaque do topo troca sozinho a cada 9 segundos (estilo Prime Video).
+  /// Pausa quando o foco está nos botões dele, quando há outra tela por cima
+  /// ou quando o app não está na tela Inicial.
+  void _startHeroAutoAdvance() {
+    _heroTimer?.cancel();
+    _heroTimer = Timer.periodic(const Duration(seconds: 9), (_) {
+      if (!mounted || _tabIndex != 0 || _heroHasFocus) return;
+      if (_selectedMovieDetail != null || _selectedSeriesDetail != null) return;
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      if (_heroPoolLength <= 1) return;
+      setState(() => _heroIndex = (_heroIndex + 1) % _heroPoolLength);
+    });
+  }
+
   String _selectedCategory = 'Todas';
   String? _initialCategoryGroup;
   String? _initialCategorySearch;
@@ -103,29 +181,41 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     SidebarNavItem('Ajustes', Icons.settings_outlined, 8),
   ];
 
+  /// Cor de cada seção: usada no brilho de fundo ("aura") e no destaque da barra.
+  static const Map<int, Color> _sectionColors = {
+    0: Color(0xFF9B6DFF), // Início
+    9: Color(0xFFFF5C8A), // Favoritos
+    4: Color(0xFFFFB547), // Guia
+    1: Color(0xFFFF453A), // TV ao vivo
+    5: Color(0xFFFF9F0A), // Reprises
+    3: Color(0xFF30D5C8), // Séries
+    2: Color(0xFF0A84FF), // Filmes
+    6: Color(0xFF30D158), // Downloads
+    10: Color(0xFFFF375F), // Gravações DVR
+    8: Color(0xFF8E8E93), // Ajustes
+  };
+
+  Color get _sectionColor => _sectionColors[_tabIndex] ?? const Color(0xFF9B6DFF);
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final isPhone = MediaQuery.sizeOf(context).shortestSide < 600;
-    if (!_phoneLayoutInitialized) {
-      _phoneLayoutInitialized = true;
-      _isPhoneLayout = isPhone;
-      if (isPhone) _sidebarOpen = false;
-    } else if (_isPhoneLayout != isPhone) {
-      _isPhoneLayout = isPhone;
-      if (isPhone) _sidebarOpen = false;
-    }
+    // O menu lateral começa SEMPRE aberto, na TV e no celular.
+    _isPhoneLayout = MediaQuery.sizeOf(context).shortestSide < 600;
   }
 
   @override
   void dispose() {
     _homeFocusNode.dispose();
+    _reopenPillFocusNode.dispose();
+    _railScopeNode.dispose();
     for (final node in _sidebarItemFocusNodes.values) {
       node.dispose();
     }
     _homeFirstContentFocusNode.dispose();
     _gpSub?.cancel();
     _statusDismissTimer?.cancel();
+    _heroTimer?.cancel();
     _contentPanelNode.dispose();
     super.dispose();
   }
@@ -143,10 +233,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       _initialCategorySearch = initialSearch;
       _selectedMovieDetail = null;
       _selectedSeriesDetail = null;
+      // No celular, escolher uma seção fecha o menu (como em qualquer app).
+      if (_isPhoneLayout) _sidebarOpen = false;
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _sidebarOpen) _sidebarActiveFocusNode.requestFocus();
-    });
+    // Como na Netflix: ao escolher uma seção, o foco vai para o conteúdo dela.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _focusContent());
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   Widget _buildLiveTvView(String? initialGroupKey) {
@@ -705,7 +797,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         final isKeyDown = event is KeyDownEvent;
         final k = event.logicalKey;
         if (isKeyDown && k == LogicalKeyboardKey.tab) {
-          setState(() => _sidebarOpen = !_sidebarOpen);
+          _setSidebarOpen(!_sidebarOpen);
           return KeyEventResult.handled;
         }
         final editingText =
@@ -731,10 +823,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             k == LogicalKeyboardKey.arrowLeft ||
             k == LogicalKeyboardKey.arrowRight) {
           final moved = SpatialFocusHelper.moveFocusInDirection(k, context);
-          if (!moved &&
-              k == LogicalKeyboardKey.arrowLeft &&
-              _sidebarOpen &&
-              !_sidebarActiveFocusNode.hasFocus) {
+          // Borda esquerda do conteúdo: abre a barra global. Dentro da própria
+          // barra, a seta ◀ não faz nada (nada de pular para a seção atual).
+          final inRail = FocusManager.instance.primaryFocus?.ancestors
+                  .contains(_railScopeNode) ??
+              false;
+          if (!moved && k == LogicalKeyboardKey.arrowLeft && _sidebarOpen && !inRail) {
             _sidebarActiveFocusNode.requestFocus();
           }
           // Consume even at the edge so Flutter's default traversal cannot
@@ -757,8 +851,21 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     child: AnimatedPadding(
                       duration: const Duration(milliseconds: 240),
                       curve: Curves.easeOutCubic,
-                      padding: EdgeInsets.only(left: _sidebarOpen && _tabIndex != 0 ? 180 : 0),
-                  child: switch (_tabIndex) {
+                      padding: EdgeInsets.only(
+                        left: !_sidebarOpen
+                            ? 0
+                            : (_isPhoneLayout
+                                ? (_tabIndex != 0 ? 180 : 0)
+                                : NexoNavRail.collapsedWidth),
+                      ),
+                      // Troca de seção com um fade curto: sem "piscar" a tela.
+                      child: TweenAnimationBuilder<double>(
+                        key: ValueKey<int>(_tabIndex),
+                        tween: Tween<double>(begin: 0, end: 1),
+                        duration: const Duration(milliseconds: 200),
+                        curve: Curves.easeOut,
+                        builder: (_, t, built) => Opacity(opacity: t, child: built),
+                        child: switch (_tabIndex) {
                   1 => _buildLiveTvView(_initialCategoryGroup),
                   5 => _buildLiveTvView('__replay__'),
                   2 => Stack(
@@ -839,8 +946,42 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   10 => DvrLibraryScreen(onPlayRecording: _openPlayer),
                   _ => _buildAppleTvHomeView(appState),
                     },
+                      ),
                     ),
                   ),
+                ),
+              ),
+            ),
+
+            // "Aura" do Nexo: um brilho suave no canto que muda de cor conforme a seção.
+            Positioned.fill(
+              child: IgnorePointer(
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 700),
+                  curve: Curves.easeOutCubic,
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(-0.75, -0.95),
+                      radius: 1.25,
+                      colors: [
+                        _sectionColor.withValues(alpha: 0.16),
+                        _sectionColor.withValues(alpha: 0.05),
+                        Colors.transparent,
+                      ],
+                      stops: const [0.0, 0.45, 1.0],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+            // Escurece o conteúdo enquanto a barra global está aberta.
+            Positioned.fill(
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: _sidebarOpen && (_isPhoneLayout || _railExpanded) ? 1 : 0,
+                  duration: const Duration(milliseconds: 220),
+                  child: const ColoredBox(color: Color(0x99000000)),
                 ),
               ),
             ),
@@ -855,9 +996,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   child: BackdropFilter(
                     filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
                     child: TvFocusable(
+                      focusNode: _reopenPillFocusNode,
                       borderRadius: 999,
                       focusScale: 1.05,
-                      onActivate: () => setState(() => _sidebarOpen = true),
+                      onActivate: () => _setSidebarOpen(true),
                       builder: (_, focused) => Container(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
                         decoration: BoxDecoration(
@@ -897,34 +1039,35 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 bottom: 0,
                 left: 0,
                 child: FocusScope(
-                  child: AppleTvSidebar(
+                  node: _railScopeNode,
+                  child: NexoNavRail(
                     items: _navItems,
                     selectedIndex: _tabIndex,
-                  itemFocusNodes: _sidebarItemFocusNodes,
-                  onSelected: (i) => _navigateToTab(i),
-                  activeUser: appState.activeUser,
-                  playlists: appState.profiles,
-                  onOpenProfiles: _openProfiles,
-                  onOpenSearch: _openSearch,
-                  onAddSource: () => appState.profiles.isEmpty ? _showAddSourceDialog() : _showManagePlaylistsDialog(),
-                  bigPictureMode: ref.watch(consoleInputProvider).bigPictureMode,
-                  onToggleBigPicture: () async {
-                    final next = !ref.read(consoleInputProvider).bigPictureMode;
-                    await ref.read(consoleInputProvider.notifier).setBigPictureMode(next);
-                    await ref.read(appStateProvider.notifier).updateAvSettings(
-                          appState.avSettings.copyWith(bigPictureMode: next),
-                        );
-                  },
-                  onCollapse: () => setState(() => _sidebarOpen = false),
-                  activeItemFocusNode: _sidebarActiveFocusNode,
-                  onMoveRightToContent: () {
-                    final anchor = FocusManager.instance.primaryFocus?.rect.center;
-                    SpatialFocusHelper.focusBestVisibleInNode(
-                      _contentPanelNode,
-                      context,
-                      anchorCenter: anchor,
-                    );
-                  },
+                    itemFocusNodes: _sidebarItemFocusNodes,
+                    onSelected: (i) => _navigateToTab(i),
+                    activeUser: appState.activeUser,
+                    playlists: appState.profiles,
+                    onOpenProfiles: _openProfiles,
+                    onOpenSearch: _openSearch,
+                    onAddSource: () => appState.profiles.isEmpty ? _showAddSourceDialog() : _showManagePlaylistsDialog(),
+                    bigPictureMode: ref.watch(consoleInputProvider).bigPictureMode,
+                    onToggleBigPicture: () async {
+                      final next = !ref.read(consoleInputProvider).bigPictureMode;
+                      await ref.read(consoleInputProvider.notifier).setBigPictureMode(next);
+                      await ref.read(appStateProvider.notifier).updateAvSettings(
+                            appState.avSettings.copyWith(bigPictureMode: next),
+                          );
+                    },
+                    onCollapse: () => _setSidebarOpen(false),
+                    activeItemFocusNode: _sidebarActiveFocusNode,
+                    onMoveRightToContent: () => _focusContent(fromRail: true),
+                    alwaysExpanded: _isPhoneLayout,
+                    accentColor: _sectionColor,
+                    onExpandedChanged: (v) {
+                      if (mounted && _railExpanded != v) {
+                        setState(() => _railExpanded = v);
+                      }
+                    },
                   ),
                 ),
               ),
@@ -1013,7 +1156,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   }
 
   Widget _buildAppleTvHomeView(AppState appState) {
-    final leftPad = _sidebarOpen ? 206.0 : 38.0;
+    // Na TV a barra já ocupa a faixa esquerda; no celular o menu é sobreposto.
+    final leftPad = !_sidebarOpen ? 38.0 : (_isPhoneLayout ? 206.0 : 40.0);
     final allMovies = appState.visibleItems
         .where((item) => item.contentType == MediaContentType.movie)
         .toList();
@@ -1183,6 +1327,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final activeHero = heroPool.isEmpty
         ? null
         : heroPool[_heroIndex % heroPool.length];
+    _heroPoolLength = heroPool.length;
 
     final providerPatterns = <(String, String)>[
       ('Netflix', r'\bnetflix\b'),
@@ -1315,7 +1460,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             ),
           ),
           SizedBox(
-            height: 176,
+            height: 212,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
@@ -1345,7 +1490,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         if (sportsChannels.isNotEmpty) ...[
           _ShelfHeader('Esportes ao vivo', leftPad, onTap: () => _navigateToTab(1)),
           SizedBox(
-            height: 166,
+            height: 212,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
@@ -1401,7 +1546,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         if (tvChannelsWithArt.isNotEmpty) ...[
           _ShelfHeader('Principais canais de TV', leftPad, onTap: () => setState(() => _tabIndex = 1)),
           SizedBox(
-            height: 176,
+            height: 212,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
@@ -1499,7 +1644,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         if (availableGenres.isNotEmpty) ...[
           _ShelfHeader('Explore por gênero', leftPad),
           SizedBox(
-            height: 166,
+            height: 212,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
@@ -1544,7 +1689,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     double leftPad, {
     ValueChanged<_HomeShelfEntry>? onSelect,
   }) => SizedBox(
-        height: 176,
+        height: 212,
         child: ListView.separated(
           scrollDirection: Axis.horizontal,
           padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
@@ -1602,7 +1747,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       );
 
   Widget _buildHomeTop10Movies(List<IptvItem> movies, double leftPad) => SizedBox(
-        height: 390,
+        height: 414,
         child: ListView.separated(
           scrollDirection: Axis.horizontal,
           padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
@@ -1621,7 +1766,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       );
 
   Widget _buildHomeTop10Series(List<SeriesShow> series, double leftPad) => SizedBox(
-        height: 390,
+        height: 414,
         child: ListView.separated(
           scrollDirection: Axis.horizontal,
           padding: EdgeInsets.fromLTRB(leftPad, 8, 48, 12),
@@ -1761,10 +1906,21 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Row(
+                        // Com o foco nos botões do destaque, a troca automática pausa.
+                        Focus(
+                          canRequestFocus: false,
+                          skipTraversal: true,
+                          onFocusChange: (v) => _heroHasFocus = v,
+                          // Wrap (em vez de Row) para os botões caberem também no celular.
+                          child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             if (hero.isSeries)
                               _HeroActionButton(
+                                focusNode: _homeFirstContentFocusNode,
+                                onMoveLeft: _focusRail,
                                 icon: Icons.format_list_bulleted_rounded,
                                 label: 'Episódios',
                                 onActivate: openHero,
@@ -1772,31 +1928,29 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                               )
                             else
                               _HeroActionButton(
+                                focusNode: _homeFirstContentFocusNode,
+                                onMoveLeft: _focusRail,
                                 icon: Icons.play_arrow_rounded,
                                 label: 'Assistir',
                                 onActivate: openHero,
                                 primary: true,
                               ),
-                            const SizedBox(width: 9),
                             _HeroCircleButton(
                               icon: isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
                               tooltip: isFav ? 'Remover dos favoritos' : 'Adicionar aos favoritos',
                               onTap: () => ref.read(appStateProvider.notifier).toggleFavorite(hero.id),
                             ),
-                            const SizedBox(width: 8),
                             _HeroCircleButton(
                               icon: Icons.info_outline_rounded,
                               tooltip: 'Mais informações',
                               onTap: openHero,
                             ),
                             if (pool.length > 1) ...[
-                              const SizedBox(width: 8),
                               _HeroCircleButton(
                                 icon: Icons.chevron_left_rounded,
                                 tooltip: 'Destaque anterior',
                                 onTap: () => setState(() => _heroIndex = (_heroIndex - 1 + pool.length) % pool.length),
                               ),
-                              const SizedBox(width: 6),
                               _HeroCircleButton(
                                 icon: Icons.chevron_right_rounded,
                                 tooltip: 'Próximo destaque',
@@ -1804,6 +1958,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                               ),
                             ],
                           ],
+                          ),
                         ),
                         const SizedBox(height: 10),
                         Wrap(
@@ -1843,7 +1998,14 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                           children: [
                             Icon(Icons.language_rounded, size: 14, color: Colors.white70),
                             SizedBox(width: 5),
-                            Text('Disponível conforme as faixas de áudio do servidor', style: TextStyle(fontSize: 11, color: Colors.white70)),
+                            Expanded(
+                              child: Text(
+                                'Disponível conforme as faixas de áudio do servidor',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 11, color: Colors.white70),
+                              ),
+                            ),
                           ],
                         ),
                       ],
@@ -2729,13 +2891,17 @@ class _ShelfHeader extends StatelessWidget {
         padding: EdgeInsets.fromLTRB(leftPad, 18, 48, 6),
         child: Row(
           children: [
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.3,
-                color: Color(0xFFF5F5F7),
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.3,
+                  color: Color(0xFFF5F5F7),
+                ),
               ),
             ),
             const SizedBox(width: 4),
@@ -2764,22 +2930,30 @@ class _ShelfHeader extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.3,
-                    color: focused ? const Color(0xFF111114) : const Color(0xFFF5F5F7),
+                Flexible(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.3,
+                      color: focused ? const Color(0xFF111114) : const Color(0xFFF5F5F7),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 6),
-                Text(
-                  'Ver todos',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: focused ? const Color(0xAA111114) : Colors.white54,
+                Flexible(
+                  child: Text(
+                    'Ver todos',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: focused ? const Color(0xAA111114) : Colors.white54,
+                    ),
                   ),
                 ),
                 Icon(
@@ -2801,19 +2975,27 @@ class _HeroActionButton extends StatelessWidget {
   final String label;
   final VoidCallback onActivate;
   final bool primary;
+  final FocusNode? focusNode;
+  final VoidCallback? onMoveLeft;
 
   const _HeroActionButton({
     required this.icon,
     required this.label,
     required this.onActivate,
     this.primary = false,
+    this.focusNode,
+    this.onMoveLeft,
   });
 
   @override
   Widget build(BuildContext context) => TvFocusable(
+        focusNode: focusNode,
         borderRadius: 9,
         focusScale: 1.04,
         onActivate: onActivate,
+        onMoveLeft: onMoveLeft,
+        // A seta ◀ no botão principal do destaque abre a barra global.
+        prioritizeDirectionalCallbacks: true,
         builder: (_, focused) => AnimatedContainer(
           duration: const Duration(milliseconds: 140),
           height: 44,

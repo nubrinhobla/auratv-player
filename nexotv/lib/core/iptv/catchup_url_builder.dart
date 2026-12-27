@@ -171,6 +171,88 @@ class CatchupUrlBuilder {
     return uri.replace(pathSegments: updatedSegments).toString();
   }
 
+  /// Outras formas de pedir a mesma reprise em painéis Xtream.
+  ///
+  /// O caminho `/timeshift/user/pass/dur/start/id.ts` não é aceito por todos os
+  /// servidores: muitos só respondem aos formatos de query
+  /// `streaming/timeshift.php` ou `playback.php`. Devolve as alternativas na
+  /// ordem em que vale tentar, sem repetir a URL original, incluindo as duas
+  /// leituras de horário (local e UTC).
+  static List<String> xtreamReplayUrlFallbacks(String rawReplayUrl) {
+    final uri = Uri.tryParse(rawReplayUrl);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return const [];
+    }
+    final segments = uri.pathSegments;
+    final tsIndex =
+        segments.indexWhere((segment) => segment.toLowerCase() == 'timeshift');
+    if (tsIndex < 0 || segments.length < tsIndex + 6) return const [];
+
+    final user = segments[tsIndex + 1];
+    final pass = segments[tsIndex + 2];
+    final duration = segments[tsIndex + 3];
+    final start = segments[tsIndex + 4];
+    final streamId = segments[tsIndex + 5]
+        .replaceFirst(RegExp(r'\.(ts|m3u8)$', caseSensitive: false), '');
+    if (streamId.isEmpty) return const [];
+
+    final prefix = segments.take(tsIndex).map((segment) => '/$segment').join();
+    final origin = '${uri.scheme}://${uri.authority}';
+    final utcStart = _utcTimestampOf(start);
+    final starts = <String>[
+      start,
+      if (utcStart != null && utcStart != start) utcStart,
+    ];
+
+    final out = <String>[];
+    // 1) Mesmo caminho, horário em UTC.
+    if (utcStart != null && utcStart != start) {
+      final updated = [...segments];
+      updated[tsIndex + 4] = utcStart;
+      out.add(uri.replace(pathSegments: updated).toString());
+    }
+    // 2) Formatos de query, nos dois horários.
+    for (final currentStart in starts) {
+      final query = 'username=${Uri.encodeQueryComponent(user)}'
+          '&password=${Uri.encodeQueryComponent(pass)}'
+          '&stream=$streamId'
+          '&start=${Uri.encodeQueryComponent(currentStart)}'
+          '&duration=$duration';
+      out.add('$origin$prefix/streaming/timeshift.php?$query');
+      out.add('$origin$prefix/playback.php?$query');
+    }
+    return out;
+  }
+
+  /// Converte "YYYY-MM-DD:HH-mm" (horário local) para o mesmo instante em UTC.
+  static String? _utcTimestampOf(String timestamp) {
+    final match =
+        RegExp(r'^(\d{4})-(\d{2})-(\d{2}):(\d{2})-(\d{2})$').firstMatch(timestamp);
+    if (match == null) return null;
+    final values = [for (var i = 1; i <= 5; i++) int.tryParse(match.group(i)!)];
+    if (values.any((value) => value == null)) return null;
+    final year = values[0]!;
+    final month = values[1]!;
+    final day = values[2]!;
+    final hour = values[3]!;
+    final minute = values[4]!;
+    final localWall = DateTime(year, month, day, hour, minute);
+    if (localWall.year != year ||
+        localWall.month != month ||
+        localWall.day != day ||
+        localWall.hour != hour ||
+        localWall.minute != minute) {
+      return null;
+    }
+    final utcWall =
+        DateTime.utc(year, month, day, hour, minute).subtract(localWall.timeZoneOffset);
+    return '${utcWall.year.toString().padLeft(4, '0')}-'
+        '${utcWall.month.toString().padLeft(2, '0')}-'
+        '${utcWall.day.toString().padLeft(2, '0')}:'
+        '${utcWall.hour.toString().padLeft(2, '0')}-'
+        '${utcWall.minute.toString().padLeft(2, '0')}';
+  }
+
   static String? _buildXtreamArchiveUri(
     String rawStreamUrl, {
     required int durationMin,

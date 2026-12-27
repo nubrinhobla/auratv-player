@@ -76,7 +76,8 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
   int? _pendingResumeMs;
   String? _resumeNotice;
   bool _closing = false;
-  bool _replayUtcFallbackAttempted = false;
+  List<String> _replayFallbackUrls = const [];
+  int _replayFallbackIndex = 0;
   bool _introSkippedCurrent = false;
   bool _introMarkerLoaded = false;
   Duration? _introEndMarker;
@@ -320,7 +321,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
       final playbackOverlayChanged =
           introWasVisible != _shouldShowIntroAction(s) ||
           nextWasVisible != _shouldShowNextEpisodeCard(s);
-      _maybeRetryReplayWithUtcWallClock(s);
+      _maybeRetryReplayWithAlternateUrl(s);
       if (_isEpisodeComplete(s)) _scheduleNextEpisode();
       if (wasPlaying && !s.isPlaying && !_closing) {
         // Save a durable checkpoint only after playback pauses.
@@ -406,32 +407,38 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
             item: _currentItem,
           );
     }
+    _resetReplayFallbacks();
     await _engine.open(_currentItem);
     _showHudAndFocusPlay();
   }
 
-  void _maybeRetryReplayWithUtcWallClock(PlaybackState state) {
-    if (_replayUtcFallbackAttempted ||
-        state.errorMessage == null ||
+  /// Prepara a lista de formatos alternativos de reprise para o item atual.
+  void _resetReplayFallbacks() {
+    _replayFallbackUrls =
+        CatchupUrlBuilder.xtreamReplayUrlFallbacks(_currentItem.streamUrl);
+    _replayFallbackIndex = 0;
+  }
+
+  /// Quando a reprise falha logo no começo, tenta o próximo formato de URL
+  /// (horário em UTC, `streaming/timeshift.php`, `playback.php`). Cada formato
+  /// é tentado uma única vez, sem voltar para o anterior.
+  void _maybeRetryReplayWithAlternateUrl(PlaybackState state) {
+    if (state.errorMessage == null ||
         state.position > const Duration(seconds: 2)) {
       return;
     }
-    final alternateUrl = CatchupUrlBuilder.alternateXtreamReplayUrl(
-      _currentItem.streamUrl,
-    );
-    if (alternateUrl == null || alternateUrl == _currentItem.streamUrl) return;
-
-    // Xtream servers differ on whether /timeshift timestamps are local wall
-    // time or UTC. First try the EPG wall clock; only on an immediate failure
-    // retry once with the corresponding UTC wall clock, without looping.
-    _replayUtcFallbackAttempted = true;
+    if (_replayFallbackIndex >= _replayFallbackUrls.length) return;
+    final alternateUrl = _replayFallbackUrls[_replayFallbackIndex];
+    _replayFallbackIndex++;
     unawaited(() async {
       await Future<void>.delayed(const Duration(milliseconds: 250));
       if (!mounted || _closing) return;
       setState(() {
         _currentItem = _currentItem.copyWith(streamUrl: alternateUrl);
       });
-      _showResumeBanner('Tentando reprise com horário UTC…');
+      _showResumeBanner(
+        'Tentando outro formato de reprise (${_replayFallbackIndex} de ${_replayFallbackUrls.length})…',
+      );
       await _engine.open(_currentItem);
     }());
   }
@@ -447,7 +454,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
       _introSkippedCurrent = false;
       _introMarkerLoaded = false;
       _introEndMarker = null;
-      _replayUtcFallbackAttempted = false;
+      _resetReplayFallbacks();
       _queueIndex = wrapped;
       _currentItem = _queue[wrapped];
       _showZappingDrawer = false;
@@ -469,7 +476,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
       _introSkippedCurrent = false;
       _introMarkerLoaded = false;
       _introEndMarker = null;
-      _replayUtcFallbackAttempted = false;
+      _resetReplayFallbacks();
       _queue = groupItems;
       _queueIndex = idx >= 0 ? idx : 0;
       _currentItem = item;

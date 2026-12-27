@@ -248,7 +248,11 @@ class _NexoTvAppState extends ConsumerState<NexoTvApp> {
             ref.read(consoleInputProvider.notifier).notifyMouseMoved();
           }
         },
-        child: Stack(
+        // O Stack fica acima do MaterialApp, então precisa da direção de texto
+        // explícita (sem ela o app não abre em modo de depuração).
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: Stack(
           fit: StackFit.expand,
           children: [
             MaterialApp(
@@ -278,6 +282,7 @@ class _NexoTvAppState extends ConsumerState<NexoTvApp> {
                 },
               ),
           ],
+          ),
         ),
       ),
     );

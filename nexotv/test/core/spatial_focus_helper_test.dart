@@ -56,7 +56,7 @@ void main() {
     },
   );
 
-  testWidgets('UP can leave a horizontally scrolling episode row', (tester) async {
+  testWidgets('UP does not jump diagonally out of a horizontal row', (tester) async {
     final season = FocusNode(debugLabel: 'season-above-row');
     final episode = FocusNode(debugLabel: 'episode-in-horizontal-row');
     addTearDown(season.dispose);
@@ -98,17 +98,20 @@ void main() {
 
     episode.requestFocus();
     await tester.pump();
+    // O controle de temporada está acima, mas longe para a esquerda: não é
+    // "para cima". Sem nada na mesma coluna, o foco fica onde está (a tela de
+    // séries usa um link explícito para sair da fileira).
     expect(
       SpatialFocusHelper.moveFocusInDirection(
         LogicalKeyboardKey.arrowUp,
         tester.element(find.byType(Scaffold)),
       ),
-      isTrue,
+      isFalse,
     );
     await tester.pump();
 
-    expect(season.hasPrimaryFocus, isTrue);
-    expect(episode.hasPrimaryFocus, isFalse);
+    expect(episode.hasPrimaryFocus, isTrue);
+    expect(season.hasPrimaryFocus, isFalse);
   });
 
   testWidgets('directional movement stays inside the nearest navigation scope', (

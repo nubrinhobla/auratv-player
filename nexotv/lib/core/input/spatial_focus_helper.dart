@@ -40,9 +40,10 @@ class SpatialFocusHelper {
     return _scrollForNextLazyItem(current, direction, vector.$1 == 0);
   }
 
-  /// Find a directional neighbor in the active FocusScope. Axis distance is
-  /// primary, preserving row/column movement without escaping into unrelated
-  /// panels; screens connect zones explicitly at their edges.
+  /// Find the nearest neighbor in the active FocusScope that lies strictly in
+  /// the requested direction AND on the same row (◀ ▶) or column (▲ ▼).
+  /// When there is no such item, returns null: the focus never jumps to a
+  /// different direction. Screens connect zones explicitly at their edges.
   static FocusNode? _nearestCandidate(
     FocusNode current,
     int dx,
@@ -51,8 +52,7 @@ class SpatialFocusHelper {
     final origin = current.rect;
     FocusNode? bestAligned;
     var bestAlignedGap = double.infinity;
-    FocusNode? bestFallback;
-    var bestFallbackDistance = double.infinity;
+    var bestAlignedMajor = double.infinity;
     final scope = _nearestFocusScope(current);
     final focusableNodes = (scope?.descendants ?? FocusManager.instance.rootScope.descendants)
         .where((node) => _isFocusableNode(node, current))
@@ -80,34 +80,34 @@ class SpatialFocusHelper {
       final majorGap = dx != 0
           ? (dx > 0 ? rect.left - origin.right : origin.left - rect.right)
           : (dy > 0 ? rect.top - origin.bottom : origin.top - rect.bottom);
-      final minorDistance = dx != 0 ? deltaY.abs() : deltaX.abs();
-      final minorExtent = dx != 0
-          ? (origin.height + rect.height) / 2
-          : (origin.width + rect.width) / 2;
-      final projectionsOverlap = minorDistance <= minorExtent;
+      // "Mesma linha" (◀ ▶) ou "mesma coluna" (▲ ▼): as faixas dos dois itens
+      // precisam se sobrepor de verdade (pelo menos 25% do menor item). Itens
+      // vizinhos que só se encostam não contam.
+      final overlap = dx != 0
+          ? math.min(origin.bottom, rect.bottom) - math.max(origin.top, rect.top)
+          : math.min(origin.right, rect.right) - math.max(origin.left, rect.left);
+      final minExtent = dx != 0
+          ? math.min(origin.height, rect.height)
+          : math.min(origin.width, rect.width);
+      final projectionsOverlap = overlap >= 0.25 * minExtent;
 
-      // A candidate aligned on the perpendicular axis always wins. This keeps
-      // LEFT/RIGHT in the same row and UP/DOWN in the same column whenever
-      // possible; otherwise use the nearest geometric fallback.
+      // Regra estrita: só conta quem está na MESMA linha (◀ ▶) ou na MESMA
+      // coluna (▲ ▼). Se não houver ninguém alinhado naquela direção, o foco
+      // não se move para outra direção (nada de diagonais).
+      if (!projectionsOverlap) continue;
+
+      // Mais próximo primeiro pela borda (itens encostados ganham); em empate,
+      // vale a distância entre os centros (o vizinho da mesma coluna).
       final forwardGap = math.max(0.0, majorGap).toDouble();
-      final axisDistance = forwardGap == 0 ? majorDelta : forwardGap;
-      if (projectionsOverlap) {
-        if (axisDistance < bestAlignedGap) {
-          bestAligned = candidate;
-          bestAlignedGap = axisDistance;
-        }
-      } else {
-        final fallbackDistance = math.sqrt(
-          axisDistance * axisDistance + minorDistance * minorDistance,
-        );
-        if (fallbackDistance < bestFallbackDistance) {
-          bestFallback = candidate;
-          bestFallbackDistance = fallbackDistance;
-        }
+      if (forwardGap < bestAlignedGap ||
+          (forwardGap == bestAlignedGap && majorDelta < bestAlignedMajor)) {
+        bestAligned = candidate;
+        bestAlignedGap = forwardGap;
+        bestAlignedMajor = majorDelta;
       }
     }
 
-    return bestAligned ?? bestFallback;
+    return bestAligned;
   }
 
   static FocusScopeNode? _nearestFocusScope(FocusNode node) {
