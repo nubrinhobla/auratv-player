@@ -411,7 +411,6 @@ class WindowsMpvEngine implements AuraPlayerEngine {
   @override
   Future<void> play() async {
     _userPaused = false;
-    if (_isLiveItem) _lastLiveProgressAt = DateTime.now();
     await _player.play();
   }
 
