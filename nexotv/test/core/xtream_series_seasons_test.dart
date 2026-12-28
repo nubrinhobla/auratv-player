@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexotv_player/core/iptv/xtream_client.dart';
+import 'package:nexotv_player/core/models/iptv_models.dart';
 
 XtreamClient _client(String body, {List<String>? urls}) => XtreamClient(
       serverUrl: 'http://painel.exemplo:8080',
@@ -106,5 +107,65 @@ void main() {
     expect(await _client(jsonEncode([])).fetchSeriesSeasons('5'), isEmpty);
     expect(await _client(jsonEncode({'user_info': {'status': 'Active'}})).fetchSeriesSeasons('5'), isEmpty);
     expect(await _client(jsonEncode({'episodes': {}})).fetchSeriesSeasons('5'), isEmpty);
+  });
+
+  test('fetchSeries aceita campo id alternativo e limpa /get.php da URL base', () async {
+    final requested = <String>[];
+    final client = XtreamClient(
+      serverUrl: 'http://painel.exemplo:8080/get.php?username=u&password=p',
+      username: 'u',
+      password: 'p',
+      textFetcher: (url) async {
+        requested.add(url);
+        if (url.contains('action=get_series_categories')) {
+          return jsonEncode([
+            {'category_id': '10', 'category_name': 'Drama'}
+          ]);
+        }
+        return jsonEncode([
+          {'id': 4521, 'title': 'Série XUI', 'category_id': '10'},
+          {'name': 'Sem ID inválido'},
+        ]);
+      },
+    );
+
+    expect(client.baseUrl, 'http://painel.exemplo:8080');
+    final shows = await client.fetchSeries(profileId: 'xt_1');
+    expect(shows.length, 1);
+    expect(shows.single.xtreamSeriesId, '4521');
+    expect(shows.single.title, 'Série XUI');
+    expect(shows.single.groupTitle, 'Drama');
+    expect(requested.last, startsWith('http://painel.exemplo:8080/player_api.php?'));
+  });
+
+  test('SeriesShow preserva temporadas e episódios ao salvar e ler do cache JSON', () {
+    const original = SeriesShow(
+      id: 'm3u_show_1',
+      title: 'Minha Série M3U',
+      groupTitle: 'Séries',
+      seasons: [
+        SeriesSeason(
+          seasonNumber: 1,
+          title: 'Temporada 1',
+          episodes: [
+            SeriesEpisode(
+              id: 'ep_1',
+              seasonNumber: 1,
+              episodeNumber: 1,
+              title: 'Piloto',
+              streamUrl: 'http://srv/series/1.mp4',
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final restored = SeriesShow.fromJson(
+      jsonDecode(jsonEncode(original.toJson())) as Map<String, dynamic>,
+    );
+    expect(restored.seasons.length, 1);
+    expect(restored.seasons.single.episodes.length, 1);
+    expect(restored.seasons.single.episodes.single.title, 'Piloto');
+    expect(restored.seasons.single.episodes.single.streamUrl, 'http://srv/series/1.mp4');
   });
 }

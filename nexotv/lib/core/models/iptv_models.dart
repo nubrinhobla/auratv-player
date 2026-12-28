@@ -467,6 +467,31 @@ class SeriesEpisode {
     this.qualityBadges = const [],
   });
 
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'seasonNumber': seasonNumber,
+        'episodeNumber': episodeNumber,
+        'title': title,
+        'streamUrl': streamUrl,
+        'synopsis': synopsis,
+        'thumbnailUrl': thumbnailUrl,
+        'durationLabel': durationLabel,
+        'qualityBadges': qualityBadges,
+      };
+
+  factory SeriesEpisode.fromJson(Map<String, dynamic> json) => SeriesEpisode(
+        id: '${json['id'] ?? ''}',
+        seasonNumber: (json['seasonNumber'] as num?)?.toInt() ?? 1,
+        episodeNumber: (json['episodeNumber'] as num?)?.toInt() ?? 1,
+        title: json['title'] as String? ?? 'Episódio',
+        streamUrl: json['streamUrl'] as String? ?? '',
+        synopsis: json['synopsis'] as String?,
+        thumbnailUrl: json['thumbnailUrl'] as String?,
+        durationLabel: json['durationLabel'] as String?,
+        qualityBadges:
+            (json['qualityBadges'] as List?)?.cast<String>() ?? const [],
+      );
+
   IptvItem toPlayableItem(
     String showTitle,
     String groupTitle, {
@@ -503,6 +528,21 @@ class SeriesSeason {
     required this.title,
     required this.episodes,
   });
+
+  Map<String, dynamic> toJson() => {
+        'seasonNumber': seasonNumber,
+        'title': title,
+        'episodes': episodes.map((e) => e.toJson()).toList(),
+      };
+
+  factory SeriesSeason.fromJson(Map<String, dynamic> json) => SeriesSeason(
+        seasonNumber: (json['seasonNumber'] as num?)?.toInt() ?? 1,
+        title: json['title'] as String? ?? 'Temporada 1',
+        episodes: (json['episodes'] as List? ?? const [])
+            .whereType<Map>()
+            .map((e) => SeriesEpisode.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+      );
 }
 
 class SeriesShow {
@@ -588,6 +628,7 @@ class SeriesShow {
         'synopsis': synopsis,
         'year': year,
         'qualityBadges': qualityBadges,
+        'seasons': seasons.map((s) => s.toJson()).toList(),
         'xtreamSeriesId': xtreamSeriesId,
         'sourceProfileId': sourceProfileId,
         'addedTimestamp': addedTimestamp,
@@ -605,6 +646,10 @@ class SeriesShow {
         synopsis: json['synopsis'] as String?,
         year: json['year'] as String?,
         qualityBadges: (json['qualityBadges'] as List?)?.cast<String>() ?? const [],
+        seasons: (json['seasons'] as List? ?? const [])
+            .whereType<Map>()
+            .map((s) => SeriesSeason.fromJson(Map<String, dynamic>.from(s)))
+            .toList(),
         xtreamSeriesId: json['xtreamSeriesId'] as String?,
         sourceProfileId: json['sourceProfileId'] as String?,
         addedTimestamp: (json['addedTimestamp'] as num?)?.toInt() ?? 0,

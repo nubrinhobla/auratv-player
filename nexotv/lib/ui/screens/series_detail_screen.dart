@@ -41,7 +41,7 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
   void initState() {
     super.initState();
     _show = widget.show;
-    if (_show.seasons.isEmpty && _show.xtreamSeriesId != null) {
+    if (_show.seasons.isEmpty) {
       _loadSeasons();
     } else {
       _syncSeasonToLastWatched();
@@ -62,7 +62,7 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
       _show = widget.show;
       _selectedSeasonIdx = 0;
       _loadError = null;
-      if (_show.seasons.isEmpty && _show.xtreamSeriesId != null) {
+      if (_show.seasons.isEmpty) {
         _loadSeasons();
       } else {
         _syncSeasonToLastWatched();
@@ -99,7 +99,7 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
       _selectedSeasonIdx = 0;
       _loadError = null;
     });
-    if (_show.seasons.isEmpty && _show.xtreamSeriesId != null) {
+    if (_show.seasons.isEmpty) {
       await _loadSeasons();
     }
   }

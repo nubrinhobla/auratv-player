@@ -21,11 +21,36 @@ class XtreamClient {
     required this.password,
     http.Client? httpClient,
     Future<String> Function(String url)? textFetcher,
-  })  : baseUrl = serverUrl.endsWith('/')
-            ? serverUrl.substring(0, serverUrl.length - 1)
-            : serverUrl,
+  })  : baseUrl = _normalizeBaseUrl(serverUrl),
         _http = httpClient ?? http.Client(),
         _fetchText = textFetcher ?? IptvHttpLoader.loadTextSource;
+
+  /// Limpa a URL do servidor caso o usuário tenha colado `/get.php?...` ou
+  /// `/player_api.php` junto com o endereço do painel.
+  static String _normalizeBaseUrl(String raw) {
+    final trimmed = raw.trim();
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
+      return trimmed.endsWith('/')
+          ? trimmed.substring(0, trimmed.length - 1)
+          : trimmed;
+    }
+    final cleanSegments = [...uri.pathSegments];
+    while (cleanSegments.isNotEmpty) {
+      final last = cleanSegments.last.toLowerCase();
+      if (last == 'player_api.php' ||
+          last == 'get.php' ||
+          last == 'xmltv.php' ||
+          last.isEmpty) {
+        cleanSegments.removeLast();
+      } else {
+        break;
+      }
+    }
+    final origin = '${uri.scheme}://${uri.host}${uri.hasPort ? ':${uri.port}' : ''}';
+    if (cleanSegments.isEmpty) return origin;
+    return '$origin/${cleanSegments.join('/')}';
+  }
 
   Uri _apiUri(String? action, [Map<String, String>? extra]) {
     final params = <String, String>{
@@ -260,7 +285,7 @@ class XtreamClient {
   Future<List<SeriesShow>> fetchSeries({String? profileId}) async {
     final catMap = <String, String>{};
     try {
-      final catsRaw = await IptvHttpLoader.loadTextSource(_apiUri('get_series_categories').toString());
+      final catsRaw = await _fetchText(_apiUri('get_series_categories').toString());
       final cats = jsonDecode(catsRaw);
       if (cats is List) {
         for (final c in cats) {
@@ -271,33 +296,43 @@ class XtreamClient {
       }
     } catch (_) {}
 
-    final seriesRaw = await IptvHttpLoader.loadTextSource(_apiUri('get_series').toString());
+    final seriesRaw = await _fetchText(_apiUri('get_series').toString());
     final list = _extractMapList(jsonDecode(seriesRaw));
     if (list.isEmpty) return [];
 
-    return list.map((raw) {
-      final seriesId = '${raw['series_id'] ?? ''}'.trim();
-      final name = _safeStr(raw['name']) ?? 'Série $seriesId';
+    final shows = <SeriesShow>[];
+    for (final raw in list) {
+      final seriesId = _firstNonEmpty([
+        raw['series_id'],
+        raw['id'],
+        raw['vod_id'],
+        raw['stream_id'],
+      ]);
+      if (seriesId == null) continue;
+      final name = _safeStr(raw['name']) ?? _safeStr(raw['title']) ?? 'Série $seriesId';
       final catName = _resolveCategory(raw, catMap, 'Séries');
       final cover = _resolveImageUrl(raw, ['cover', 'stream_icon', 'poster', 'cover_big']);
       final backdrop = _resolveImageUrl(raw, ['backdrop_path', 'cover_big', 'cover']) ?? cover;
       final rel = _safeStr(raw['releaseDate'] ?? raw['release_date']);
-      return SeriesShow(
-        id: 'xt_series_$seriesId',
-        title: name,
-        groupTitle: catName,
-        posterUrl: cover,
-        backdropUrl: backdrop,
-        synopsis: _safeStr(raw['plot']),
-        year: rel != null ? rel.split('-').first : null,
-        xtreamSeriesId: seriesId,
-        sourceProfileId: profileId,
-        addedTimestamp: _parseTimestamp(raw['last_modified'] ?? raw['added'], seriesId),
-        castNames: parseCastList(_safeStr(raw['cast'])),
-        director: _safeStr(raw['director']),
-        rating: _parseRating(raw['rating'], raw['rating_5based']),
+      shows.add(
+        SeriesShow(
+          id: 'xt_series_$seriesId',
+          title: name,
+          groupTitle: catName,
+          posterUrl: cover,
+          backdropUrl: backdrop,
+          synopsis: _safeStr(raw['plot']),
+          year: rel != null ? rel.split('-').first : null,
+          xtreamSeriesId: seriesId,
+          sourceProfileId: profileId,
+          addedTimestamp: _parseTimestamp(raw['last_modified'] ?? raw['added'], seriesId),
+          castNames: parseCastList(_safeStr(raw['cast'])),
+          director: _safeStr(raw['director']),
+          rating: _parseRating(raw['rating'], raw['rating_5based']),
+        ),
       );
-    }).toList();
+    }
+    return shows;
   }
 
   Future<List<SeriesSeason>> fetchSeriesSeasons(String seriesId) async {

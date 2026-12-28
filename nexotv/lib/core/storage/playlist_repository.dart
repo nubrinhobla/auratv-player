@@ -900,12 +900,25 @@ class AppStateNotifier extends StateNotifier<AppState> {
   }) async {
     state = state.copyWith(isLoading: true, statusMessage: 'Conectando ao servidor Xtream...');
     try {
-      final profileId = 'xt_${DateTime.now().millisecondsSinceEpoch}';
       final client = XtreamClient(
         serverUrl: serverUrl,
         username: username,
         password: password,
       );
+      final incomingProbe = PlaylistProfile(
+        id: 'xt_${DateTime.now().millisecondsSinceEpoch}',
+        name: name,
+        type: 'xtream',
+        url: client.baseUrl,
+        username: username,
+        password: password,
+      );
+      final existingIdx = state.profiles.indexWhere(
+        (p) => _profileKey(p) == _profileKey(incomingProbe),
+      );
+      final profileId =
+          existingIdx >= 0 ? state.profiles[existingIdx].id : incomingProbe.id;
+
       await client.authenticate();
       final live = await client.fetchLiveStreams(profileId: profileId);
       final vod = await client.fetchVodMovies();
@@ -915,7 +928,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
         id: profileId,
         name: name,
         type: 'xtream',
-        url: serverUrl,
+        url: client.baseUrl,
         username: username,
         password: password,
         epgUrl: client.xmltvEpgUrl,
@@ -975,47 +988,67 @@ class AppStateNotifier extends StateNotifier<AppState> {
   }
 
   Future<SeriesShow> loadSeriesSeasonsIfNeeded(SeriesShow show) async {
-    if (show.seasons.isNotEmpty || show.xtreamSeriesId == null) return show;
-
-    final candidates = state.profiles
-        .where((p) =>
-            p.type == 'xtream' &&
-            p.url.isNotEmpty &&
-            p.username != null &&
-            p.password != null)
-        .toList();
-    if (candidates.isEmpty) {
-      throw Exception(
-        'Nenhuma lista Xtream configurada para buscar os episódios desta série.',
-      );
-    }
-    // Tenta primeiro a lista de origem da série; depois as outras, se houver.
-    candidates.sort((a, b) => (a.id == show.sourceProfileId ? 0 : 1)
-        .compareTo(b.id == show.sourceProfileId ? 0 : 1));
+    if (show.seasons.isNotEmpty) return show;
 
     List<SeriesSeason> seasons = const [];
     Object? lastError;
-    for (final profile in candidates) {
-      try {
-        final client = XtreamClient(
-          serverUrl: profile.url,
-          username: profile.username!,
-          password: profile.password!,
-        );
-        seasons = await client.fetchSeriesSeasons(show.xtreamSeriesId!);
-        if (seasons.isNotEmpty) break;
-      } catch (e) {
-        lastError = e;
+    final xtreamId = show.xtreamSeriesId?.trim();
+
+    if (xtreamId != null && xtreamId.isNotEmpty) {
+      final candidates = state.profiles
+          .where((p) =>
+              p.type == 'xtream' &&
+              p.url.isNotEmpty &&
+              p.username != null &&
+              p.password != null)
+          .toList();
+      if (candidates.isEmpty) {
+        lastError =
+            'Nenhuma lista Xtream configurada para buscar os episódios desta série.';
+      } else {
+        // Tenta primeiro a lista de origem da série; depois as outras, se houver.
+        candidates.sort((a, b) => (a.id == show.sourceProfileId ? 0 : 1)
+            .compareTo(b.id == show.sourceProfileId ? 0 : 1));
+        for (final profile in candidates) {
+          try {
+            final client = XtreamClient(
+              serverUrl: profile.url,
+              username: profile.username!,
+              password: profile.password!,
+            );
+            seasons = await client.fetchSeriesSeasons(xtreamId);
+            if (seasons.isNotEmpty) break;
+          } catch (e) {
+            lastError = e;
+          }
+        }
       }
     }
+
+    // Fallback M3U / cache antigo: reconstrói temporadas a partir dos itens de série carregados.
+    if (seasons.isEmpty) {
+      final targetTitle = normalizeMovieKey(show.title);
+      final regrouped = _groupM3uSeries(state.items);
+      for (final candidate in regrouped) {
+        if (candidate.id == show.id ||
+            (targetTitle.isNotEmpty &&
+                normalizeMovieKey(candidate.title) == targetTitle)) {
+          seasons = candidate.seasons;
+          if (seasons.isNotEmpty) break;
+        }
+      }
+    }
+
     if (seasons.isEmpty && lastError != null) {
       throw Exception('$lastError');
     }
+    if (seasons.isEmpty) return show;
 
     final updated = show.copyWith(seasons: seasons);
-    state = state.copyWith(
-      seriesShows: state.seriesShows.map((s) => s.id == show.id ? updated : s).toList(),
-    );
+    final nextSeries =
+        state.seriesShows.map((s) => s.id == show.id ? updated : s).toList();
+    state = state.copyWith(seriesShows: nextSeries);
+    await _saveCatalogCache(state.items, nextSeries);
     return updated;
   }
 
