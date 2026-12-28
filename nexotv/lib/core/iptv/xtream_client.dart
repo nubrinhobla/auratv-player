@@ -11,15 +11,21 @@ class XtreamClient {
   final String password;
   final http.Client _http;
 
+  /// Busca o texto de uma URL. Em produção usa o carregador padrão (com
+  /// User-Agent de player); nos testes pode ser trocado por uma função falsa.
+  final Future<String> Function(String url) _fetchText;
+
   XtreamClient({
     required String serverUrl,
     required this.username,
     required this.password,
     http.Client? httpClient,
+    Future<String> Function(String url)? textFetcher,
   })  : baseUrl = serverUrl.endsWith('/')
             ? serverUrl.substring(0, serverUrl.length - 1)
             : serverUrl,
-        _http = httpClient ?? http.Client();
+        _http = httpClient ?? http.Client(),
+        _fetchText = textFetcher ?? IptvHttpLoader.loadTextSource;
 
   Uri _apiUri(String? action, [Map<String, String>? extra]) {
     final params = <String, String>{
@@ -295,34 +301,51 @@ class XtreamClient {
   }
 
   Future<List<SeriesSeason>> fetchSeriesSeasons(String seriesId) async {
-    final rawBody = await IptvHttpLoader.loadTextSource(
+    final rawBody = await _fetchText(
       _apiUri('get_series_info', {'series_id': seriesId}).toString(),
     );
     final decoded = jsonDecode(rawBody);
-    if (decoded is! Map) return [];
-    final episodesRaw = decoded['episodes'];
+    final episodesRaw = _extractEpisodesNode(decoded);
+    if (episodesRaw == null) return [];
 
     final seasons = <SeriesSeason>[];
 
-    List<SeriesEpisode> parseEpList(List list, int seasonNum) {
+    List<SeriesEpisode> parseEpisodes(Iterable list, int seasonNum) {
       final eps = <SeriesEpisode>[];
-      for (int i = 0; i < list.length; i++) {
-        final ep = list[i];
-        if (ep is! Map) continue;
-        final epId = '${ep['id'] ?? ''}';
-        if (epId.isEmpty) continue;
-        final ext = _safeStr(ep['container_extension']) ?? 'mp4';
-        final epNum = int.tryParse('${ep['episode_num'] ?? ''}') ?? (i + 1);
-        final info = ep['info'] is Map ? ep['info'] as Map : const {};
+      int index = 0;
+      for (final raw in list) {
+        index++;
+        if (raw is! Map) continue;
+        final epId = _firstNonEmpty([
+          raw['id'],
+          raw['episode_id'],
+          raw['stream_id'],
+          raw['vod_id'],
+        ]);
+        if (epId == null) continue;
+        final ext = _safeStr(raw['container_extension']) ??
+            _safeStr(raw['extension']) ??
+            _safeStr(raw['ext']) ??
+            'mp4';
+        final epNum =
+            int.tryParse('${raw['episode_num'] ?? raw['episode'] ?? raw['number'] ?? ''}') ??
+                index;
+        final info = raw['info'] is Map ? raw['info'] as Map : const {};
         eps.add(
           SeriesEpisode(
             id: 'xt_ep_$epId',
             seasonNumber: seasonNum,
             episodeNumber: epNum,
-            title: _safeStr(ep['title']) ?? 'Episódio $epNum',
+            title: _safeStr(raw['title']) ?? _safeStr(raw['name']) ?? 'Episódio $epNum',
             streamUrl: '$baseUrl/series/$username/$password/$epId.$ext',
-            synopsis: _safeStr(info['plot']) ?? _safeStr(info['overview']) ?? _safeStr(info['description']) ?? _safeStr(ep['plot']),
-            thumbnailUrl: _safeStr(info['movie_image']) ?? _safeStr(info['cover_big']) ?? _safeStr(info['still_path']) ?? _safeStr(ep['cover']),
+            synopsis: _safeStr(info['plot']) ??
+                _safeStr(info['overview']) ??
+                _safeStr(info['description']) ??
+                _safeStr(raw['plot']),
+            thumbnailUrl: _safeStr(info['movie_image']) ??
+                _safeStr(info['cover_big']) ??
+                _safeStr(info['still_path']) ??
+                _safeStr(raw['cover']),
             durationLabel: _safeDuration(info['duration'] ?? info['duration_secs']),
           ),
         );
@@ -331,48 +354,92 @@ class XtreamClient {
       return eps;
     }
 
+    void addSeason(int seasonNum, List<SeriesEpisode> eps) {
+      if (eps.isEmpty) return;
+      seasons.add(SeriesSeason(
+        seasonNumber: seasonNum,
+        title: 'Temporada $seasonNum',
+        episodes: eps,
+      ));
+    }
+
     if (episodesRaw is Map) {
+      // Formato padrão: {"1": [episódios], "2": [episódios]}
+      int fallbackSeason = 1;
       for (final entry in episodesRaw.entries) {
-        final seasonNum = int.tryParse('${entry.key}') ?? (seasons.length + 1);
-        if (entry.value is List) {
-          final epList = parseEpList(entry.value as List, seasonNum);
-          if (epList.isNotEmpty) {
-            seasons.add(SeriesSeason(
-              seasonNumber: seasonNum,
-              title: 'Temporada $seasonNum',
-              episodes: epList,
-            ));
+        final seasonNum = int.tryParse('${entry.key}'.trim()) ?? fallbackSeason;
+        final value = entry.value;
+        if (value is List) {
+          addSeason(seasonNum, parseEpisodes(value, seasonNum));
+        } else if (value is Map) {
+          if (value['episodes'] is List) {
+            addSeason(seasonNum, parseEpisodes(value['episodes'] as List, seasonNum));
+          } else if (_looksLikeEpisode(value)) {
+            addSeason(seasonNum, parseEpisodes([value], seasonNum));
+          } else {
+            // Mapa "id do episódio -> episódio"
+            addSeason(seasonNum, parseEpisodes(value.values, seasonNum));
           }
         }
+        fallbackSeason++;
       }
     } else if (episodesRaw is List) {
-      for (int idx = 0; idx < episodesRaw.length; idx++) {
-        final entry = episodesRaw[idx];
-        if (entry is List) {
-          final epList = parseEpList(entry, idx + 1);
-          if (epList.isNotEmpty) {
-            seasons.add(SeriesSeason(
-              seasonNumber: idx + 1,
-              title: 'Temporada ${idx + 1}',
-              episodes: epList,
-            ));
-          }
+      final isListOfLists =
+          episodesRaw.isNotEmpty && episodesRaw.every((entry) => entry is List);
+      if (isListOfLists) {
+        // Lista de temporadas: [[episódios da 1], [episódios da 2], ...]
+        for (int idx = 0; idx < episodesRaw.length; idx++) {
+          addSeason(idx + 1, parseEpisodes(episodesRaw[idx] as List, idx + 1));
         }
-      }
-      if (seasons.isEmpty && episodesRaw.isNotEmpty && episodesRaw.first is Map) {
-        final epList = parseEpList(episodesRaw, 1);
-        if (epList.isNotEmpty) {
-          seasons.add(SeriesSeason(
-            seasonNumber: 1,
-            title: 'Temporada 1',
-            episodes: epList,
-          ));
+      } else {
+        // Lista plana de episódios: agrupa pelo campo "season" quando existir.
+        final bySeason = <int, List<dynamic>>{};
+        for (final raw in episodesRaw) {
+          if (raw is! Map) continue;
+          final season = int.tryParse(
+                '${raw['season'] ?? raw['season_num'] ?? raw['season_number'] ?? ''}',
+              ) ??
+              1;
+          bySeason.putIfAbsent(season, () => []).add(raw);
+        }
+        for (final entry in bySeason.entries) {
+          addSeason(entry.key, parseEpisodes(entry.value, entry.key));
         }
       }
     }
 
     seasons.sort((a, b) => a.seasonNumber.compareTo(b.seasonNumber));
     return seasons;
+  }
+
+  /// Acha o nó de episódios na resposta, aceitando os formatos usados pelos
+  /// painéis IPTV: {"episodes": ...}, {"data": ...}, a própria resposta sendo
+  /// o mapa de temporadas, ou uma lista.
+  static dynamic _extractEpisodesNode(dynamic decoded) {
+    if (decoded is List) return decoded;
+    if (decoded is! Map) return null;
+    for (final key in const ['episodes', 'episode', 'data', 'seasons', 'season', 'results']) {
+      final value = decoded[key];
+      if (value is List || value is Map) return value;
+    }
+    final values = decoded.values;
+    if (values.isNotEmpty && values.every((value) => value is List || value is Map)) {
+      return decoded;
+    }
+    return null;
+  }
+
+  static bool _looksLikeEpisode(Map raw) =>
+      raw.containsKey('id') || raw.containsKey('episode_id');
+
+  static String? _firstNonEmpty(List<dynamic> values) {
+    for (final value in values) {
+      if (value == null) continue;
+      final text = '$value'.trim();
+      if (text.isEmpty || text.toLowerCase() == 'null') continue;
+      return text;
+    }
+    return null;
   }
 
   Future<Map<String, String?>> fetchVodInfo(String vodId) async {

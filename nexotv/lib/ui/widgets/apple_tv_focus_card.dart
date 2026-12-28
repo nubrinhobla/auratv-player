@@ -129,7 +129,7 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 AnimatedScale(
-                  scale: _focused ? 1.055 : 1.0,
+                  scale: _focused ? 1.07 : 1.0,
                   duration: const Duration(milliseconds: 180),
                   curve: Curves.easeOutCubic,
                   child: AnimatedContainer(
@@ -140,29 +140,14 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
                       borderRadius: BorderRadius.circular(widget.isPortraitPoster ? 18 : 14),
                       color: const Color(0xFF1A1C24),
                       border: Border.all(
-                        color: _focused ? Colors.white : const Color(0x1FFFFFFF),
+                        color: _focused
+                            ? AppleTvColors.auroraRing
+                            : const Color(0x1FFFFFFF),
                         width: _focused ? 3.0 : 0.8,
                       ),
                       boxShadow: _focused
-                          ? [
-                              BoxShadow(
-                                color: Colors.white.withOpacity(0.28),
-                                blurRadius: 22,
-                                spreadRadius: 1,
-                              ),
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.75),
-                                blurRadius: 28,
-                                offset: const Offset(0, 14),
-                              ),
-                            ]
-                          : [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.4),
-                                blurRadius: 12,
-                                offset: const Offset(0, 6),
-                              ),
-                            ],
+                          ? AppleTvAura.focused()
+                          : AppleTvAura.resting(),
                     ),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(widget.isPortraitPoster ? 15 : 11),

@@ -122,6 +122,37 @@ class CatchupUrlBuilder {
     return null;
   }
 
+  /// Lista ordenada de variações da MESMA gravação. Servidores IPTV divergem em
+  /// fuso horário, extensão (.ts/.m3u8) e caminho (/timeshift, /archive); o
+  /// player tenta cada uma até uma funcionar, em vez de desistir na primeira.
+  static List<String> replayFallbackUrls(String rawReplayUrl) {
+    final candidates = <String>[];
+    void add(String? url) {
+      if (url == null || url.isEmpty) return;
+      if (!candidates.contains(url)) candidates.add(url);
+    }
+
+    add(rawReplayUrl);
+    add(alternateXtreamReplayUrl(rawReplayUrl));
+
+    final uri = Uri.tryParse(rawReplayUrl);
+    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+      final segments = uri.pathSegments;
+      final last = segments.isNotEmpty ? segments.last.toLowerCase() : '';
+      final streamMatch = RegExp(r'^(\d+)\.(ts|m3u8)$').firstMatch(last);
+      if (streamMatch != null) {
+        final streamId = streamMatch.group(1)!;
+        final currentExt = streamMatch.group(2)!.toLowerCase();
+        final otherExt = currentExt == 'ts' ? 'm3u8' : 'ts';
+        final swapped = [...segments];
+        swapped[swapped.length - 1] = '$streamId.$otherExt';
+        add(uri.replace(pathSegments: swapped).toString());
+      }
+    }
+
+    return candidates;
+  }
+
   /// Produces the UTC wall-clock variant used by Xtream servers that interpret
   /// timeshift timestamps as UTC rather than as the EPG's local wall clock.
   /// The offset is injectable so this behavior can be tested deterministically.
@@ -211,6 +242,15 @@ class CatchupUrlBuilder {
       updated[tsIndex + 4] = utcStart;
       out.add(uri.replace(pathSegments: updated).toString());
     }
+    // 1b) Mesmo caminho, trocando a extensão (.ts <-> .m3u8): alguns painéis
+    // só entregam o arquivo em um dos dois formatos.
+    final streamFile = segments[tsIndex + 5];
+    final otherExt = streamFile.toLowerCase().endsWith('.ts') ? 'm3u8' : 'ts';
+    final swapped = [...segments];
+    swapped[tsIndex + 5] = '$streamId.$otherExt';
+    final swappedUrl = uri.replace(pathSegments: swapped).toString();
+    if (!out.contains(swappedUrl)) out.add(swappedUrl);
+
     // 2) Formatos de query, nos dois horários.
     for (final currentStart in starts) {
       final query = 'username=${Uri.encodeQueryComponent(user)}'

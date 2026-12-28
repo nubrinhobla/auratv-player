@@ -976,23 +976,42 @@ class AppStateNotifier extends StateNotifier<AppState> {
 
   Future<SeriesShow> loadSeriesSeasonsIfNeeded(SeriesShow show) async {
     if (show.seasons.isNotEmpty || show.xtreamSeriesId == null) return show;
-    final profile = state.profiles.firstWhere(
-      (p) => p.id == show.sourceProfileId && p.type == 'xtream',
-      orElse: () => state.profiles.lastWhere(
-        (p) => p.type == 'xtream',
-        orElse: () => const PlaylistProfile(id: '', name: '', type: '', url: ''),
-      ),
-    );
-    if (profile.url.isEmpty || profile.username == null || profile.password == null) {
-      return show;
+
+    final candidates = state.profiles
+        .where((p) =>
+            p.type == 'xtream' &&
+            p.url.isNotEmpty &&
+            p.username != null &&
+            p.password != null)
+        .toList();
+    if (candidates.isEmpty) {
+      throw Exception(
+        'Nenhuma lista Xtream configurada para buscar os episódios desta série.',
+      );
+    }
+    // Tenta primeiro a lista de origem da série; depois as outras, se houver.
+    candidates.sort((a, b) => (a.id == show.sourceProfileId ? 0 : 1)
+        .compareTo(b.id == show.sourceProfileId ? 0 : 1));
+
+    List<SeriesSeason> seasons = const [];
+    Object? lastError;
+    for (final profile in candidates) {
+      try {
+        final client = XtreamClient(
+          serverUrl: profile.url,
+          username: profile.username!,
+          password: profile.password!,
+        );
+        seasons = await client.fetchSeriesSeasons(show.xtreamSeriesId!);
+        if (seasons.isNotEmpty) break;
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    if (seasons.isEmpty && lastError != null) {
+      throw Exception('$lastError');
     }
 
-    final client = XtreamClient(
-      serverUrl: profile.url,
-      username: profile.username!,
-      password: profile.password!,
-    );
-    final seasons = await client.fetchSeriesSeasons(show.xtreamSeriesId!);
     final updated = show.copyWith(seasons: seasons);
     state = state.copyWith(
       seriesShows: state.seriesShows.map((s) => s.id == show.id ? updated : s).toList(),
@@ -1002,8 +1021,8 @@ class AppStateNotifier extends StateNotifier<AppState> {
 
   List<SeriesShow> _groupM3uSeries(List<IptvItem> parsed) {
     final patterns = [
-      RegExp(r'^(.*?)[\s\-|:]+?[ST](\d{1,2})\s*[-_.]?\s*E(\d{1,3})', caseSensitive: false),
-      RegExp(r'^(.*?)[\s\-|:]+?(\d{1,2})x(\d{1,3})', caseSensitive: false),
+      RegExp(r'^(.*?)[\s\-|:]+?[ST](\d{1,2})\s*[-_.]?\s*E(?:P(?:IS[OÓ]DIO)?\.?)?\s*(\d{1,3})', caseSensitive: false),
+      RegExp(r'^(.*?)[\s\-|:]+?(\d{1,2})\s*[xX]\s*(\d{1,3})', caseSensitive: false),
       RegExp(r'^(.*?)[\s\-|:]+?TEMPORADA\s*(\d{1,2})\s*[\-–|:\s]+EP(?:IS[OÓ]DIO)?\.?\s*(\d{1,3})', caseSensitive: false),
       RegExp(r'^(.*?)[\s\-|:]+?EP(?:IS[OÓ]DIO)?\.?\s*(\d{1,3})', caseSensitive: false),
     ];

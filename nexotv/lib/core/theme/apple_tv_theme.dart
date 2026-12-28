@@ -19,13 +19,49 @@ class AppleTvColors {
   static const Color hdrCyan = Color(0xFF54D7E8);
   static const Color liveRed = Color(0xFFFF5263);
   static const Color atmosPurple = Color(0xFFC084FC);
+
+  // Identidade "aurora": o anel de foco recebe dois tons de luz, e o card
+  // focado ganha halo suave. Referência visual: Apple TV + Prime Video.
+  static const Color auroraRing = Color(0xFFC9B4FF);
+  static const Color auroraGlow = Color(0x669B6DFF);
+  static const Color auroraHalo = Color(0x3354D7E8);
+}
+
+/// Brilho reutilizável do item focado. Usar o mesmo halo em todas as telas é o
+/// que faz a navegação parecer consistente — cada streaming tem o seu.
+class AppleTvAura {
+  static List<BoxShadow> focused({double scale = 1.0}) => [
+        BoxShadow(
+          color: AppleTvColors.auroraGlow,
+          blurRadius: 34 * scale,
+          spreadRadius: 3 * scale,
+        ),
+        BoxShadow(
+          color: AppleTvColors.auroraHalo,
+          blurRadius: 52 * scale,
+          spreadRadius: 7 * scale,
+        ),
+        BoxShadow(
+          color: Colors.black.withOpacity(0.72),
+          blurRadius: 30 * scale,
+          offset: const Offset(0, 16),
+        ),
+      ];
+
+  static List<BoxShadow> resting() => [
+        BoxShadow(
+          color: Colors.black.withOpacity(0.4),
+          blurRadius: 12,
+          offset: const Offset(0, 6),
+        ),
+      ];
 }
 
 class AppleTvTheme {
   static WidgetStateProperty<BorderSide?> _focusRingSide([Color defaultColor = Colors.transparent]) =>
       WidgetStateProperty.resolveWith((states) {
         if (states.contains(WidgetState.focused)) {
-          return const BorderSide(color: Colors.white, width: 2.6);
+          return const BorderSide(color: AppleTvColors.auroraRing, width: 3.0);
         }
         return defaultColor == Colors.transparent
             ? null

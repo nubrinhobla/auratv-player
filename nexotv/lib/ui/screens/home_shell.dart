@@ -246,13 +246,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       initialGroupKey: initialGroupKey,
       onOpenFullscreen: (channel, groupChannels) {
         final idx = groupChannels.indexWhere((c) => c.id == channel.id);
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => CinemaPlayerScreen(
-              item: channel,
-              queueItems: groupChannels,
-              initialQueueIndex: idx >= 0 ? idx : 0,
-            ),
+        _pushAndRestoreFocus(
+          CinemaPlayerScreen(
+            item: channel,
+            queueItems: groupChannels,
+            initialQueueIndex: idx >= 0 ? idx : 0,
           ),
         );
       },
@@ -269,6 +267,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       setState(() {
         _selectedMovieDetail = null;
         _selectedSeriesDetail = null;
+      });
+      // Devolve o foco ao conteúdo: sem isso o controle fica "solto" ao fechar
+      // um detalhe em Android TV, e nenhuma opção aparece marcada.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _restoreContentFocus();
       });
       return;
     }
@@ -309,10 +312,27 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     }
   }
 
+  /// Devolve o foco ao painel de conteúdo da aba atual.
+  /// Usamos ao voltar do player, da busca, dos perfis e ao fechar um detalhe:
+  /// sem isso o controle fica "solto" e nenhuma opção aparece marcada na TV.
+  void _restoreContentFocus() {
+    if (!mounted) return;
+    SpatialFocusHelper.focusBestVisibleInNode(_contentPanelNode, context);
+  }
+
+  /// Abre uma tela em cima da atual e, quando ela fecha, devolve o foco ao
+  /// conteúdo da aba onde o usuário estava antes.
+  Future<void> _pushAndRestoreFocus(Widget screen) async {
+    final navigator = Navigator.of(context);
+    await navigator.push(MaterialPageRoute(builder: (_) => screen));
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _restoreContentFocus();
+    });
+  }
+
   void _openPlayer(IptvItem item) {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => CinemaPlayerScreen(item: item)),
-    );
+    _pushAndRestoreFocus(CinemaPlayerScreen(item: item));
   }
 
   void _openItemSmart(IptvItem item) {
@@ -342,20 +362,16 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   }
 
   void _openSearch() {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => GlobalSearchScreen(
-          onPlayItem: _openItemSmart,
-          onOpenSeries: _openSeries,
-        ),
+    _pushAndRestoreFocus(
+      GlobalSearchScreen(
+        onPlayItem: _openItemSmart,
+        onOpenSeries: _openSeries,
       ),
     );
   }
 
   void _openProfiles() {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const ProfileSwitcherScreen()),
-    );
+    _pushAndRestoreFocus(const ProfileSwitcherScreen());
   }
 
   Future<void> _createFavoriteCollection() async {
