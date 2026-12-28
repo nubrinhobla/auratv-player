@@ -1,0 +1,52 @@
+NEXO TV - ATUALIZACAO + COMPILACAO CORRIGIDA
+==========================================
+
+IMPORTANTE (leia primeiro):
+O arquivo de compilacao antigo (.github/workflows/build.yml) esta apontado
+para a RAIZ do repositorio, ou seja, para o AuraTV. Por isso os APKs que
+vocês baixava se chamam AuraTV-*.apk e NUNCA vieram do nexotv.
+Neste pacote entra um arquivo novo (.github/workflows/build-nexotv.yml) que
+compila o nexotv/ e publica os APKs com o nome NexoTV-*.
+
+O QUE FAZER (no computador):
+1. Extraia este .zip (botao direito -> "Extrair tudo").
+2. Vai aparecer a pasta "nexotv-atualizacao".
+3. No GitHub, abra: https://github.com/nubrinhobla/auratv-player
+4. Clique em "Add file" -> "Upload files".
+5. Arraste TUDO o que esta dentro da pasta extraida:
+   - a pasta "nexotv" (as melhorias de navegacao, replays e visual)
+   - a pasta ".github" (o workflow novo do Nexo TV)
+   - os arquivos soltos ".gitignore" e "LICENSE"
+   O GitHub avisa que alguns arquivos serao substituidos: e isso mesmo.
+6. Clique no botao verde "Commit changes".
+   Se aparecer outra janela, clique de novo em "Commit changes".
+
+O QUE VAI ACONTECER:
+- As melhorias entram no nexotv/ (6 arquivos de codigo substituidos).
+- A partir de agora a aba "Actions" roda o job "Build Nexo TV" e publica:
+  NexoTV-AndroidTV14-APKs | NexoTV-Windows-x64 | NexoTV-KitKat4.4
+- O workflow antigo (AuraTV) continua existindo; quando quiser, pode apagar
+  o arquivo .github/workflows/build.yml pelo site do GitHub para nao rodar
+  duas compilacoes a cada commit.
+
+ARQUIVOS DE CODIGO QUE MUDARAM (todos dentro de nexotv/):
+- lib/core/input/spatial_focus_helper.dart   (motor das setas)
+- lib/ui/screens/home_shell.dart             (menu lateral e abas)
+- lib/core/iptv/catchup_url_builder.dart     (endereco do replay)
+- lib/ui/screens/cinema_player_screen.dart   (player em tela cheia)
+- lib/core/theme/apple_tv_theme.dart         (cores e brilhos)
+- lib/ui/widgets/apple_tv_focus_card.dart    (cartaz dos filmes)
+
+COMO TESTAR (em 2 minutos, no APK NexoTV-AndroidTV14-Box-ARM64.apk):
+1. Ao abrir o app, o menu da esquerda deve ja estar aberto.
+2. Entre em Filmes. A seta para a esquerda na borda da fileira leva ao menu;
+   a seta para a direita dentro do menu volta ao conteudo.
+3. Ande para a direita ate a ponta da fileira: o foco volta para o comeco da
+   MESMA fileira (nao salta para outra direcao).
+4. Cima/baixo so andam na mesma coluna; se nao ha nada ali, o foco fica onde
+   esta.
+5. Em TV ao vivo, abra um replay de horas atras: se o primeiro formato falhar,
+   aparece "Tentando reprise em formato alternativo" e ele tenta o proximo.
+6. Passe o controle pelos cartazes: o focado acende com halo violeta e ciano.
+
+Duvida? Volte na conversa e me pergunte do seu jeito.
