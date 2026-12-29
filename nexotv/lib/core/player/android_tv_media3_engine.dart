@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import '../models/iptv_models.dart';
 import 'aura_player_engine.dart';
+import 'live_stream_transport_policy.dart';
 
 /// Motor nativo Android TV 14 (API 34) usando AndroidX Media3 (ExoPlayer).
 /// Entrega decodificação hardware 4K60 HEVC/AV1, Dolby Vision (Perfis 5/7/8),
@@ -54,6 +55,10 @@ class AndroidTvMedia3Engine implements AuraPlayerEngine {
         duration: Duration(milliseconds: (event['durationMs'] as num?)?.toInt() ?? 0),
         errorMessage: event['error'] as String?,
         isEnded: event['isEnded'] == true,
+        timeshiftBufferSeconds:
+            (event['timeshiftBufferSeconds'] as num?)?.toInt() ?? 0,
+        timeshiftBehindSeconds:
+            (event['timeshiftBehindSeconds'] as num?)?.toInt() ?? 0,
       ));
     } else if (type == 'telemetry') {
       _telemetryCtrl.add(StreamTelemetry(
@@ -120,6 +125,7 @@ class AndroidTvMedia3Engine implements AuraPlayerEngine {
       'matchContentFrameRate': settings.matchContentFrameRate,
       'enableDolbyVision': settings.enableDolbyVision,
       'bufferDurationMs': settings.bufferDurationMs,
+      'enableLiveTimeshift': settings.enableLiveTimeshift,
     });
   }
 
@@ -128,6 +134,10 @@ class AndroidTvMedia3Engine implements AuraPlayerEngine {
     await _method.invokeMethod('open', {
       'url': item.streamUrl,
       'isLive': item.contentType == MediaContentType.live,
+      'isDirectLiveMpegTs': LiveStreamTransportPolicy.isDirectLiveMpegTs(
+        item.streamUrl,
+        isLive: item.contentType == MediaContentType.live,
+      ),
       'userAgent': item.userAgent,
       'referrer': item.referrer,
       'drmScheme': item.drm?.scheme,

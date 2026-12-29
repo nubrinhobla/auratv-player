@@ -12,7 +12,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
-import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -68,9 +67,6 @@ public class PlayerActivity extends Activity {
     private Button btnFav;
     private Button btnSkipIntro;
     private int liveRecoveryAttempts = 0;
-    private long lastLivePositionMs = 0L;
-    private long lastLiveProgressAtMs = 0L;
-    private long liveBufferingSinceMs = 0L;
     private boolean liveRecoveryPending = false;
     private boolean liveFailureNotified = false;
     private int liveRecoveryGeneration = 0;
@@ -106,7 +102,6 @@ public class PlayerActivity extends Activity {
     private final Runnable tickTask = new Runnable() {
         @Override public void run() {
             updateProgressUi();
-            checkLiveStreamHealth();
             if (clockView != null) {
                 clockView.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date()));
             }
@@ -414,8 +409,6 @@ public class PlayerActivity extends Activity {
             @Override public void onPrepared(MediaPlayer mp) {
                 activeMediaPlayer = mp;
                 loadingSpinner.setVisibility(View.GONE);
-                liveBufferingSinceMs = 0L;
-                lastLiveProgressAtMs = nowMs();
                 int w = mp.getVideoWidth();
                 int h = mp.getVideoHeight();
                 if (w > 0 && h > 0) {
@@ -465,13 +458,8 @@ public class PlayerActivity extends Activity {
             @Override public boolean onInfo(MediaPlayer mp, int what, int extra) {
                 if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
                     loadingSpinner.setVisibility(View.VISIBLE);
-                    if (isCurrentLive() && liveBufferingSinceMs == 0L) {
-                        liveBufferingSinceMs = nowMs();
-                    }
                 } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
                     loadingSpinner.setVisibility(View.GONE);
-                    liveBufferingSinceMs = 0L;
-                    lastLiveProgressAtMs = nowMs();
                 }
                 return false;
             }
@@ -876,26 +864,6 @@ public class PlayerActivity extends Activity {
         updateProgressUi();
     }
 
-    private void checkLiveStreamHealth() {
-        if (!isCurrentLive() || liveRecoveryPending || videoView == null) return;
-        long now = nowMs();
-        if (liveBufferingSinceMs > 0 && now - liveBufferingSinceMs >= 25000L) {
-            scheduleLiveRecovery();
-            return;
-        }
-        if (!isCurrentPlaying()) return;
-        long position = getCurrentPositionMs();
-        if (position > 0 && position != lastLivePositionMs) {
-            lastLivePositionMs = position;
-            lastLiveProgressAtMs = now;
-            liveBufferingSinceMs = 0L;
-            liveRecoveryAttempts = 0;
-            liveFailureNotified = false;
-        } else if (position > 0 && now - lastLiveProgressAtMs >= 15000L) {
-            scheduleLiveRecovery();
-        }
-    }
-
     private void scheduleLiveRecovery() {
         if (!isCurrentLive() || liveRecoveryPending) return;
         if (liveRecoveryAttempts >= 5) {
@@ -928,18 +896,11 @@ public class PlayerActivity extends Activity {
                         videoView.setVideoURI(streamUri);
                     }
                     videoView.start();
-                    liveBufferingSinceMs = nowMs();
-                    lastLiveProgressAtMs = liveBufferingSinceMs;
-                    lastLivePositionMs = 0L;
                 } catch (Exception e) {
                     scheduleLiveRecovery();
                 }
             }
         }, Math.min(4000L, 700L * attempt));
-    }
-
-    private long nowMs() {
-        return SystemClock.elapsedRealtime();
     }
 
     private void playAt(int idx) {
@@ -951,9 +912,6 @@ public class PlayerActivity extends Activity {
         liveRecoveryPending = false;
         liveRecoveryGeneration++;
         liveFailureNotified = false;
-        liveBufferingSinceMs = 0L;
-        lastLivePositionMs = 0L;
-        lastLiveProgressAtMs = nowMs();
         titleView.setText(titles != null && currentIndex < titles.size() ? titles.get(currentIndex) : "Nexo TV");
         resView.setText("");
         loadingSpinner.setVisibility(View.VISIBLE);
