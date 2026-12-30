@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'tv_device_layout.dart';
 
 /// Directional navigation shared by the remote, gamepads, and mini keyboards.
 ///
@@ -157,6 +158,10 @@ class SpatialFocusHelper {
 
   static void _requestFocusAndReveal(FocusNode node, bool verticalMove) {
     node.requestFocus();
+    if (TvDeviceLayout.isAndroidTv) {
+      revealOnTv(node);
+      return;
+    }
     final targetContext = node.context;
     if (targetContext == null) return;
 
@@ -182,6 +187,36 @@ class SpatialFocusHelper {
     });
   }
 
+  // Coalesce requests from traversal and widgets. Do not animate multiple
+  // nested scrollables while the remote is repeating directional events.
+  static final Set<FocusNode> _pendingTvReveal = <FocusNode>{};
+
+  static void revealOnTv(FocusNode? node) {
+    if (node == null || !_pendingTvReveal.add(node)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pendingTvReveal.remove(node);
+      final context = node.context;
+      if (context == null || !context.mounted || !node.hasPrimaryFocus) return;
+      final target = node.rect;
+      final clipped = _ancestorScrollables(context).any((scrollable) {
+        final box = scrollable.context.findRenderObject();
+        if (box is! RenderBox || !box.hasSize) return false;
+        final viewport = MatrixUtils.transformRect(
+          box.getTransformTo(null), Offset.zero & box.size,
+        );
+        final vertical = axisDirectionToAxis(scrollable.position.axisDirection) == Axis.vertical;
+        return vertical
+            ? target.top < viewport.top - 1 || target.bottom > viewport.bottom + 1
+            : target.left < viewport.left - 1 || target.right > viewport.right + 1;
+      });
+      if (clipped) {
+        Scrollable.ensureVisible(context,
+          alignment: 0.42, duration: Duration.zero);
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   /// Lazy builders only mount nearby children. If no directional target exists
   /// in the focus tree, nudge the matching scroll axis by less than one item and
   /// focus the newly built nearest item after layout.
@@ -204,7 +239,10 @@ class SpatialFocusHelper {
         continue;
       }
 
-      final itemExtent = verticalMove ? current.rect.height : current.rect.width;
+      final renderBox = context.findRenderObject();
+      final itemExtent = TvDeviceLayout.isAndroidTv && renderBox is RenderBox && renderBox.hasSize
+          ? (verticalMove ? renderBox.size.height : renderBox.size.width)
+          : (verticalMove ? current.rect.height : current.rect.width);
       final step = itemExtent.isFinite
           ? (itemExtent * 0.45).clamp(_scrollStepMin, _scrollStepMax).toDouble()
           : _scrollStepMin;
@@ -215,7 +253,8 @@ class SpatialFocusHelper {
 
       position.jumpTo(target);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (current.context == null) return;
+        if (current.context == null ||
+            (TvDeviceLayout.isAndroidTv && !current.hasPrimaryFocus)) return;
         final vector = _directionVector(direction);
         if (vector == null) return;
         final next = _nearestCandidate(current, vector.$1, vector.$2);
@@ -254,9 +293,12 @@ class SpatialFocusHelper {
     Offset? anchorCenter,
     double minRightX = 250.0,
   }) {
-    final screen = MediaQuery.of(context).size;
+    final screen = TvDeviceLayout.fixedSidebar
+        ? View.of(context).physicalSize / View.of(context).devicePixelRatio
+        : MediaQuery.of(context).size;
     final allFocusable = panelNode.descendants
         .where((node) =>
+            node is! FocusScopeNode &&
             node.canRequestFocus &&
             !node.skipTraversal &&
             node.context != null &&
@@ -270,7 +312,8 @@ class SpatialFocusHelper {
       return _hasUsableBounds(rect) &&
           rect.bottom > 16 &&
           rect.top < screen.height - 16 &&
-          rect.right > minRightX;
+          rect.right > minRightX &&
+          (!TvDeviceLayout.fixedSidebar || rect.left < screen.width);
     }).toList();
 
     final pool = visible.isNotEmpty ? visible : allFocusable;

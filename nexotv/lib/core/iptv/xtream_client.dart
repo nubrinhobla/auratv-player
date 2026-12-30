@@ -245,10 +245,10 @@ class XtreamClient {
     }).toList();
   }
 
-  Future<List<IptvItem>> fetchVodMovies() async {
+  Future<List<IptvItem>> fetchVodMovies({String? profileId}) async {
     final catMap = <String, String>{};
     try {
-      final catsRaw = await IptvHttpLoader.loadTextSource(_apiUri('get_vod_categories').toString());
+      final catsRaw = await _fetchText(_apiUri('get_vod_categories').toString());
       final cats = jsonDecode(catsRaw);
       if (cats is List) {
         for (final c in cats) {
@@ -259,27 +259,42 @@ class XtreamClient {
       }
     } catch (_) {}
 
-    final vodRaw = await IptvHttpLoader.loadTextSource(_apiUri('get_vod_streams').toString());
+    final vodRaw = await _fetchText(_apiUri('get_vod_streams').toString());
     final list = _extractMapList(jsonDecode(vodRaw));
     if (list.isEmpty) return [];
 
-    return list.map((raw) {
-      final streamId = '${raw['stream_id'] ?? ''}'.trim();
-      final ext = _safeStr(raw['container_extension']) ?? 'mp4';
-      final name = _safeStr(raw['name']) ?? 'Filme $streamId';
+    final movies = <IptvItem>[];
+    for (final raw in list) {
+      final streamId = _firstNonEmpty([
+        _safeStr(raw['stream_id']), _safeStr(raw['vod_id']), _safeStr(raw['id']),
+      ]);
+      if (streamId == null) continue;
+      final extension = (_safeStr(raw['container_extension']) ?? 'mp4')
+          .replaceFirst(RegExp(r'^\.+'), '').toLowerCase();
+      final ext = RegExp(r'^[a-z0-9]{1,10}$').hasMatch(extension) ? extension : 'mp4';
+      final name = _safeStr(raw['name']) ?? _safeStr(raw['title']) ?? 'Filme $streamId';
       final icon = _resolveImageUrl(raw, ['stream_icon', 'cover', 'cover_big', 'poster', 'movie_image']);
-      return IptvItem(
+      // Encode each path component, not the complete URL. This keeps the
+      // provider's container format and supports credentials with reserved characters.
+      final base = Uri.parse(baseUrl);
+      final streamUrl = base.replace(pathSegments: [
+        ...base.pathSegments.where((segment) => segment.isNotEmpty),
+        'movie', username, password, '$streamId.$ext',
+      ]).toString();
+      movies.add(IptvItem(
         id: 'xt_vod_$streamId',
         title: name,
-        streamUrl: '$baseUrl/movie/$username/$password/$streamId.$ext',
+        streamUrl: streamUrl,
+        sourceProfileId: profileId,
         groupTitle: _resolveCategory(raw, catMap, 'Filmes'),
         contentType: MediaContentType.movie,
         logoUrl: icon,
         backdropUrl: icon,
         addedTimestamp: _parseTimestamp(raw['added'], streamId),
         rating: _parseRating(raw['rating'], raw['rating_5based']),
-      );
-    }).toList();
+      ));
+    }
+    return movies;
   }
 
   Future<List<SeriesShow>> fetchSeries({String? profileId}) async {

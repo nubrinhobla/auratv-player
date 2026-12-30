@@ -983,6 +983,7 @@ public class MainActivity extends Activity {
     }
 
     private void openPlayer(int index, boolean startFromBeginning) {
+        if (index < 0 || index >= currentItems.size()) return;
         ArrayList<String> ids = new ArrayList<>();
         ArrayList<String> urls = new ArrayList<>();
         ArrayList<String> titles = new ArrayList<>();
@@ -996,14 +997,41 @@ public class MainActivity extends Activity {
             types.add(m.type);
         }
         Intent it = new Intent(this, PlayerActivity.class);
-        it.putStringArrayListExtra("ids", ids);
-        it.putStringArrayListExtra("urls", urls);
-        it.putStringArrayListExtra("titles", titles);
-        it.putStringArrayListExtra("seriesIds", sids);
-        it.putStringArrayListExtra("contentTypes", types);
-        it.putExtra("index", index);
+        String queueToken = null;
+        if ("movie".equals(types.get(index)) && sids.get(index).isEmpty()) {
+            // A large VOD catalog can exceed Binder's transaction buffer.
+            // Keep it in the process and send only the selected film as a fallback
+            // if Android recreates the activity after killing the process.
+            queueToken = VodQueueHandoff.offer(new VodQueueHandoff(
+                    ids, urls, titles, sids, types, index));
+            it.putExtra("vodQueueToken", queueToken);
+            it.putStringArrayListExtra("ids", singleEntry(ids.get(index)));
+            it.putStringArrayListExtra("urls", singleEntry(urls.get(index)));
+            it.putStringArrayListExtra("titles", singleEntry(titles.get(index)));
+            it.putStringArrayListExtra("seriesIds", singleEntry(sids.get(index)));
+            it.putStringArrayListExtra("contentTypes", singleEntry(types.get(index)));
+            it.putExtra("index", 0);
+        } else {
+            it.putStringArrayListExtra("ids", ids);
+            it.putStringArrayListExtra("urls", urls);
+            it.putStringArrayListExtra("titles", titles);
+            it.putStringArrayListExtra("seriesIds", sids);
+            it.putStringArrayListExtra("contentTypes", types);
+            it.putExtra("index", index);
+        }
         it.putExtra("startFromBeginning", startFromBeginning);
-        startActivity(it);
+        try {
+            startActivity(it);
+        } catch (RuntimeException e) {
+            VodQueueHandoff.take(queueToken);
+            Toast.makeText(this, "Não foi possível abrir o player.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private static ArrayList<String> singleEntry(String value) {
+        ArrayList<String> list = new ArrayList<>(1);
+        list.add(value);
+        return list;
     }
 
     private boolean activateFocusedItem(AdapterView<?> adapter) {

@@ -74,6 +74,10 @@ public class PlayerActivity extends Activity {
     private boolean liveRecoveryPending = false;
     private boolean liveFailureNotified = false;
     private int liveRecoveryGeneration = 0;
+    private int vodRecoveryAttempts = 0;
+    private boolean vodRecoveryPending = false;
+    private long vodOpeningSinceMs = 0L;
+    private int vodRetryPositionMs = 0;
 
     private ArrayList<String> ids;
     private ArrayList<String> urls;
@@ -107,6 +111,10 @@ public class PlayerActivity extends Activity {
         @Override public void run() {
             updateProgressUi();
             checkLiveStreamHealth();
+            if (isCurrentMovie() && vodOpeningSinceMs > 0L &&
+                    nowMs() - vodOpeningSinceMs >= 30000L && !vodRecoveryPending) {
+                retryMovie(MediaPlayer.MEDIA_ERROR_TIMED_OUT, 0);
+            }
             if (clockView != null) {
                 clockView.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date()));
             }
@@ -141,6 +149,15 @@ public class PlayerActivity extends Activity {
         contentTypes = getIntent().getStringArrayListExtra("contentTypes");
         startFromBeginning = getIntent().getBooleanExtra("startFromBeginning", false);
         currentIndex = getIntent().getIntExtra("index", 0);
+        VodQueueHandoff queue = VodQueueHandoff.take(getIntent().getStringExtra("vodQueueToken"));
+        if (queue != null) {
+            ids = queue.ids;
+            urls = queue.urls;
+            titles = queue.titles;
+            seriesIds = queue.seriesIds;
+            contentTypes = queue.contentTypes;
+            currentIndex = queue.index;
+        }
         if (urls == null || urls.isEmpty()) { finish(); return; }
 
         FrameLayout root = new FrameLayout(this);
@@ -413,6 +430,8 @@ public class PlayerActivity extends Activity {
         videoView.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
             @Override public void onPrepared(MediaPlayer mp) {
                 activeMediaPlayer = mp;
+                vodOpeningSinceMs = 0L;
+                vodRecoveryPending = false;
                 loadingSpinner.setVisibility(View.GONE);
                 liveBufferingSinceMs = 0L;
                 lastLiveProgressAtMs = nowMs();
@@ -425,10 +444,13 @@ public class PlayerActivity extends Activity {
                     resView.setText("");
                 }
                 int duration = videoView.getDuration();
-                if (duration > 15000) {
+                if (isCurrentMovie() || duration > 15000) {
                     badgeView.setText("VOD");
                     badgeView.setBackgroundColor(Color.parseColor("#FF9B6DFF"));
-                    if (!startFromBeginning) {
+                    if (vodRetryPositionMs > 0 && duration > 0) {
+                        videoView.seekTo(Math.min(vodRetryPositionMs, Math.max(0, duration - 1000)));
+                        vodRetryPositionMs = 0;
+                    } else if (!startFromBeginning && duration > 15000) {
                         String key = currentItemId();
                         int savedMs = historyPrefs.getInt("pos_" + key, 0);
                         boolean done = historyPrefs.getBoolean("done_" + key, false);
@@ -467,10 +489,13 @@ public class PlayerActivity extends Activity {
                     loadingSpinner.setVisibility(View.VISIBLE);
                     if (isCurrentLive() && liveBufferingSinceMs == 0L) {
                         liveBufferingSinceMs = nowMs();
+                    } else if (isCurrentMovie() && vodOpeningSinceMs == 0L) {
+                        vodOpeningSinceMs = nowMs();
                     }
                 } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
                     loadingSpinner.setVisibility(View.GONE);
                     liveBufferingSinceMs = 0L;
+                    vodOpeningSinceMs = 0L;
                     lastLiveProgressAtMs = nowMs();
                 }
                 return false;
@@ -481,6 +506,8 @@ public class PlayerActivity extends Activity {
             @Override public boolean onError(MediaPlayer mp, int what, int extra) {
                 if (isCurrentLive()) {
                     scheduleLiveRecovery();
+                } else if (isCurrentMovie()) {
+                    retryMovie(what, extra);
                 } else {
                     loadingSpinner.setVisibility(View.GONE);
                     Toast.makeText(PlayerActivity.this, "Erro ao reproduzir stream (" + what + ")", Toast.LENGTH_SHORT).show();
@@ -824,6 +851,10 @@ public class PlayerActivity extends Activity {
         return id == null ? "" : id.trim();
     }
 
+    private boolean isCurrentMovie() {
+        return !isCurrentLive() && !isCurrentSeriesEpisode();
+    }
+
     private boolean isCurrentSeriesEpisode() {
         return !currentSeriesId().isEmpty();
     }
@@ -950,6 +981,10 @@ public class PlayerActivity extends Activity {
         liveRecoveryAttempts = 0;
         liveRecoveryPending = false;
         liveRecoveryGeneration++;
+        vodRecoveryAttempts = 0;
+        vodRecoveryPending = false;
+        vodOpeningSinceMs = 0L;
+        vodRetryPositionMs = 0;
         liveFailureNotified = false;
         liveBufferingSinceMs = 0L;
         lastLivePositionMs = 0L;
@@ -960,6 +995,11 @@ public class PlayerActivity extends Activity {
         updateFavButton();
         videoView.stopPlayback();
         String rawUrl = urls.get(currentIndex);
+        if (isCurrentMovie()) {
+            openMovieStream();
+            showOsd(true);
+            return;
+        }
         String resolvedUrl = XtreamM3uLoader.resolveStreamUrlIfNeeded(rawUrl);
         Uri streamUri = Uri.parse(resolvedUrl);
         // Keep the same KitKat MediaPlayer/Surface pipeline for live and VOD; the separate
@@ -973,6 +1013,82 @@ public class PlayerActivity extends Activity {
         }
         videoView.start();
         showOsd(true);
+    }
+
+    private void openMovieStream() {
+        if (isFinishing()) return;
+        activeMediaPlayer = null;
+        loadingSpinner.setVisibility(View.VISIBLE);
+        vodOpeningSinceMs = nowMs();
+        String rawUrl = urls.get(currentIndex);
+        if (rawUrl == null || rawUrl.trim().isEmpty()) {
+            retryMovie(MediaPlayer.MEDIA_ERROR_UNKNOWN, 0);
+            return;
+        }
+        try {
+            // Preserve the original hostname for HTTPS certificates and virtual hosts.
+            String target = rawUrl;
+            if (vodRecoveryAttempts > 0 && rawUrl.startsWith("http://")) {
+                target = XtreamM3uLoader.resolveStreamUrlIfNeeded(rawUrl);
+            }
+            Uri uri = Uri.parse(target);
+            Map<String, String> headers = new HashMap<>();
+            headers.put("User-Agent", "VLC/3.0.20 LibVLC/3.0.20");
+            if (!target.equals(rawUrl)) {
+                Uri original = Uri.parse(rawUrl);
+                String host = original.getHost();
+                if (host != null) {
+                    headers.put("Host", host + (original.getPort() > 0 ? ":" + original.getPort() : ""));
+                }
+            }
+            if (Build.VERSION.SDK_INT >= 21) {
+                videoView.setVideoURI(uri, headers);
+            } else {
+                // Some KitKat firmware exposes the two-argument method even
+                // though it was not public in the SDK until later. Fall back
+                // to the original public method when the firmware lacks it.
+                try {
+                    VideoView.class.getMethod("setVideoURI", Uri.class, Map.class)
+                            .invoke(videoView, uri, headers);
+                } catch (NoSuchMethodException e) {
+                    videoView.setVideoURI(uri);
+                } catch (IllegalAccessException e) {
+                    videoView.setVideoURI(uri);
+                }
+            }
+            videoView.start();
+        } catch (Exception e) {
+            retryMovie(MediaPlayer.MEDIA_ERROR_UNKNOWN, MediaPlayer.MEDIA_ERROR_IO);
+        }
+    }
+
+    private void retryMovie(int what, int extra) {
+        vodOpeningSinceMs = 0L;
+        if (!isCurrentMovie() || isFinishing() || vodRecoveryPending) return;
+        boolean transientFailure = what == MediaPlayer.MEDIA_ERROR_SERVER_DIED
+                || what == MediaPlayer.MEDIA_ERROR_TIMED_OUT
+                || extra == MediaPlayer.MEDIA_ERROR_IO
+                || extra == MediaPlayer.MEDIA_ERROR_TIMED_OUT;
+        if (transientFailure && vodRecoveryAttempts < 1) {
+            vodRecoveryAttempts++;
+            vodRecoveryPending = true;
+            vodRetryPositionMs = getCurrentPositionMs();
+            loadingSpinner.setVisibility(View.VISIBLE);
+            final int generation = liveRecoveryGeneration;
+            handler.postDelayed(new Runnable() {
+                @Override public void run() {
+                    if (generation != liveRecoveryGeneration || isFinishing() || !isCurrentMovie()
+                            || !vodRecoveryPending) return;
+                    vodRecoveryPending = false;
+                    videoView.stopPlayback();
+                    openMovieStream();
+                }
+            }, 750L);
+            return;
+        }
+        loadingSpinner.setVisibility(View.GONE);
+        Toast.makeText(this, "Não foi possível reproduzir o filme (" + what + "/" + extra
+                + "). Verifique o formato e a conexão.", Toast.LENGTH_LONG).show();
     }
 
     private void showOsd(boolean focusPlay) {
@@ -1134,6 +1250,9 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onDestroy() {
         saveCurrentPosition();
+        liveRecoveryGeneration++;
+        vodRecoveryPending = false;
+        vodOpeningSinceMs = 0L;
         handler.removeCallbacks(hideOsd);
         handler.removeCallbacks(tickTask);
         if (videoView != null) videoView.stopPlayback();

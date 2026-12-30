@@ -319,6 +319,7 @@ public class XtreamM3uLoader {
                     continue;
                 }
                 String sid = "";
+                String alternateVodId = "";
                 String name = "";
                 String catId = "";
                 String ext = "mp4";
@@ -330,7 +331,10 @@ public class XtreamM3uLoader {
                     String k = r.nextName();
                     if ("stream_id".equals(k) || "series_id".equals(k)) {
                         sid = readNextAsString(r);
-                    } else if ("name".equals(k)) {
+                    } else if ("movie".equals(kind) && ("vod_id".equals(k) || "id".equals(k))) {
+                        String candidate = readNextAsString(r);
+                        if (alternateVodId.isEmpty() || "vod_id".equals(k)) alternateVodId = candidate;
+                    } else if ("name".equals(k) || ("movie".equals(kind) && "title".equals(k))) {
                         name = readNextAsString(r);
                     } else if ("category_id".equals(k)) {
                         catId = readNextAsString(r);
@@ -365,9 +369,12 @@ public class XtreamM3uLoader {
                     out.add(new IptvModel("live_" + sid, name.isEmpty() ? "Canal " + sid : name,
                             base + "/live/" + user + "/" + pass + "/" + sid + ".ts", cat, "live", idx, "", "", icon));
                 } else if ("movie".equals(kind)) {
+                    if (sid.trim().isEmpty() || "null".equalsIgnoreCase(sid.trim())) sid = alternateVodId;
+                    sid = sid.trim();
+                    if (sid.isEmpty() || "null".equalsIgnoreCase(sid) || "0".equals(sid)) continue;
                     long added = parseLongSafe(addedStr.isEmpty() ? sid : addedStr);
                     out.add(new IptvModel("vod_" + sid, name.isEmpty() ? "Filme " + sid : name,
-                            base + "/movie/" + user + "/" + pass + "/" + sid + "." + ext, cat, "movie", added, "", "", icon));
+                            LegacyVodUrl.movie(base, user, pass, sid, ext), cat, "movie", added, "", "", icon));
                 } else {
                     long added = parseLongSafe(addedStr.isEmpty() ? sid : addedStr);
                     out.add(new IptvModel("ser_" + sid, name.isEmpty() ? "Série " + sid : name,
@@ -441,7 +448,7 @@ public class XtreamM3uLoader {
                     String lu = line.toLowerCase();
                     String lg = curGroup.toLowerCase();
                     String lt = curTitle.toLowerCase();
-                    boolean isVodExt = lu.endsWith(".mp4") || lu.endsWith(".mkv") || lu.endsWith(".avi") || lu.endsWith(".mov");
+                    boolean isVodExt = LegacyVodUrl.isVodExtension(line);
                     boolean is24h = lg.contains("24h") || lt.contains("24h") || lg.contains("canais");
                     String type;
                     if (lu.contains("/live/")) type = "live";

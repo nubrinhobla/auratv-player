@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/iptv_models.dart';
+import '../../core/input/tv_device_layout.dart';
 import '../../core/download/download_manager.dart';
 import '../../core/download/video_download_service.dart';
 import '../../core/storage/playlist_repository.dart';
@@ -38,6 +39,8 @@ class _MovieDetailScreenState extends ConsumerState<MovieDetailScreen> {
   String _preferredAudioLang = 'Automático';
   String _preferredSubLang = 'Desativadas';
   bool _downloading = false;
+  bool _openingPlayback = false;
+  final FocusNode _playFocus = FocusNode(debugLabel: 'movie_play');
 
   static const _audioOptions = ['Automático', 'Português (BR)', 'Inglês (Original)', 'Espanhol'];
   static const _subOptions = ['Desativadas', 'Português (BR)', 'Inglês', 'Espanhol'];
@@ -47,12 +50,24 @@ class _MovieDetailScreenState extends ConsumerState<MovieDetailScreen> {
     super.initState();
     _selectedVariant = widget.movie;
     _fetchSynopsis();
+    if (TvDeviceLayout.fixedSidebar) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _playFocus.requestFocus();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _playFocus.dispose();
+    super.dispose();
   }
 
   @override
   void didUpdateWidget(covariant MovieDetailScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.movie.id != widget.movie.id) {
+    if (oldWidget.movie.id != widget.movie.id ||
+        oldWidget.movie.streamUrl != widget.movie.streamUrl) {
       _selectedVariant = widget.movie;
       _fetchSynopsis();
     }
@@ -197,23 +212,42 @@ class _MovieDetailScreenState extends ConsumerState<MovieDetailScreen> {
     if (_selectedVariant.synopsis != null && _selectedVariant.synopsis!.trim().length > 20) {
       return;
     }
+    final requested = _selectedVariant;
     final enriched = await ref
         .read(appStateProvider.notifier)
-        .loadMovieDetailsIfNeeded(_selectedVariant);
-    if (mounted) setState(() => _selectedVariant = enriched);
+        .loadMovieDetailsIfNeeded(requested);
+    if (mounted && identical(_selectedVariant, requested)) {
+      setState(() => _selectedVariant = enriched);
+    }
   }
 
-  void _startPlayback({bool startFromBeginning = false}) {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => CinemaPlayerScreen(
-          item: _selectedVariant,
-          preferredAudioLang: _preferredAudioLang,
-          preferredSubtitleLang: _preferredSubLang,
-          startFromBeginning: startFromBeginning,
+  Future<void> _startPlayback({bool startFromBeginning = false}) async {
+    if (_openingPlayback) return;
+    final selected = _selectedVariant;
+    if (selected.streamUrl.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Este filme não possui um endereço de reprodução válido.')),
+      );
+      return;
+    }
+    _openingPlayback = true;
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => CinemaPlayerScreen(
+            item: selected,
+            preferredAudioLang: _preferredAudioLang,
+            preferredSubtitleLang: _preferredSubLang,
+            startFromBeginning: startFromBeginning,
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      _openingPlayback = false;
+      if (mounted && TvDeviceLayout.fixedSidebar) {
+        _playFocus.requestFocus();
+      }
+    }
   }
 
   Future<void> _pickOption({
@@ -296,6 +330,7 @@ class _MovieDetailScreenState extends ConsumerState<MovieDetailScreen> {
     final width = compact ? 42.0 : (primary ? 124.0 : 116.0);
     return TvFocusable(
       autofocus: autofocus,
+      focusNode: primary ? _playFocus : null,
       borderRadius: 12,
       focusScale: 1.045,
       onActivate: onActivate,

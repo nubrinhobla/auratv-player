@@ -125,7 +125,14 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
       },
       fireImmediately: true,
     );
-    _bootPlayer(appState.avSettings);
+    unawaited(_bootPlayer(appState.avSettings).catchError((Object error, StackTrace stack) {
+      if (!mounted || _closing) return;
+      // Avoid exposing the provider's username/password embedded in a URL.
+      setState(() => _state = const PlaybackState(
+        errorMessage: 'Não foi possível iniciar o player. Verifique a lista e tente novamente.',
+      ));
+      _showHudAndFocusPlay();
+    }));
     _subs.add(ref.read(consoleInputProvider.notifier).commands.listen((cmd) {
       if (!mounted || _closing || _isModalOpen) return;
       final hasNext = _queue.length > 1;
@@ -306,6 +313,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
 
   Future<void> _bootPlayer(PlayerAudioVideoSettings settings) async {
     await _engine.initialize(settings);
+    if (!mounted || _closing) return;
     _subs.add(_engine.stateStream.listen((s) {
       if (!mounted) return;
       final previousState = _state;
@@ -409,7 +417,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
     }
     _resetReplayFallbacks();
     await _engine.open(_currentItem);
-    _showHudAndFocusPlay();
+    if (mounted && !_closing) _showHudAndFocusPlay();
   }
 
   /// Prepara a lista de formatos alternativos de reprise para o item atual.

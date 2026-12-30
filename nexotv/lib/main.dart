@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 import 'core/input/console_input_controller.dart';
 import 'core/input/spatial_focus_helper.dart';
+import 'core/input/tv_device_layout.dart';
 import 'core/theme/apple_tv_theme.dart';
 import 'ui/screens/home_shell.dart';
 
@@ -39,6 +40,7 @@ Future<void> main() async {
       final androidTvResult =
           await deviceChannel.invokeMethod<bool>('isAndroidTv');
       final isAndroidTv = androidTvResult ?? false;
+      TvDeviceLayout.isAndroidTv = isAndroidTv;
       await SystemChrome.setEnabledSystemUIMode(
         isAndroidTv ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
       );
@@ -180,7 +182,8 @@ class _NexoTvAppState extends ConsumerState<NexoTvApp> {
     // e amplia a interface do Windows em 20%. O layout recebe a área lógica
     // correspondente para continuar responsivo; toque e foco seguem a transformação.
     final media = MediaQuery.of(context);
-    final isLargeAndroidDisplay = Platform.isAndroid && media.size.shortestSide >= 600;
+    final isLargeAndroidDisplay = Platform.isAndroid &&
+        (TvDeviceLayout.isAndroidTv || media.size.shortestSide >= 600);
     final scale = isLargeAndroidDisplay ? 0.60 : (Platform.isWindows ? 1.20 : 1.0);
     final content = child ?? const SizedBox.shrink();
     if (scale == 1.0) {

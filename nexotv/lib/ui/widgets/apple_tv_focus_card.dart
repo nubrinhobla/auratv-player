@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/input/console_input_controller.dart';
+import '../../core/input/spatial_focus_helper.dart';
+import '../../core/input/tv_device_layout.dart';
 import '../../core/models/iptv_models.dart';
 import '../../core/theme/apple_tv_theme.dart';
 
@@ -103,7 +105,9 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
       onKeyEvent: _handleKey,
       onFocusChange: (v) {
         if (mounted) setState(() => _focused = v);
-        if (v) {
+        if (v && TvDeviceLayout.isAndroidTv) {
+          SpatialFocusHelper.revealOnTv(FocusManager.instance.primaryFocus);
+        } else if (v) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) {
               Scrollable.ensureVisible(
@@ -129,7 +133,7 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 AnimatedScale(
-                  scale: _focused ? 1.07 : 1.0,
+                  scale: _focused && !TvDeviceLayout.isAndroidTv ? 1.07 : 1.0,
                   duration: const Duration(milliseconds: 180),
                   curve: Curves.easeOutCubic,
                   child: AnimatedContainer(

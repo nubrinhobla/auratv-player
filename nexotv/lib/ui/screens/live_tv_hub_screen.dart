@@ -8,6 +8,7 @@ import '../../core/dvr/dvr_recording_service.dart';
 import '../../core/iptv/catchup_url_builder.dart';
 import 'cinema_player_screen.dart';
 import '../../core/input/spatial_focus_helper.dart';
+import '../../core/input/tv_device_layout.dart';
 import '../../core/iptv/epg_service.dart';
 import '../../core/models/iptv_models.dart';
 import '../../core/player/aura_player_engine.dart';
@@ -439,7 +440,7 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
 
     return Focus(
       onKeyEvent: _handleBackKey,
-      child: Row(
+      child: LayoutBuilder(builder: (context, constraints) => Row(
         children: [
           // =================================================================
           // BARRA 1: GRUPOS DE TV AO VIVO
@@ -452,9 +453,11 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
               child: ClipRRect(
                   borderRadius: BorderRadius.circular(12),
                 child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                  filter: ImageFilter.blur(sigmaX: TvDeviceLayout.isAndroidTv ? 0 : 24, sigmaY: TvDeviceLayout.isAndroidTv ? 0 : 24),
                   child: Container(
-                    width: 262,
+                    width: TvDeviceLayout.fixedSidebar
+                        ? (constraints.maxWidth * 0.23).clamp(112.0, 205.0).toDouble()
+                        : 262,
                     decoration: BoxDecoration(
                       color: const Color(0xF0141415),
                       borderRadius: BorderRadius.circular(12),
@@ -663,9 +666,11 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(10),
                   child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                    filter: ImageFilter.blur(sigmaX: TvDeviceLayout.isAndroidTv ? 0 : 18, sigmaY: TvDeviceLayout.isAndroidTv ? 0 : 18),
                     child: Container(
-                      width: MediaQuery.sizeOf(context).width * 0.44,
+                      width: TvDeviceLayout.fixedSidebar
+                          ? (constraints.maxWidth * 0.36).clamp(140.0, 450.0).toDouble()
+                          : MediaQuery.sizeOf(context).width * 0.44,
                       decoration: BoxDecoration(
                         color: Colors.transparent,
                         borderRadius: BorderRadius.circular(10),
@@ -988,7 +993,7 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
             ),
           ],
         ],
-      ),
+      )),
     );
   }
 

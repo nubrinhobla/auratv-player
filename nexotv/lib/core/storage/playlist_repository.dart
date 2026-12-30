@@ -921,7 +921,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
 
       await client.authenticate();
       final live = await client.fetchLiveStreams(profileId: profileId);
-      final vod = await client.fetchVodMovies();
+      final vod = await client.fetchVodMovies(profileId: profileId);
       final series = await client.fetchSeries(profileId: profileId);
 
       final profile = PlaylistProfile(
@@ -1200,9 +1200,14 @@ class AppStateNotifier extends StateNotifier<AppState> {
     }
     if (!movie.id.startsWith('xt_vod_')) return movie;
     final vodId = movie.id.replaceFirst('xt_vod_', '');
-    final profile = state.profiles.firstWhere(
+    final candidates = state.profiles.where(
       (p) => p.type == 'xtream' && p.username != null && p.password != null,
-      orElse: () => const PlaylistProfile(id: '', name: '', type: '', url: ''),
+    ).toList();
+    final profile = candidates.firstWhere(
+      (p) => p.id == movie.sourceProfileId,
+      orElse: () => candidates.length == 1
+          ? candidates.single
+          : const PlaylistProfile(id: '', name: '', type: '', url: ''),
     );
     if (profile.url.isEmpty || profile.username == null || profile.password == null) {
       return movie;
@@ -1234,7 +1239,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
         director: info['director'],
       );
       state = state.copyWith(
-        items: state.items.map((i) => i.id == movie.id ? updated : i).toList(),
+        items: state.items.map((i) => i.id == movie.id && i.streamUrl == movie.streamUrl ? updated : i).toList(),
       );
       return updated;
     } catch (_) {

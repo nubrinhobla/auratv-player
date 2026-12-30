@@ -8,6 +8,7 @@ import 'package:nexotv_player/core/models/iptv_models.dart';
 import 'package:nexotv_player/core/models/user_profile_models.dart';
 import 'package:nexotv_player/core/storage/playlist_repository.dart';
 import 'package:nexotv_player/main.dart';
+import 'package:nexotv_player/core/input/tv_device_layout.dart';
 import 'package:nexotv_player/ui/screens/category_browser_screen.dart';
 import 'package:nexotv_player/ui/widgets/nexo_nav_rail.dart';
 
@@ -85,7 +86,9 @@ class _TestNotifier extends AppStateNotifier {
   }
 }
 
-Future<void> _pumpApp(WidgetTester tester, {Size size = const Size(1920, 1080)}) async {
+Future<void> _pumpApp(WidgetTester tester, {Size size = const Size(1920, 1080), bool tv = true}) async {
+  TvDeviceLayout.isAndroidTv = tv;
+  addTearDown(() => TvDeviceLayout.isAndroidTv = false);
   // Define o tamanho real da tela (a MediaQuery vem daqui no Flutter atual).
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = size;
@@ -135,20 +138,20 @@ void main() {
     await _pumpApp(tester);
 
     expect(find.byType(NexoNavRail), findsOneWidget);
-    expect(_railWidth(tester), NexoNavRail.expandedWidth);
+    expect(_railWidth(tester), NexoNavRail.pinnedWidth);
     expect(_focusLabel(), 'sidebar_0');
     expect(_focusInsideRail(tester), isTrue);
 
     await _dispose(tester);
   });
 
-  testWidgets('seta para a direita leva o foco ao conteúdo e a barra recolhe', (tester) async {
+  testWidgets('seta para a direita leva o foco ao conteúdo e a barra permanece fixa', (tester) async {
     await _pumpApp(tester);
-    expect(_railWidth(tester), NexoNavRail.expandedWidth);
+    expect(_railWidth(tester), NexoNavRail.pinnedWidth);
 
     await _key(tester, LogicalKeyboardKey.arrowRight);
 
-    expect(_railWidth(tester), NexoNavRail.collapsedWidth);
+    expect(_railWidth(tester), NexoNavRail.pinnedWidth);
     expect(_focusInsideRail(tester), isFalse);
     expect(_focusLabel(), 'home_first_content',
         reason: 'o foco deve cair no botão principal do destaque');
@@ -156,20 +159,20 @@ void main() {
     await _dispose(tester);
   });
 
-  testWidgets('seta para a esquerda na borda do conteúdo abre a barra', (tester) async {
+  testWidgets('seta para a esquerda na borda do conteúdo foca a barra fixa', (tester) async {
     await _pumpApp(tester);
     await _key(tester, LogicalKeyboardKey.arrowRight);
-    expect(_railWidth(tester), NexoNavRail.collapsedWidth);
+    expect(_railWidth(tester), NexoNavRail.pinnedWidth);
 
     await _key(tester, LogicalKeyboardKey.arrowLeft);
 
-    expect(_railWidth(tester), NexoNavRail.expandedWidth);
+    expect(_railWidth(tester), NexoNavRail.pinnedWidth);
     expect(_focusLabel(), 'sidebar_0');
 
     await _dispose(tester);
   });
 
-  testWidgets('escolher uma seção leva o foco ao conteúdo e a barra recolhe', (tester) async {
+  testWidgets('escolher uma seção leva o foco ao conteúdo e a barra permanece fixa', (tester) async {
     await _pumpApp(tester);
 
     // Início -> Favoritos, depois OK
@@ -177,14 +180,14 @@ void main() {
     expect(_focusLabel(), 'sidebar_9');
     await _key(tester, LogicalKeyboardKey.enter);
 
-    expect(_railWidth(tester), NexoNavRail.collapsedWidth,
-        reason: 'ao escolher uma seção, o foco vai para o conteúdo e a barra recolhe');
+    expect(_railWidth(tester), NexoNavRail.pinnedWidth,
+        reason: 'ao escolher uma seção, o foco vai para o conteúdo sem recolher a barra');
     expect(_focusInsideRail(tester), isFalse);
 
     await _dispose(tester);
   });
 
-  testWidgets('a barra continua presente na seção Filmes e a borda esquerda a reopen', (tester) async {
+  testWidgets('a barra continua presente na seção Filmes e a borda esquerda retorna o foco', (tester) async {
     await _pumpApp(tester);
 
     // Início -> Favoritos -> Guia -> TV ao vivo -> Reprises -> Séries -> Filmes
@@ -197,11 +200,11 @@ void main() {
     expect(find.byType(CategoryBrowserScreen), findsOneWidget);
     expect(find.byType(NexoNavRail), findsOneWidget,
         reason: 'a barra global não pode sumir nas seções de conteúdo');
-    expect(_railWidth(tester), NexoNavRail.collapsedWidth);
+    expect(_railWidth(tester), NexoNavRail.pinnedWidth);
 
     // Na coluna de grupos (borda esquerda), a seta ◀ abre a barra de novo.
     await _key(tester, LogicalKeyboardKey.arrowLeft);
-    expect(_railWidth(tester), NexoNavRail.expandedWidth);
+    expect(_railWidth(tester), NexoNavRail.pinnedWidth);
     expect(_focusLabel(), 'sidebar_2');
 
     await _dispose(tester);
@@ -217,7 +220,7 @@ void main() {
     await _key(tester, LogicalKeyboardKey.escape);
     expect(_focusLabel(), 'sidebar_9',
         reason: 'o primeiro Voltar, a partir do conteúdo, foca a seção atual na barra');
-    expect(_railWidth(tester), NexoNavRail.expandedWidth);
+    expect(_railWidth(tester), NexoNavRail.pinnedWidth);
 
     await _key(tester, LogicalKeyboardKey.escape);
     expect(_focusLabel(), 'sidebar_0',
@@ -260,7 +263,7 @@ void main() {
   });
 
   testWidgets('no celular o menu começa aberto e escolher uma seção fecha', (tester) async {
-    await _pumpApp(tester, size: const Size(390, 844));
+    await _pumpApp(tester, size: const Size(390, 844), tv: false);
 
     expect(find.byType(NexoNavRail), findsOneWidget,
         reason: 'o menu lateral deve iniciar aberto também no celular');

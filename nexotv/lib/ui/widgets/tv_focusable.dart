@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/input/console_input_controller.dart';
 import '../../core/input/spatial_focus_helper.dart';
+import '../../core/input/tv_device_layout.dart';
 import '../../core/theme/apple_tv_theme.dart';
 
 /// Wrapper de foco otimizado para controle remoto (Windows + Android TV 14):
@@ -125,7 +126,9 @@ class _TvFocusableState extends ConsumerState<TvFocusable> {
       onFocusChange: (v) {
         if (mounted) setState(() => _focused = v);
         widget.onFocusChanged?.call(v);
-        if (v) {
+        if (v && TvDeviceLayout.isAndroidTv) {
+          SpatialFocusHelper.revealOnTv(FocusManager.instance.primaryFocus);
+        } else if (v) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) {
               Scrollable.ensureVisible(
@@ -149,7 +152,7 @@ class _TvFocusableState extends ConsumerState<TvFocusable> {
               widget.onActivate();
             },
             child: AnimatedScale(
-              scale: _focused ? widget.focusScale : 1.0,
+              scale: _focused && !TvDeviceLayout.isAndroidTv ? widget.focusScale : 1.0,
               duration: const Duration(milliseconds: 165),
               curve: Curves.easeOutCubic,
               child: AnimatedContainer(

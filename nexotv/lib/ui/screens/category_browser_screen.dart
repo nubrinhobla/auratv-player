@@ -7,6 +7,7 @@ import '../../core/storage/playlist_repository.dart';
 import '../../core/theme/apple_tv_theme.dart';
 import '../widgets/apple_tv_focus_card.dart';
 import '../../core/input/spatial_focus_helper.dart';
+import '../../core/input/tv_device_layout.dart';
 import '../widgets/tv_focusable.dart';
 
 enum _CatalogSortMode {
@@ -818,9 +819,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(26),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 36, sigmaY: 36),
+          filter: ImageFilter.blur(sigmaX: TvDeviceLayout.isAndroidTv ? 0 : 36, sigmaY: TvDeviceLayout.isAndroidTv ? 0 : 36),
           child: Container(
-            width: 224,
+            width: TvDeviceLayout.fixedSidebar ? 178 : 224,
             decoration: BoxDecoration(
               color: const Color(0xC81A1A1E),
               borderRadius: BorderRadius.circular(26),
@@ -1101,11 +1102,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
     required String countText,
     required String hint,
   }) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(28, 26, 36, 14),
-      child: Row(
-        children: [
-          Expanded(
+    final titleArea = Expanded(
             child: Row(
               children: [
                 Flexible(
@@ -1139,8 +1136,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                 ),
               ],
             ),
-          ),
-          if (widget.contentType != MediaContentType.live) ...[
+          );
+    final actions = <Widget>[
+      if (widget.contentType != MediaContentType.live) ...[
             _buildLayoutButton(listMode: false),
             const SizedBox(width: 6),
             _buildLayoutButton(listMode: true),
@@ -1181,9 +1179,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
               ),
             ),
           ],
-          const SizedBox(width: 12),
-          SizedBox(
-            width: 280,
+    ];
+    Widget searchBox(double width) => SizedBox(
+            width: width,
             child: Focus(
               onKeyEvent: (_, event) {
                 if (event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -1234,9 +1232,37 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
                 ),
               ),
             ),
-          ),
-        ],
-      ),
+          );
+    return Padding(
+      padding: TvDeviceLayout.fixedSidebar
+          ? const EdgeInsets.fromLTRB(12, 12, 12, 8)
+          : const EdgeInsets.fromLTRB(28, 26, 36, 14),
+      child: LayoutBuilder(builder: (context, box) {
+        if (TvDeviceLayout.fixedSidebar && box.maxWidth < 740) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [titleArea]),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  ...actions,
+                  searchBox((box.maxWidth * 0.5).clamp(110.0, 220.0).toDouble()),
+                ],
+              ),
+            ],
+          );
+        }
+        return Row(children: [
+          titleArea,
+          ...actions,
+          const SizedBox(width: 12),
+          searchBox(280),
+        ]);
+      }),
     );
   }
 }

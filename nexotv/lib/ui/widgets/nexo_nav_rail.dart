@@ -5,6 +5,7 @@ import '../../core/models/iptv_models.dart';
 import '../../core/models/user_profile_models.dart';
 import 'apple_tv_sidebar.dart' show SidebarNavItem;
 import 'tv_focusable.dart';
+import '../../core/input/tv_device_layout.dart';
 
 /// Barra de navegação global do Nexo TV no estilo Netflix / Prime Video.
 ///
@@ -18,6 +19,7 @@ import 'tv_focusable.dart';
 class NexoNavRail extends StatefulWidget {
   static const double collapsedWidth = 84;
   static const double expandedWidth = 268;
+  static const double pinnedWidth = 220;
 
   final List<SidebarNavItem> items;
   final int selectedIndex;
@@ -34,6 +36,7 @@ class NexoNavRail extends StatefulWidget {
   final bool bigPictureMode;
   final VoidCallback? onToggleBigPicture;
   final bool alwaysExpanded;
+  final bool pinned;
   final ValueChanged<bool>? onExpandedChanged;
   final Color? accentColor;
 
@@ -54,6 +57,7 @@ class NexoNavRail extends StatefulWidget {
     this.bigPictureMode = false,
     this.onToggleBigPicture,
     this.alwaysExpanded = false,
+    this.pinned = false,
     this.onExpandedChanged,
     this.accentColor,
   });
@@ -69,7 +73,7 @@ class _NexoNavRailState extends State<NexoNavRail> {
   late final Timer _clockTimer;
   String _timeText = DateFormat('HH:mm').format(DateTime.now());
 
-  bool get _open => widget.alwaysExpanded || _focused || _hovered;
+  bool get _open => widget.pinned || widget.alwaysExpanded || _focused || _hovered;
 
   @override
   void initState() {
@@ -116,9 +120,10 @@ class _NexoNavRailState extends State<NexoNavRail> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOutCubic,
-          width: _open ? NexoNavRail.expandedWidth : NexoNavRail.collapsedWidth,
+          width: widget.pinned ? NexoNavRail.pinnedWidth : (_open ? NexoNavRail.expandedWidth : NexoNavRail.collapsedWidth),
           decoration: BoxDecoration(
-            gradient: LinearGradient(
+            color: widget.pinned ? const Color(0xFF0D0D12) : null,
+            gradient: widget.pinned ? null : LinearGradient(
               begin: Alignment.centerLeft,
               end: Alignment.centerRight,
               colors: _open
@@ -132,28 +137,21 @@ class _NexoNavRailState extends State<NexoNavRail> {
             // quando recolhido: nada "quebra" de lugar durante a animação.
             child: OverflowBox(
               alignment: Alignment.centerLeft,
-              minWidth: NexoNavRail.expandedWidth,
-              maxWidth: NexoNavRail.expandedWidth,
+              minWidth: widget.pinned ? NexoNavRail.pinnedWidth : NexoNavRail.expandedWidth,
+              maxWidth: widget.pinned ? NexoNavRail.pinnedWidth : NexoNavRail.expandedWidth,
               child: SafeArea(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildHeader(),
-                    _buildTile(
-                      icon: Icons.search_rounded,
-                      label: 'Buscar',
-                      onTap: widget.onOpenSearch,
-                    ),
-                    _buildTile(
-                      icon: Icons.auto_awesome_rounded,
-                      label: 'Perguntar',
-                      onTap: widget.onOpenSearch,
-                    ),
-                    const SizedBox(height: 6),
-                    Expanded(
-                      child: ListView(
-                        padding: const EdgeInsets.symmetric(vertical: 2),
-                        children: [
+                child: widget.pinned
+                    ? SingleChildScrollView(child: _railContents())
+                    : _railContents(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _menuItems() => [
                           for (final item in widget.items)
                             _buildTile(
                               key: ValueKey('sidebar_nav_${item.index}'),
@@ -196,9 +194,32 @@ class _NexoNavRailState extends State<NexoNavRail> {
                               onTap: widget.onAddSource,
                             ),
                           ],
-                        ],
-                      ),
+      ];
+
+  Widget _railContents() => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildHeader(),
+                    _buildTile(
+                      icon: Icons.search_rounded,
+                      label: 'Buscar',
+                      onTap: widget.onOpenSearch,
                     ),
+                    _buildTile(
+                      icon: Icons.auto_awesome_rounded,
+                      label: 'Perguntar',
+                      onTap: widget.onOpenSearch,
+                    ),
+                    const SizedBox(height: 6),
+                    if (widget.pinned)
+                      ..._menuItems()
+                    else
+                      Expanded(
+                        child: ListView(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          children: _menuItems(),
+                        ),
+                      ),
                     if (_open) ...[
                       const _RailDivider(),
                       const Padding(
@@ -242,14 +263,7 @@ class _NexoNavRailState extends State<NexoNavRail> {
                     ],
                     const SizedBox(height: 12),
                   ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+                );
 
   Widget _buildHeader() {
     return Padding(
@@ -257,7 +271,7 @@ class _NexoNavRailState extends State<NexoNavRail> {
       child: Row(
         children: [
           SizedBox(
-            width: NexoNavRail.collapsedWidth - 24,
+            width: widget.pinned ? 40 : NexoNavRail.collapsedWidth - 24,
             child: Center(
               child: Container(
                 width: 38,
@@ -349,11 +363,12 @@ class _NexoNavRailState extends State<NexoNavRail> {
         showFocusGlow: false,
         onActivate: onTap,
         onMoveRight: widget.onMoveRightToContent,
+        prioritizeDirectionalCallbacks: widget.pinned || TvDeviceLayout.isAndroidTv,
         builder: (_, isFocused) {
           final active = selected || isFocused;
           return AnimatedContainer(
             duration: const Duration(milliseconds: 150),
-            height: 46,
+            height: widget.pinned ? 38 : 46,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(12),
               color: isFocused
@@ -385,7 +400,7 @@ class _NexoNavRailState extends State<NexoNavRail> {
                 Row(
                   children: [
                     SizedBox(
-                      width: NexoNavRail.collapsedWidth - 24,
+                      width: widget.pinned ? 40 : NexoNavRail.collapsedWidth - 24,
                       child: Center(
                         child: Icon(
                           icon,

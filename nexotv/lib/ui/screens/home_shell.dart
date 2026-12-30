@@ -15,6 +15,7 @@ import '../widgets/netflix_top10_card.dart';
 import '../widgets/storage_backup_panel.dart';
 import '../../core/input/console_input_controller.dart';
 import '../../core/input/spatial_focus_helper.dart';
+import '../../core/input/tv_device_layout.dart';
 import '../widgets/tv_focusable.dart';
 import 'category_browser_screen.dart';
 import 'live_tv_hub_screen.dart';
@@ -109,6 +110,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   /// Coloca o foco no conteúdo da seção atual (a barra recolhe em seguida).
   /// Abre ou recolhe o menu por completo, deixando o foco sempre em um lugar útil.
   void _setSidebarOpen(bool open) {
+    if (TvDeviceLayout.fixedSidebar) {
+      _focusRail();
+      return;
+    }
     if (_sidebarOpen == open) return;
     setState(() => _sidebarOpen = open);
     if (open) {
@@ -201,7 +206,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     // O menu lateral começa SEMPRE aberto, na TV e no celular.
-    _isPhoneLayout = MediaQuery.sizeOf(context).shortestSide < 600;
+    _isPhoneLayout = TvDeviceLayout.isPhoneLayout(
+      MediaQuery.sizeOf(context).shortestSide,
+      androidTv: TvDeviceLayout.fixedSidebar,
+    );
   }
 
   @override
@@ -317,7 +325,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   /// sem isso o controle fica "solto" e nenhuma opção aparece marcada na TV.
   void _restoreContentFocus() {
     if (!mounted) return;
-    SpatialFocusHelper.focusBestVisibleInNode(_contentPanelNode, context);
+    SpatialFocusHelper.focusBestVisibleInNode(_contentPanelNode, context,
+      minRightX: TvDeviceLayout.fixedSidebar ? 0 : 250,
+    );
   }
 
   /// Abre uma tela em cima da atual e, quando ela fecha, devolve o foco ao
@@ -868,7 +878,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                       duration: const Duration(milliseconds: 240),
                       curve: Curves.easeOutCubic,
                       padding: EdgeInsets.only(
-                        left: !_sidebarOpen
+                        left: TvDeviceLayout.fixedSidebar
+                            ? NexoNavRail.pinnedWidth
+                            : !_sidebarOpen
                             ? 0
                             : (_isPhoneLayout
                                 ? (_tabIndex != 0 ? 180 : 0)
@@ -995,7 +1007,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             Positioned.fill(
               child: IgnorePointer(
                 child: AnimatedOpacity(
-                  opacity: _sidebarOpen && (_isPhoneLayout || _railExpanded) ? 1 : 0,
+                  opacity: !TvDeviceLayout.fixedSidebar && _sidebarOpen && (_isPhoneLayout || _railExpanded) ? 1 : 0,
                   duration: const Duration(milliseconds: 220),
                   child: const ColoredBox(color: Color(0x99000000)),
                 ),
@@ -1074,10 +1086,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                             appState.avSettings.copyWith(bigPictureMode: next),
                           );
                     },
-                    onCollapse: () => _setSidebarOpen(false),
+                    onCollapse: TvDeviceLayout.fixedSidebar ? null : () => _setSidebarOpen(false),
                     activeItemFocusNode: _sidebarActiveFocusNode,
                     onMoveRightToContent: () => _focusContent(fromRail: true),
                     alwaysExpanded: _isPhoneLayout,
+                    pinned: TvDeviceLayout.fixedSidebar,
                     accentColor: _sectionColor,
                     onExpandedChanged: (v) {
                       if (mounted && _railExpanded != v) {
@@ -1173,7 +1186,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
   Widget _buildAppleTvHomeView(AppState appState) {
     // Na TV a barra já ocupa a faixa esquerda; no celular o menu é sobreposto.
-    final leftPad = !_sidebarOpen ? 38.0 : (_isPhoneLayout ? 206.0 : 40.0);
+    final leftPad = TvDeviceLayout.fixedSidebar ? 24.0 : (!_sidebarOpen ? 38.0 : (_isPhoneLayout ? 206.0 : 40.0));
     final allMovies = appState.visibleItems
         .where((item) => item.contentType == MediaContentType.movie)
         .toList();
@@ -1809,9 +1822,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     AppState appState,
   ) {
     final isFav = appState.activeUser.favoriteIds.contains(hero.id);
-    final heroHeight = (MediaQuery.sizeOf(context).height * 0.88)
-        .clamp(560.0, 880.0)
-        .toDouble();
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    final heroHeight = TvDeviceLayout.isAndroidTv
+        ? (screenHeight * 0.62).clamp(340.0, 560.0).toDouble()
+        : (screenHeight * 0.88).clamp(560.0, 880.0).toDouble();
 
     void openHero() {
       if (hero.isSeries && hero.seriesShow != null) {
