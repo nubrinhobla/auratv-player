@@ -1,0 +1,1580 @@
+diff --git a/nexotv/auratv_kitkat/app/src/main/java/com/nexotv/kitkat/LegacyVodUrl.java b/nexotv/auratv_kitkat/app/src/main/java/com/nexotv/kitkat/LegacyVodUrl.java
+new file mode 100644
+index 0000000..38634c2
+--- /dev/null
++++ b/nexotv/auratv_kitkat/app/src/main/java/com/nexotv/kitkat/LegacyVodUrl.java
+@@ -0,0 +1,23 @@
++package com.nexotv.kitkat;
++
++import java.io.UnsupportedEncodingException;
++import java.net.URLEncoder;
++import java.util.Locale;
++
++final class LegacyVodUrl {
++    static String movie(String base, String user, String password, String id, String extension)
++            throws UnsupportedEncodingException {
++        String ext = extension == null ? "" : extension.trim().replaceFirst("^\\.+", "").toLowerCase(Locale.ROOT);
++        if (!ext.matches("[a-z0-9]{1,10}") || "null".equals(ext) || "false".equals(ext) || "undefined".equals(ext)) ext = "mp4";
++        return base + "/movie/" + segment(user) + "/" + segment(password) + "/" + segment(id) + "." + ext;
++    }
++    private static String segment(String value) throws UnsupportedEncodingException {
++        return URLEncoder.encode(value, "UTF-8").replace("+", "%20");
++    }
++
++    static boolean isVodExtension(String url) {
++        String path = url.split("[?#]", 2)[0].toLowerCase(Locale.ROOT);
++        return path.endsWith(".mp4") || path.endsWith(".mkv") || path.endsWith(".avi")
++                || path.endsWith(".mov") || path.endsWith(".m4v") || path.endsWith(".webm");
++    }
++}
+diff --git a/nexotv/auratv_kitkat/app/src/main/java/com/nexotv/kitkat/MainActivity.java b/nexotv/auratv_kitkat/app/src/main/java/com/nexotv/kitkat/MainActivity.java
+index 66e8d8b..2c0f8bb 100644
+--- a/nexotv/auratv_kitkat/app/src/main/java/com/nexotv/kitkat/MainActivity.java
++++ b/nexotv/auratv_kitkat/app/src/main/java/com/nexotv/kitkat/MainActivity.java
+@@ -983,6 +983,7 @@ public class MainActivity extends Activity {
+     }
+ 
+     private void openPlayer(int index, boolean startFromBeginning) {
++        if (index < 0 || index >= currentItems.size()) return;
+         ArrayList<String> ids = new ArrayList<>();
+         ArrayList<String> urls = new ArrayList<>();
+         ArrayList<String> titles = new ArrayList<>();
+@@ -996,14 +997,41 @@ public class MainActivity extends Activity {
+             types.add(m.type);
+         }
+         Intent it = new Intent(this, PlayerActivity.class);
+-        it.putStringArrayListExtra("ids", ids);
+-        it.putStringArrayListExtra("urls", urls);
+-        it.putStringArrayListExtra("titles", titles);
+-        it.putStringArrayListExtra("seriesIds", sids);
+-        it.putStringArrayListExtra("contentTypes", types);
+-        it.putExtra("index", index);
++        String queueToken = null;
++        if ("movie".equals(types.get(index)) && sids.get(index).isEmpty()) {
++            // A large VOD catalog can exceed Binder's transaction buffer.
++            // Keep it in the process and send only the selected film as a fallback
++            // if Android recreates the activity after killing the process.
++            queueToken = VodQueueHandoff.offer(new VodQueueHandoff(
++                    ids, urls, titles, sids, types, index));
++            it.putExtra("vodQueueToken", queueToken);
++            it.putStringArrayListExtra("ids", singleEntry(ids.get(index)));
++            it.putStringArrayListExtra("urls", singleEntry(urls.get(index)));
++            it.putStringArrayListExtra("titles", singleEntry(titles.get(index)));
++            it.putStringArrayListExtra("seriesIds", singleEntry(sids.get(index)));
++            it.putStringArrayListExtra("contentTypes", singleEntry(types.get(index)));
++            it.putExtra("index", 0);
++        } else {
++            it.putStringArrayListExtra("ids", ids);
++            it.putStringArrayListExtra("urls", urls);
++            it.putStringArrayListExtra("titles", titles);
++            it.putStringArrayListExtra("seriesIds", sids);
++            it.putStringArrayListExtra("contentTypes", types);
++            it.putExtra("index", index);
++        }
+         it.putExtra("startFromBeginning", startFromBeginning);
+-        startActivity(it);
++        try {
++            startActivity(it);
++        } catch (RuntimeException e) {
++            VodQueueHandoff.take(queueToken);
++            Toast.makeText(this, "Não foi possível abrir o player.", Toast.LENGTH_LONG).show();
++        }
++    }
++
++    private static ArrayList<String> singleEntry(String value) {
++        ArrayList<String> list = new ArrayList<>(1);
++        list.add(value);
++        return list;
+     }
+ 
+     private boolean activateFocusedItem(AdapterView<?> adapter) {
+diff --git a/nexotv/auratv_kitkat/app/src/main/java/com/nexotv/kitkat/PlayerActivity.java b/nexotv/auratv_kitkat/app/src/main/java/com/nexotv/kitkat/PlayerActivity.java
+index 65d82b4..af05bb0 100644
+--- a/nexotv/auratv_kitkat/app/src/main/java/com/nexotv/kitkat/PlayerActivity.java
++++ b/nexotv/auratv_kitkat/app/src/main/java/com/nexotv/kitkat/PlayerActivity.java
+@@ -74,6 +74,10 @@ public class PlayerActivity extends Activity {
+     private boolean liveRecoveryPending = false;
+     private boolean liveFailureNotified = false;
+     private int liveRecoveryGeneration = 0;
++    private int vodRecoveryAttempts = 0;
++    private boolean vodRecoveryPending = false;
++    private long vodOpeningSinceMs = 0L;
++    private int vodRetryPositionMs = 0;
+ 
+     private ArrayList<String> ids;
+     private ArrayList<String> urls;
+@@ -107,6 +111,10 @@ public class PlayerActivity extends Activity {
+         @Override public void run() {
+             updateProgressUi();
+             checkLiveStreamHealth();
++            if (isCurrentMovie() && vodOpeningSinceMs > 0L &&
++                    nowMs() - vodOpeningSinceMs >= 30000L && !vodRecoveryPending) {
++                retryMovie(MediaPlayer.MEDIA_ERROR_TIMED_OUT, 0);
++            }
+             if (clockView != null) {
+                 clockView.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date()));
+             }
+@@ -141,6 +149,15 @@ public class PlayerActivity extends Activity {
+         contentTypes = getIntent().getStringArrayListExtra("contentTypes");
+         startFromBeginning = getIntent().getBooleanExtra("startFromBeginning", false);
+         currentIndex = getIntent().getIntExtra("index", 0);
++        VodQueueHandoff queue = VodQueueHandoff.take(getIntent().getStringExtra("vodQueueToken"));
++        if (queue != null) {
++            ids = queue.ids;
++            urls = queue.urls;
++            titles = queue.titles;
++            seriesIds = queue.seriesIds;
++            contentTypes = queue.contentTypes;
++            currentIndex = queue.index;
++        }
+         if (urls == null || urls.isEmpty()) { finish(); return; }
+ 
+         FrameLayout root = new FrameLayout(this);
+@@ -413,6 +430,8 @@ public class PlayerActivity extends Activity {
+         videoView.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+             @Override public void onPrepared(MediaPlayer mp) {
+                 activeMediaPlayer = mp;
++                vodOpeningSinceMs = 0L;
++                vodRecoveryPending = false;
+                 loadingSpinner.setVisibility(View.GONE);
+                 liveBufferingSinceMs = 0L;
+                 lastLiveProgressAtMs = nowMs();
+@@ -425,10 +444,13 @@ public class PlayerActivity extends Activity {
+                     resView.setText("");
+                 }
+                 int duration = videoView.getDuration();
+-                if (duration > 15000) {
++                if (isCurrentMovie() || duration > 15000) {
+                     badgeView.setText("VOD");
+                     badgeView.setBackgroundColor(Color.parseColor("#FF9B6DFF"));
+-                    if (!startFromBeginning) {
++                    if (vodRetryPositionMs > 0 && duration > 0) {
++                        videoView.seekTo(Math.min(vodRetryPositionMs, Math.max(0, duration - 1000)));
++                        vodRetryPositionMs = 0;
++                    } else if (!startFromBeginning && duration > 15000) {
+                         String key = currentItemId();
+                         int savedMs = historyPrefs.getInt("pos_" + key, 0);
+                         boolean done = historyPrefs.getBoolean("done_" + key, false);
+@@ -467,10 +489,13 @@ public class PlayerActivity extends Activity {
+                     loadingSpinner.setVisibility(View.VISIBLE);
+                     if (isCurrentLive() && liveBufferingSinceMs == 0L) {
+                         liveBufferingSinceMs = nowMs();
++                    } else if (isCurrentMovie() && vodOpeningSinceMs == 0L) {
++                        vodOpeningSinceMs = nowMs();
+                     }
+                 } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
+                     loadingSpinner.setVisibility(View.GONE);
+                     liveBufferingSinceMs = 0L;
++                    vodOpeningSinceMs = 0L;
+                     lastLiveProgressAtMs = nowMs();
+                 }
+                 return false;
+@@ -481,6 +506,8 @@ public class PlayerActivity extends Activity {
+             @Override public boolean onError(MediaPlayer mp, int what, int extra) {
+                 if (isCurrentLive()) {
+                     scheduleLiveRecovery();
++                } else if (isCurrentMovie()) {
++                    retryMovie(what, extra);
+                 } else {
+                     loadingSpinner.setVisibility(View.GONE);
+                     Toast.makeText(PlayerActivity.this, "Erro ao reproduzir stream (" + what + ")", Toast.LENGTH_SHORT).show();
+@@ -824,6 +851,10 @@ public class PlayerActivity extends Activity {
+         return id == null ? "" : id.trim();
+     }
+ 
++    private boolean isCurrentMovie() {
++        return !isCurrentLive() && !isCurrentSeriesEpisode();
++    }
++
+     private boolean isCurrentSeriesEpisode() {
+         return !currentSeriesId().isEmpty();
+     }
+@@ -950,6 +981,10 @@ public class PlayerActivity extends Activity {
+         liveRecoveryAttempts = 0;
+         liveRecoveryPending = false;
+         liveRecoveryGeneration++;
++        vodRecoveryAttempts = 0;
++        vodRecoveryPending = false;
++        vodOpeningSinceMs = 0L;
++        vodRetryPositionMs = 0;
+         liveFailureNotified = false;
+         liveBufferingSinceMs = 0L;
+         lastLivePositionMs = 0L;
+@@ -960,6 +995,11 @@ public class PlayerActivity extends Activity {
+         updateFavButton();
+         videoView.stopPlayback();
+         String rawUrl = urls.get(currentIndex);
++        if (isCurrentMovie()) {
++            openMovieStream();
++            showOsd(true);
++            return;
++        }
+         String resolvedUrl = XtreamM3uLoader.resolveStreamUrlIfNeeded(rawUrl);
+         Uri streamUri = Uri.parse(resolvedUrl);
+         // Keep the same KitKat MediaPlayer/Surface pipeline for live and VOD; the separate
+@@ -975,6 +1015,82 @@ public class PlayerActivity extends Activity {
+         showOsd(true);
+     }
+ 
++    private void openMovieStream() {
++        if (isFinishing()) return;
++        activeMediaPlayer = null;
++        loadingSpinner.setVisibility(View.VISIBLE);
++        vodOpeningSinceMs = nowMs();
++        String rawUrl = urls.get(currentIndex);
++        if (rawUrl == null || rawUrl.trim().isEmpty()) {
++            retryMovie(MediaPlayer.MEDIA_ERROR_UNKNOWN, 0);
++            return;
++        }
++        try {
++            // Preserve the original hostname for HTTPS certificates and virtual hosts.
++            String target = rawUrl;
++            if (vodRecoveryAttempts > 0 && rawUrl.startsWith("http://")) {
++                target = XtreamM3uLoader.resolveStreamUrlIfNeeded(rawUrl);
++            }
++            Uri uri = Uri.parse(target);
++            Map<String, String> headers = new HashMap<>();
++            headers.put("User-Agent", "VLC/3.0.20 LibVLC/3.0.20");
++            if (!target.equals(rawUrl)) {
++                Uri original = Uri.parse(rawUrl);
++                String host = original.getHost();
++                if (host != null) {
++                    headers.put("Host", host + (original.getPort() > 0 ? ":" + original.getPort() : ""));
++                }
++            }
++            if (Build.VERSION.SDK_INT >= 21) {
++                videoView.setVideoURI(uri, headers);
++            } else {
++                // Some KitKat firmware exposes the two-argument method even
++                // though it was not public in the SDK until later. Fall back
++                // to the original public method when the firmware lacks it.
++                try {
++                    VideoView.class.getMethod("setVideoURI", Uri.class, Map.class)
++                            .invoke(videoView, uri, headers);
++                } catch (NoSuchMethodException e) {
++                    videoView.setVideoURI(uri);
++                } catch (IllegalAccessException e) {
++                    videoView.setVideoURI(uri);
++                }
++            }
++            videoView.start();
++        } catch (Exception e) {
++            retryMovie(MediaPlayer.MEDIA_ERROR_UNKNOWN, MediaPlayer.MEDIA_ERROR_IO);
++        }
++    }
++
++    private void retryMovie(int what, int extra) {
++        vodOpeningSinceMs = 0L;
++        if (!isCurrentMovie() || isFinishing() || vodRecoveryPending) return;
++        boolean transientFailure = what == MediaPlayer.MEDIA_ERROR_SERVER_DIED
++                || what == MediaPlayer.MEDIA_ERROR_TIMED_OUT
++                || extra == MediaPlayer.MEDIA_ERROR_IO
++                || extra == MediaPlayer.MEDIA_ERROR_TIMED_OUT;
++        if (transientFailure && vodRecoveryAttempts < 1) {
++            vodRecoveryAttempts++;
++            vodRecoveryPending = true;
++            vodRetryPositionMs = getCurrentPositionMs();
++            loadingSpinner.setVisibility(View.VISIBLE);
++            final int generation = liveRecoveryGeneration;
++            handler.postDelayed(new Runnable() {
++                @Override public void run() {
++                    if (generation != liveRecoveryGeneration || isFinishing() || !isCurrentMovie()
++                            || !vodRecoveryPending) return;
++                    vodRecoveryPending = false;
++                    videoView.stopPlayback();
++                    openMovieStream();
++                }
++            }, 750L);
++            return;
++        }
++        loadingSpinner.setVisibility(View.GONE);
++        Toast.makeText(this, "Não foi possível reproduzir o filme (" + what + "/" + extra
++                + "). Verifique o formato e a conexão.", Toast.LENGTH_LONG).show();
++    }
++
+     private void showOsd(boolean focusPlay) {
+         osdVisible = true;
+         topBar.setVisibility(View.VISIBLE);
+@@ -1134,6 +1250,9 @@ public class PlayerActivity extends Activity {
+     @Override
+     protected void onDestroy() {
+         saveCurrentPosition();
++        liveRecoveryGeneration++;
++        vodRecoveryPending = false;
++        vodOpeningSinceMs = 0L;
+         handler.removeCallbacks(hideOsd);
+         handler.removeCallbacks(tickTask);
+         if (videoView != null) videoView.stopPlayback();
+diff --git a/nexotv/auratv_kitkat/app/src/main/java/com/nexotv/kitkat/VodQueueHandoff.java b/nexotv/auratv_kitkat/app/src/main/java/com/nexotv/kitkat/VodQueueHandoff.java
+new file mode 100644
+index 0000000..99c01c2
+--- /dev/null
++++ b/nexotv/auratv_kitkat/app/src/main/java/com/nexotv/kitkat/VodQueueHandoff.java
+@@ -0,0 +1,37 @@
++package com.nexotv.kitkat;
++
++import java.util.ArrayList;
++import java.util.UUID;
++
++/** Avoid serializing an entire VOD catalog into Android's limited Binder transaction. */
++final class VodQueueHandoff {
++    final ArrayList<String> ids, urls, titles, seriesIds, contentTypes;
++    final int index;
++    private static String token;
++    private static VodQueueHandoff pending;
++
++    VodQueueHandoff(ArrayList<String> ids, ArrayList<String> urls,
++                    ArrayList<String> titles, ArrayList<String> seriesIds,
++                    ArrayList<String> contentTypes, int index) {
++        this.ids = ids;
++        this.urls = urls;
++        this.titles = titles;
++        this.seriesIds = seriesIds;
++        this.contentTypes = contentTypes;
++        this.index = index;
++    }
++
++    static synchronized String offer(VodQueueHandoff queue) {
++        token = UUID.randomUUID().toString();
++        pending = queue;
++        return token;
++    }
++
++    static synchronized VodQueueHandoff take(String expectedToken) {
++        if (expectedToken == null || !expectedToken.equals(token)) return null;
++        VodQueueHandoff queue = pending;
++        pending = null;
++        token = null;
++        return queue;
++    }
++}
+diff --git a/nexotv/auratv_kitkat/app/src/main/java/com/nexotv/kitkat/XtreamM3uLoader.java b/nexotv/auratv_kitkat/app/src/main/java/com/nexotv/kitkat/XtreamM3uLoader.java
+index fa3255b..15f7894 100644
+--- a/nexotv/auratv_kitkat/app/src/main/java/com/nexotv/kitkat/XtreamM3uLoader.java
++++ b/nexotv/auratv_kitkat/app/src/main/java/com/nexotv/kitkat/XtreamM3uLoader.java
+@@ -319,6 +319,7 @@ public class XtreamM3uLoader {
+                     continue;
+                 }
+                 String sid = "";
++                String alternateVodId = "";
+                 String name = "";
+                 String catId = "";
+                 String ext = "mp4";
+@@ -330,7 +331,10 @@ public class XtreamM3uLoader {
+                     String k = r.nextName();
+                     if ("stream_id".equals(k) || "series_id".equals(k)) {
+                         sid = readNextAsString(r);
+-                    } else if ("name".equals(k)) {
++                    } else if ("movie".equals(kind) && ("vod_id".equals(k) || "id".equals(k))) {
++                        String candidate = readNextAsString(r);
++                        if (alternateVodId.isEmpty() || "vod_id".equals(k)) alternateVodId = candidate;
++                    } else if ("name".equals(k) || ("movie".equals(kind) && "title".equals(k))) {
+                         name = readNextAsString(r);
+                     } else if ("category_id".equals(k)) {
+                         catId = readNextAsString(r);
+@@ -365,9 +369,12 @@ public class XtreamM3uLoader {
+                     out.add(new IptvModel("live_" + sid, name.isEmpty() ? "Canal " + sid : name,
+                             base + "/live/" + user + "/" + pass + "/" + sid + ".ts", cat, "live", idx, "", "", icon));
+                 } else if ("movie".equals(kind)) {
++                    if (sid.trim().isEmpty() || "null".equalsIgnoreCase(sid.trim())) sid = alternateVodId;
++                    sid = sid.trim();
++                    if (sid.isEmpty() || "null".equalsIgnoreCase(sid) || "0".equals(sid)) continue;
+                     long added = parseLongSafe(addedStr.isEmpty() ? sid : addedStr);
+                     out.add(new IptvModel("vod_" + sid, name.isEmpty() ? "Filme " + sid : name,
+-                            base + "/movie/" + user + "/" + pass + "/" + sid + "." + ext, cat, "movie", added, "", "", icon));
++                            LegacyVodUrl.movie(base, user, pass, sid, ext), cat, "movie", added, "", "", icon));
+                 } else {
+                     long added = parseLongSafe(addedStr.isEmpty() ? sid : addedStr);
+                     out.add(new IptvModel("ser_" + sid, name.isEmpty() ? "Série " + sid : name,
+@@ -441,7 +448,7 @@ public class XtreamM3uLoader {
+                     String lu = line.toLowerCase();
+                     String lg = curGroup.toLowerCase();
+                     String lt = curTitle.toLowerCase();
+-                    boolean isVodExt = lu.endsWith(".mp4") || lu.endsWith(".mkv") || lu.endsWith(".avi") || lu.endsWith(".mov");
++                    boolean isVodExt = LegacyVodUrl.isVodExtension(line);
+                     boolean is24h = lg.contains("24h") || lt.contains("24h") || lg.contains("canais");
+                     String type;
+                     if (lu.contains("/live/")) type = "live";
+diff --git a/nexotv/auratv_kitkat/tests/LegacyVodSmoke.java b/nexotv/auratv_kitkat/tests/LegacyVodSmoke.java
+new file mode 100644
+index 0000000..0d1935e
+--- /dev/null
++++ b/nexotv/auratv_kitkat/tests/LegacyVodSmoke.java
+@@ -0,0 +1,31 @@
++package com.nexotv.kitkat;
++
++import java.util.ArrayList;
++
++/**
++ * Pure JVM regression smoke test. Compile with LegacyVodUrl/VodQueueHandoff,
++ * then run com.nexotv.kitkat.LegacyVodSmoke. No IPTV server or Android runtime.
++ */
++public final class LegacyVodSmoke {
++    private static void check(boolean condition, String message) {
++        if (!condition) throw new AssertionError(message);
++    }
++    public static void main(String[] args) throws Exception {
++        String url = LegacyVodUrl.movie("https://example.invalid/panel", "user+1", "x/y?#", "101", ".MKV");
++        check(url.equals("https://example.invalid/panel/movie/user%2B1/x%2Fy%3F%23/101.mkv"), "URL encoding");
++        check(LegacyVodUrl.movie("http://example.invalid", "u", "p", "102", "").endsWith("102.mp4"), "Default extension");
++        check(LegacyVodUrl.movie("http://example.invalid", "u", "p", "103", "mp4?bad").endsWith("103.mp4"), "Invalid extension");
++        check(LegacyVodUrl.movie("http://example.invalid", "u", "p", "104", "null").endsWith("104.mp4"), "Null extension");
++        check(LegacyVodUrl.isVodExtension("https://example.invalid/file.MP4?token=abc"), "M3U query");
++        check(!LegacyVodUrl.isVodExtension("https://example.invalid/live.m3u8?name=abc.mp4"), "Avoid false VOD");
++        ArrayList<String> values = new ArrayList<>();
++        for (int i = 0; i < 40000; i++) values.add("item " + i);
++        VodQueueHandoff queue = new VodQueueHandoff(values, values, values, values, values, 39999);
++        String token = VodQueueHandoff.offer(queue);
++        check(VodQueueHandoff.take("unknown") == null, "Wrong token");
++        VodQueueHandoff retrieved = VodQueueHandoff.take(token);
++        check(retrieved == queue && retrieved.index == 39999 && retrieved.urls.size() == 40000, "Large queue retained");
++        check(VodQueueHandoff.take(token) == null, "Queue consumed only once");
++        System.out.println("PASS: VOD URL, M3U extension, large queue, token lifecycle");
++    }
++}
+diff --git a/nexotv/lib/core/input/spatial_focus_helper.dart b/nexotv/lib/core/input/spatial_focus_helper.dart
+index 615d75f..6112cd4 100644
+--- a/nexotv/lib/core/input/spatial_focus_helper.dart
++++ b/nexotv/lib/core/input/spatial_focus_helper.dart
+@@ -3,6 +3,7 @@ import 'dart:math' as math;
+ import 'package:flutter/rendering.dart';
+ import 'package:flutter/services.dart';
+ import 'package:flutter/widgets.dart';
++import 'tv_device_layout.dart';
+ 
+ /// Directional navigation shared by the remote, gamepads, and mini keyboards.
+ ///
+@@ -157,6 +158,10 @@ class SpatialFocusHelper {
+ 
+   static void _requestFocusAndReveal(FocusNode node, bool verticalMove) {
+     node.requestFocus();
++    if (TvDeviceLayout.isAndroidTv) {
++      revealOnTv(node);
++      return;
++    }
+     final targetContext = node.context;
+     if (targetContext == null) return;
+ 
+@@ -182,6 +187,36 @@ class SpatialFocusHelper {
+     });
+   }
+ 
++  // Coalesce requests from traversal and widgets. Do not animate multiple
++  // nested scrollables while the remote is repeating directional events.
++  static final Set<FocusNode> _pendingTvReveal = <FocusNode>{};
++
++  static void revealOnTv(FocusNode? node) {
++    if (node == null || !_pendingTvReveal.add(node)) return;
++    WidgetsBinding.instance.addPostFrameCallback((_) {
++      _pendingTvReveal.remove(node);
++      final context = node.context;
++      if (context == null || !context.mounted || !node.hasPrimaryFocus) return;
++      final target = node.rect;
++      final clipped = _ancestorScrollables(context).any((scrollable) {
++        final box = scrollable.context.findRenderObject();
++        if (box is! RenderBox || !box.hasSize) return false;
++        final viewport = MatrixUtils.transformRect(
++          box.getTransformTo(null), Offset.zero & box.size,
++        );
++        final vertical = axisDirectionToAxis(scrollable.position.axisDirection) == Axis.vertical;
++        return vertical
++            ? target.top < viewport.top - 1 || target.bottom > viewport.bottom + 1
++            : target.left < viewport.left - 1 || target.right > viewport.right + 1;
++      });
++      if (clipped) {
++        Scrollable.ensureVisible(context,
++          alignment: 0.42, duration: Duration.zero);
++      }
++    });
++    WidgetsBinding.instance.ensureVisualUpdate();
++  }
++
+   /// Lazy builders only mount nearby children. If no directional target exists
+   /// in the focus tree, nudge the matching scroll axis by less than one item and
+   /// focus the newly built nearest item after layout.
+@@ -204,7 +239,10 @@ class SpatialFocusHelper {
+         continue;
+       }
+ 
+-      final itemExtent = verticalMove ? current.rect.height : current.rect.width;
++      final renderBox = context.findRenderObject();
++      final itemExtent = TvDeviceLayout.isAndroidTv && renderBox is RenderBox && renderBox.hasSize
++          ? (verticalMove ? renderBox.size.height : renderBox.size.width)
++          : (verticalMove ? current.rect.height : current.rect.width);
+       final step = itemExtent.isFinite
+           ? (itemExtent * 0.45).clamp(_scrollStepMin, _scrollStepMax).toDouble()
+           : _scrollStepMin;
+@@ -215,7 +253,8 @@ class SpatialFocusHelper {
+ 
+       position.jumpTo(target);
+       WidgetsBinding.instance.addPostFrameCallback((_) {
+-        if (current.context == null) return;
++        if (current.context == null ||
++            (TvDeviceLayout.isAndroidTv && !current.hasPrimaryFocus)) return;
+         final vector = _directionVector(direction);
+         if (vector == null) return;
+         final next = _nearestCandidate(current, vector.$1, vector.$2);
+@@ -254,9 +293,12 @@ class SpatialFocusHelper {
+     Offset? anchorCenter,
+     double minRightX = 250.0,
+   }) {
+-    final screen = MediaQuery.of(context).size;
++    final screen = TvDeviceLayout.fixedSidebar
++        ? View.of(context).physicalSize / View.of(context).devicePixelRatio
++        : MediaQuery.of(context).size;
+     final allFocusable = panelNode.descendants
+         .where((node) =>
++            node is! FocusScopeNode &&
+             node.canRequestFocus &&
+             !node.skipTraversal &&
+             node.context != null &&
+@@ -270,7 +312,8 @@ class SpatialFocusHelper {
+       return _hasUsableBounds(rect) &&
+           rect.bottom > 16 &&
+           rect.top < screen.height - 16 &&
+-          rect.right > minRightX;
++          rect.right > minRightX &&
++          (!TvDeviceLayout.fixedSidebar || rect.left < screen.width);
+     }).toList();
+ 
+     final pool = visible.isNotEmpty ? visible : allFocusable;
+diff --git a/nexotv/lib/core/input/tv_device_layout.dart b/nexotv/lib/core/input/tv_device_layout.dart
+new file mode 100644
+index 0000000..b31122f
+--- /dev/null
++++ b/nexotv/lib/core/input/tv_device_layout.dart
+@@ -0,0 +1,10 @@
++import 'dart:io';
++
++/// Native Android TV detection is independent of density and display size.
++class TvDeviceLayout {
++  static bool isAndroidTv = false;
++  static bool get fixedSidebar => isAndroidTv || Platform.isWindows;
++
++  static bool isPhoneLayout(double shortestSide, {required bool androidTv}) =>
++      !androidTv && shortestSide < 600;
++}
+diff --git a/nexotv/lib/core/iptv/xtream_client.dart b/nexotv/lib/core/iptv/xtream_client.dart
+index e121347..e67e27d 100644
+--- a/nexotv/lib/core/iptv/xtream_client.dart
++++ b/nexotv/lib/core/iptv/xtream_client.dart
+@@ -245,10 +245,10 @@ class XtreamClient {
+     }).toList();
+   }
+ 
+-  Future<List<IptvItem>> fetchVodMovies() async {
++  Future<List<IptvItem>> fetchVodMovies({String? profileId}) async {
+     final catMap = <String, String>{};
+     try {
+-      final catsRaw = await IptvHttpLoader.loadTextSource(_apiUri('get_vod_categories').toString());
++      final catsRaw = await _fetchText(_apiUri('get_vod_categories').toString());
+       final cats = jsonDecode(catsRaw);
+       if (cats is List) {
+         for (final c in cats) {
+@@ -259,27 +259,42 @@ class XtreamClient {
+       }
+     } catch (_) {}
+ 
+-    final vodRaw = await IptvHttpLoader.loadTextSource(_apiUri('get_vod_streams').toString());
++    final vodRaw = await _fetchText(_apiUri('get_vod_streams').toString());
+     final list = _extractMapList(jsonDecode(vodRaw));
+     if (list.isEmpty) return [];
+ 
+-    return list.map((raw) {
+-      final streamId = '${raw['stream_id'] ?? ''}'.trim();
+-      final ext = _safeStr(raw['container_extension']) ?? 'mp4';
+-      final name = _safeStr(raw['name']) ?? 'Filme $streamId';
++    final movies = <IptvItem>[];
++    for (final raw in list) {
++      final streamId = _firstNonEmpty([
++        _safeStr(raw['stream_id']), _safeStr(raw['vod_id']), _safeStr(raw['id']),
++      ]);
++      if (streamId == null) continue;
++      final extension = (_safeStr(raw['container_extension']) ?? 'mp4')
++          .replaceFirst(RegExp(r'^\.+'), '').toLowerCase();
++      final ext = RegExp(r'^[a-z0-9]{1,10}$').hasMatch(extension) ? extension : 'mp4';
++      final name = _safeStr(raw['name']) ?? _safeStr(raw['title']) ?? 'Filme $streamId';
+       final icon = _resolveImageUrl(raw, ['stream_icon', 'cover', 'cover_big', 'poster', 'movie_image']);
+-      return IptvItem(
++      // Encode each path component, not the complete URL. This keeps the
++      // provider's container format and supports credentials with reserved characters.
++      final base = Uri.parse(baseUrl);
++      final streamUrl = base.replace(pathSegments: [
++        ...base.pathSegments.where((segment) => segment.isNotEmpty),
++        'movie', username, password, '$streamId.$ext',
++      ]).toString();
++      movies.add(IptvItem(
+         id: 'xt_vod_$streamId',
+         title: name,
+-        streamUrl: '$baseUrl/movie/$username/$password/$streamId.$ext',
++        streamUrl: streamUrl,
++        sourceProfileId: profileId,
+         groupTitle: _resolveCategory(raw, catMap, 'Filmes'),
+         contentType: MediaContentType.movie,
+         logoUrl: icon,
+         backdropUrl: icon,
+         addedTimestamp: _parseTimestamp(raw['added'], streamId),
+         rating: _parseRating(raw['rating'], raw['rating_5based']),
+-      );
+-    }).toList();
++      ));
++    }
++    return movies;
+   }
+ 
+   Future<List<SeriesShow>> fetchSeries({String? profileId}) async {
+diff --git a/nexotv/lib/core/storage/playlist_repository.dart b/nexotv/lib/core/storage/playlist_repository.dart
+index bcc2846..a7f0f74 100644
+--- a/nexotv/lib/core/storage/playlist_repository.dart
++++ b/nexotv/lib/core/storage/playlist_repository.dart
+@@ -921,7 +921,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
+ 
+       await client.authenticate();
+       final live = await client.fetchLiveStreams(profileId: profileId);
+-      final vod = await client.fetchVodMovies();
++      final vod = await client.fetchVodMovies(profileId: profileId);
+       final series = await client.fetchSeries(profileId: profileId);
+ 
+       final profile = PlaylistProfile(
+@@ -1200,9 +1200,14 @@ class AppStateNotifier extends StateNotifier<AppState> {
+     }
+     if (!movie.id.startsWith('xt_vod_')) return movie;
+     final vodId = movie.id.replaceFirst('xt_vod_', '');
+-    final profile = state.profiles.firstWhere(
++    final candidates = state.profiles.where(
+       (p) => p.type == 'xtream' && p.username != null && p.password != null,
+-      orElse: () => const PlaylistProfile(id: '', name: '', type: '', url: ''),
++    ).toList();
++    final profile = candidates.firstWhere(
++      (p) => p.id == movie.sourceProfileId,
++      orElse: () => candidates.length == 1
++          ? candidates.single
++          : const PlaylistProfile(id: '', name: '', type: '', url: ''),
+     );
+     if (profile.url.isEmpty || profile.username == null || profile.password == null) {
+       return movie;
+@@ -1234,7 +1239,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
+         director: info['director'],
+       );
+       state = state.copyWith(
+-        items: state.items.map((i) => i.id == movie.id ? updated : i).toList(),
++        items: state.items.map((i) => i.id == movie.id && i.streamUrl == movie.streamUrl ? updated : i).toList(),
+       );
+       return updated;
+     } catch (_) {
+diff --git a/nexotv/lib/main.dart b/nexotv/lib/main.dart
+index 51cfe79..e3ef19d 100644
+--- a/nexotv/lib/main.dart
++++ b/nexotv/lib/main.dart
+@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
+ import 'package:window_manager/window_manager.dart';
+ import 'core/input/console_input_controller.dart';
+ import 'core/input/spatial_focus_helper.dart';
++import 'core/input/tv_device_layout.dart';
+ import 'core/theme/apple_tv_theme.dart';
+ import 'ui/screens/home_shell.dart';
+ 
+@@ -39,6 +40,7 @@ Future<void> main() async {
+       final androidTvResult =
+           await deviceChannel.invokeMethod<bool>('isAndroidTv');
+       final isAndroidTv = androidTvResult ?? false;
++      TvDeviceLayout.isAndroidTv = isAndroidTv;
+       await SystemChrome.setEnabledSystemUIMode(
+         isAndroidTv ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+       );
+@@ -180,7 +182,8 @@ class _NexoTvAppState extends ConsumerState<NexoTvApp> {
+     // e amplia a interface do Windows em 20%. O layout recebe a área lógica
+     // correspondente para continuar responsivo; toque e foco seguem a transformação.
+     final media = MediaQuery.of(context);
+-    final isLargeAndroidDisplay = Platform.isAndroid && media.size.shortestSide >= 600;
++    final isLargeAndroidDisplay = Platform.isAndroid &&
++        (TvDeviceLayout.isAndroidTv || media.size.shortestSide >= 600);
+     final scale = isLargeAndroidDisplay ? 0.60 : (Platform.isWindows ? 1.20 : 1.0);
+     final content = child ?? const SizedBox.shrink();
+     if (scale == 1.0) {
+diff --git a/nexotv/lib/ui/screens/category_browser_screen.dart b/nexotv/lib/ui/screens/category_browser_screen.dart
+index 3e582d1..523dfbf 100644
+--- a/nexotv/lib/ui/screens/category_browser_screen.dart
++++ b/nexotv/lib/ui/screens/category_browser_screen.dart
+@@ -7,6 +7,7 @@ import '../../core/storage/playlist_repository.dart';
+ import '../../core/theme/apple_tv_theme.dart';
+ import '../widgets/apple_tv_focus_card.dart';
+ import '../../core/input/spatial_focus_helper.dart';
++import '../../core/input/tv_device_layout.dart';
+ import '../widgets/tv_focusable.dart';
+ 
+ enum _CatalogSortMode {
+@@ -818,9 +819,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
+       child: ClipRRect(
+         borderRadius: BorderRadius.circular(26),
+         child: BackdropFilter(
+-          filter: ImageFilter.blur(sigmaX: 36, sigmaY: 36),
++          filter: ImageFilter.blur(sigmaX: TvDeviceLayout.isAndroidTv ? 0 : 36, sigmaY: TvDeviceLayout.isAndroidTv ? 0 : 36),
+           child: Container(
+-            width: 224,
++            width: TvDeviceLayout.fixedSidebar ? 178 : 224,
+             decoration: BoxDecoration(
+               color: const Color(0xC81A1A1E),
+               borderRadius: BorderRadius.circular(26),
+@@ -1101,11 +1102,7 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
+     required String countText,
+     required String hint,
+   }) {
+-    return Padding(
+-      padding: const EdgeInsets.fromLTRB(28, 26, 36, 14),
+-      child: Row(
+-        children: [
+-          Expanded(
++    final titleArea = Expanded(
+             child: Row(
+               children: [
+                 Flexible(
+@@ -1139,8 +1136,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
+                 ),
+               ],
+             ),
+-          ),
+-          if (widget.contentType != MediaContentType.live) ...[
++          );
++    final actions = <Widget>[
++      if (widget.contentType != MediaContentType.live) ...[
+             _buildLayoutButton(listMode: false),
+             const SizedBox(width: 6),
+             _buildLayoutButton(listMode: true),
+@@ -1181,9 +1179,9 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
+               ),
+             ),
+           ],
+-          const SizedBox(width: 12),
+-          SizedBox(
+-            width: 280,
++    ];
++    Widget searchBox(double width) => SizedBox(
++            width: width,
+             child: Focus(
+               onKeyEvent: (_, event) {
+                 if (event is! KeyDownEvent) return KeyEventResult.ignored;
+@@ -1234,9 +1232,37 @@ class _CategoryBrowserScreenState extends ConsumerState<CategoryBrowserScreen> {
+                 ),
+               ),
+             ),
+-          ),
+-        ],
+-      ),
++          );
++    return Padding(
++      padding: TvDeviceLayout.fixedSidebar
++          ? const EdgeInsets.fromLTRB(12, 12, 12, 8)
++          : const EdgeInsets.fromLTRB(28, 26, 36, 14),
++      child: LayoutBuilder(builder: (context, box) {
++        if (TvDeviceLayout.fixedSidebar && box.maxWidth < 740) {
++          return Column(
++            crossAxisAlignment: CrossAxisAlignment.start,
++            children: [
++              Row(children: [titleArea]),
++              const SizedBox(height: 6),
++              Wrap(
++                spacing: 4,
++                runSpacing: 4,
++                crossAxisAlignment: WrapCrossAlignment.center,
++                children: [
++                  ...actions,
++                  searchBox((box.maxWidth * 0.5).clamp(110.0, 220.0).toDouble()),
++                ],
++              ),
++            ],
++          );
++        }
++        return Row(children: [
++          titleArea,
++          ...actions,
++          const SizedBox(width: 12),
++          searchBox(280),
++        ]);
++      }),
+     );
+   }
+ }
+diff --git a/nexotv/lib/ui/screens/cinema_player_screen.dart b/nexotv/lib/ui/screens/cinema_player_screen.dart
+index 4083b12..4de1252 100644
+--- a/nexotv/lib/ui/screens/cinema_player_screen.dart
++++ b/nexotv/lib/ui/screens/cinema_player_screen.dart
+@@ -125,7 +125,14 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
+       },
+       fireImmediately: true,
+     );
+-    _bootPlayer(appState.avSettings);
++    unawaited(_bootPlayer(appState.avSettings).catchError((Object error, StackTrace stack) {
++      if (!mounted || _closing) return;
++      // Avoid exposing the provider's username/password embedded in a URL.
++      setState(() => _state = const PlaybackState(
++        errorMessage: 'Não foi possível iniciar o player. Verifique a lista e tente novamente.',
++      ));
++      _showHudAndFocusPlay();
++    }));
+     _subs.add(ref.read(consoleInputProvider.notifier).commands.listen((cmd) {
+       if (!mounted || _closing || _isModalOpen) return;
+       final hasNext = _queue.length > 1;
+@@ -306,6 +313,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
+ 
+   Future<void> _bootPlayer(PlayerAudioVideoSettings settings) async {
+     await _engine.initialize(settings);
++    if (!mounted || _closing) return;
+     _subs.add(_engine.stateStream.listen((s) {
+       if (!mounted) return;
+       final previousState = _state;
+@@ -409,7 +417,7 @@ class _CinemaPlayerScreenState extends ConsumerState<CinemaPlayerScreen> {
+     }
+     _resetReplayFallbacks();
+     await _engine.open(_currentItem);
+-    _showHudAndFocusPlay();
++    if (mounted && !_closing) _showHudAndFocusPlay();
+   }
+ 
+   /// Prepara a lista de formatos alternativos de reprise para o item atual.
+diff --git a/nexotv/lib/ui/screens/home_shell.dart b/nexotv/lib/ui/screens/home_shell.dart
+index bad524c..e946040 100644
+--- a/nexotv/lib/ui/screens/home_shell.dart
++++ b/nexotv/lib/ui/screens/home_shell.dart
+@@ -15,6 +15,7 @@ import '../widgets/netflix_top10_card.dart';
+ import '../widgets/storage_backup_panel.dart';
+ import '../../core/input/console_input_controller.dart';
+ import '../../core/input/spatial_focus_helper.dart';
++import '../../core/input/tv_device_layout.dart';
+ import '../widgets/tv_focusable.dart';
+ import 'category_browser_screen.dart';
+ import 'live_tv_hub_screen.dart';
+@@ -109,6 +110,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
+   /// Coloca o foco no conteúdo da seção atual (a barra recolhe em seguida).
+   /// Abre ou recolhe o menu por completo, deixando o foco sempre em um lugar útil.
+   void _setSidebarOpen(bool open) {
++    if (TvDeviceLayout.fixedSidebar) {
++      _focusRail();
++      return;
++    }
+     if (_sidebarOpen == open) return;
+     setState(() => _sidebarOpen = open);
+     if (open) {
+@@ -201,7 +206,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
+   void didChangeDependencies() {
+     super.didChangeDependencies();
+     // O menu lateral começa SEMPRE aberto, na TV e no celular.
+-    _isPhoneLayout = MediaQuery.sizeOf(context).shortestSide < 600;
++    _isPhoneLayout = TvDeviceLayout.isPhoneLayout(
++      MediaQuery.sizeOf(context).shortestSide,
++      androidTv: TvDeviceLayout.fixedSidebar,
++    );
+   }
+ 
+   @override
+@@ -317,7 +325,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
+   /// sem isso o controle fica "solto" e nenhuma opção aparece marcada na TV.
+   void _restoreContentFocus() {
+     if (!mounted) return;
+-    SpatialFocusHelper.focusBestVisibleInNode(_contentPanelNode, context);
++    SpatialFocusHelper.focusBestVisibleInNode(_contentPanelNode, context,
++      minRightX: TvDeviceLayout.fixedSidebar ? 0 : 250,
++    );
+   }
+ 
+   /// Abre uma tela em cima da atual e, quando ela fecha, devolve o foco ao
+@@ -868,7 +878,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
+                       duration: const Duration(milliseconds: 240),
+                       curve: Curves.easeOutCubic,
+                       padding: EdgeInsets.only(
+-                        left: !_sidebarOpen
++                        left: TvDeviceLayout.fixedSidebar
++                            ? NexoNavRail.pinnedWidth
++                            : !_sidebarOpen
+                             ? 0
+                             : (_isPhoneLayout
+                                 ? (_tabIndex != 0 ? 180 : 0)
+@@ -995,7 +1007,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
+             Positioned.fill(
+               child: IgnorePointer(
+                 child: AnimatedOpacity(
+-                  opacity: _sidebarOpen && (_isPhoneLayout || _railExpanded) ? 1 : 0,
++                  opacity: !TvDeviceLayout.fixedSidebar && _sidebarOpen && (_isPhoneLayout || _railExpanded) ? 1 : 0,
+                   duration: const Duration(milliseconds: 220),
+                   child: const ColoredBox(color: Color(0x99000000)),
+                 ),
+@@ -1074,10 +1086,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
+                             appState.avSettings.copyWith(bigPictureMode: next),
+                           );
+                     },
+-                    onCollapse: () => _setSidebarOpen(false),
++                    onCollapse: TvDeviceLayout.fixedSidebar ? null : () => _setSidebarOpen(false),
+                     activeItemFocusNode: _sidebarActiveFocusNode,
+                     onMoveRightToContent: () => _focusContent(fromRail: true),
+                     alwaysExpanded: _isPhoneLayout,
++                    pinned: TvDeviceLayout.fixedSidebar,
+                     accentColor: _sectionColor,
+                     onExpandedChanged: (v) {
+                       if (mounted && _railExpanded != v) {
+@@ -1173,7 +1186,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
+ 
+   Widget _buildAppleTvHomeView(AppState appState) {
+     // Na TV a barra já ocupa a faixa esquerda; no celular o menu é sobreposto.
+-    final leftPad = !_sidebarOpen ? 38.0 : (_isPhoneLayout ? 206.0 : 40.0);
++    final leftPad = TvDeviceLayout.fixedSidebar ? 24.0 : (!_sidebarOpen ? 38.0 : (_isPhoneLayout ? 206.0 : 40.0));
+     final allMovies = appState.visibleItems
+         .where((item) => item.contentType == MediaContentType.movie)
+         .toList();
+@@ -1809,9 +1822,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
+     AppState appState,
+   ) {
+     final isFav = appState.activeUser.favoriteIds.contains(hero.id);
+-    final heroHeight = (MediaQuery.sizeOf(context).height * 0.88)
+-        .clamp(560.0, 880.0)
+-        .toDouble();
++    final screenHeight = MediaQuery.sizeOf(context).height;
++    final heroHeight = TvDeviceLayout.isAndroidTv
++        ? (screenHeight * 0.62).clamp(340.0, 560.0).toDouble()
++        : (screenHeight * 0.88).clamp(560.0, 880.0).toDouble();
+ 
+     void openHero() {
+       if (hero.isSeries && hero.seriesShow != null) {
+diff --git a/nexotv/lib/ui/screens/live_tv_hub_screen.dart b/nexotv/lib/ui/screens/live_tv_hub_screen.dart
+index 2c0f6d2..0165724 100644
+--- a/nexotv/lib/ui/screens/live_tv_hub_screen.dart
++++ b/nexotv/lib/ui/screens/live_tv_hub_screen.dart
+@@ -8,6 +8,7 @@ import '../../core/dvr/dvr_recording_service.dart';
+ import '../../core/iptv/catchup_url_builder.dart';
+ import 'cinema_player_screen.dart';
+ import '../../core/input/spatial_focus_helper.dart';
++import '../../core/input/tv_device_layout.dart';
+ import '../../core/iptv/epg_service.dart';
+ import '../../core/models/iptv_models.dart';
+ import '../../core/player/aura_player_engine.dart';
+@@ -439,7 +440,7 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
+ 
+     return Focus(
+       onKeyEvent: _handleBackKey,
+-      child: Row(
++      child: LayoutBuilder(builder: (context, constraints) => Row(
+         children: [
+           // =================================================================
+           // BARRA 1: GRUPOS DE TV AO VIVO
+@@ -452,9 +453,11 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
+               child: ClipRRect(
+                   borderRadius: BorderRadius.circular(12),
+                 child: BackdropFilter(
+-                  filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
++                  filter: ImageFilter.blur(sigmaX: TvDeviceLayout.isAndroidTv ? 0 : 24, sigmaY: TvDeviceLayout.isAndroidTv ? 0 : 24),
+                   child: Container(
+-                    width: 262,
++                    width: TvDeviceLayout.fixedSidebar
++                        ? (constraints.maxWidth * 0.23).clamp(112.0, 205.0).toDouble()
++                        : 262,
+                     decoration: BoxDecoration(
+                       color: const Color(0xF0141415),
+                       borderRadius: BorderRadius.circular(12),
+@@ -663,9 +666,11 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
+                 child: ClipRRect(
+                   borderRadius: BorderRadius.circular(10),
+                   child: BackdropFilter(
+-                    filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
++                    filter: ImageFilter.blur(sigmaX: TvDeviceLayout.isAndroidTv ? 0 : 18, sigmaY: TvDeviceLayout.isAndroidTv ? 0 : 18),
+                     child: Container(
+-                      width: MediaQuery.sizeOf(context).width * 0.44,
++                      width: TvDeviceLayout.fixedSidebar
++                          ? (constraints.maxWidth * 0.36).clamp(140.0, 450.0).toDouble()
++                          : MediaQuery.sizeOf(context).width * 0.44,
+                       decoration: BoxDecoration(
+                         color: Colors.transparent,
+                         borderRadius: BorderRadius.circular(10),
+@@ -988,7 +993,7 @@ class _LiveTvHubScreenState extends ConsumerState<LiveTvHubScreen> {
+             ),
+           ],
+         ],
+-      ),
++      )),
+     );
+   }
+ 
+diff --git a/nexotv/lib/ui/screens/movie_detail_screen.dart b/nexotv/lib/ui/screens/movie_detail_screen.dart
+index 5cc3574..ee8fbde 100644
+--- a/nexotv/lib/ui/screens/movie_detail_screen.dart
++++ b/nexotv/lib/ui/screens/movie_detail_screen.dart
+@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
+ import 'package:flutter/services.dart';
+ import 'package:flutter_riverpod/flutter_riverpod.dart';
+ import '../../core/models/iptv_models.dart';
++import '../../core/input/tv_device_layout.dart';
+ import '../../core/download/download_manager.dart';
+ import '../../core/download/video_download_service.dart';
+ import '../../core/storage/playlist_repository.dart';
+@@ -38,6 +39,8 @@ class _MovieDetailScreenState extends ConsumerState<MovieDetailScreen> {
+   String _preferredAudioLang = 'Automático';
+   String _preferredSubLang = 'Desativadas';
+   bool _downloading = false;
++  bool _openingPlayback = false;
++  final FocusNode _playFocus = FocusNode(debugLabel: 'movie_play');
+ 
+   static const _audioOptions = ['Automático', 'Português (BR)', 'Inglês (Original)', 'Espanhol'];
+   static const _subOptions = ['Desativadas', 'Português (BR)', 'Inglês', 'Espanhol'];
+@@ -47,12 +50,24 @@ class _MovieDetailScreenState extends ConsumerState<MovieDetailScreen> {
+     super.initState();
+     _selectedVariant = widget.movie;
+     _fetchSynopsis();
++    if (TvDeviceLayout.fixedSidebar) {
++      WidgetsBinding.instance.addPostFrameCallback((_) {
++        if (mounted) _playFocus.requestFocus();
++      });
++    }
++  }
++
++  @override
++  void dispose() {
++    _playFocus.dispose();
++    super.dispose();
+   }
+ 
+   @override
+   void didUpdateWidget(covariant MovieDetailScreen oldWidget) {
+     super.didUpdateWidget(oldWidget);
+-    if (oldWidget.movie.id != widget.movie.id) {
++    if (oldWidget.movie.id != widget.movie.id ||
++        oldWidget.movie.streamUrl != widget.movie.streamUrl) {
+       _selectedVariant = widget.movie;
+       _fetchSynopsis();
+     }
+@@ -197,23 +212,42 @@ class _MovieDetailScreenState extends ConsumerState<MovieDetailScreen> {
+     if (_selectedVariant.synopsis != null && _selectedVariant.synopsis!.trim().length > 20) {
+       return;
+     }
++    final requested = _selectedVariant;
+     final enriched = await ref
+         .read(appStateProvider.notifier)
+-        .loadMovieDetailsIfNeeded(_selectedVariant);
+-    if (mounted) setState(() => _selectedVariant = enriched);
++        .loadMovieDetailsIfNeeded(requested);
++    if (mounted && identical(_selectedVariant, requested)) {
++      setState(() => _selectedVariant = enriched);
++    }
+   }
+ 
+-  void _startPlayback({bool startFromBeginning = false}) {
+-    Navigator.of(context).push(
+-      MaterialPageRoute(
+-        builder: (_) => CinemaPlayerScreen(
+-          item: _selectedVariant,
+-          preferredAudioLang: _preferredAudioLang,
+-          preferredSubtitleLang: _preferredSubLang,
+-          startFromBeginning: startFromBeginning,
++  Future<void> _startPlayback({bool startFromBeginning = false}) async {
++    if (_openingPlayback) return;
++    final selected = _selectedVariant;
++    if (selected.streamUrl.trim().isEmpty) {
++      ScaffoldMessenger.of(context).showSnackBar(
++        const SnackBar(content: Text('Este filme não possui um endereço de reprodução válido.')),
++      );
++      return;
++    }
++    _openingPlayback = true;
++    try {
++      await Navigator.of(context).push(
++        MaterialPageRoute(
++          builder: (_) => CinemaPlayerScreen(
++            item: selected,
++            preferredAudioLang: _preferredAudioLang,
++            preferredSubtitleLang: _preferredSubLang,
++            startFromBeginning: startFromBeginning,
++          ),
+         ),
+-      ),
+-    );
++      );
++    } finally {
++      _openingPlayback = false;
++      if (mounted && TvDeviceLayout.fixedSidebar) {
++        _playFocus.requestFocus();
++      }
++    }
+   }
+ 
+   Future<void> _pickOption({
+@@ -296,6 +330,7 @@ class _MovieDetailScreenState extends ConsumerState<MovieDetailScreen> {
+     final width = compact ? 42.0 : (primary ? 124.0 : 116.0);
+     return TvFocusable(
+       autofocus: autofocus,
++      focusNode: primary ? _playFocus : null,
+       borderRadius: 12,
+       focusScale: 1.045,
+       onActivate: onActivate,
+diff --git a/nexotv/lib/ui/widgets/apple_tv_focus_card.dart b/nexotv/lib/ui/widgets/apple_tv_focus_card.dart
+index 6ec5832..6cd2153 100644
+--- a/nexotv/lib/ui/widgets/apple_tv_focus_card.dart
++++ b/nexotv/lib/ui/widgets/apple_tv_focus_card.dart
+@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
+ import 'package:flutter/services.dart';
+ import 'package:flutter_riverpod/flutter_riverpod.dart';
+ import '../../core/input/console_input_controller.dart';
++import '../../core/input/spatial_focus_helper.dart';
++import '../../core/input/tv_device_layout.dart';
+ import '../../core/models/iptv_models.dart';
+ import '../../core/theme/apple_tv_theme.dart';
+ 
+@@ -103,7 +105,9 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
+       onKeyEvent: _handleKey,
+       onFocusChange: (v) {
+         if (mounted) setState(() => _focused = v);
+-        if (v) {
++        if (v && TvDeviceLayout.isAndroidTv) {
++          SpatialFocusHelper.revealOnTv(FocusManager.instance.primaryFocus);
++        } else if (v) {
+           WidgetsBinding.instance.addPostFrameCallback((_) {
+             if (mounted) {
+               Scrollable.ensureVisible(
+@@ -129,7 +133,7 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
+               mainAxisSize: MainAxisSize.min,
+               children: [
+                 AnimatedScale(
+-                  scale: _focused ? 1.07 : 1.0,
++                  scale: _focused && !TvDeviceLayout.isAndroidTv ? 1.07 : 1.0,
+                   duration: const Duration(milliseconds: 180),
+                   curve: Curves.easeOutCubic,
+                   child: AnimatedContainer(
+diff --git a/nexotv/lib/ui/widgets/nexo_nav_rail.dart b/nexotv/lib/ui/widgets/nexo_nav_rail.dart
+index 9bbf899..732a504 100644
+--- a/nexotv/lib/ui/widgets/nexo_nav_rail.dart
++++ b/nexotv/lib/ui/widgets/nexo_nav_rail.dart
+@@ -5,6 +5,7 @@ import '../../core/models/iptv_models.dart';
+ import '../../core/models/user_profile_models.dart';
+ import 'apple_tv_sidebar.dart' show SidebarNavItem;
+ import 'tv_focusable.dart';
++import '../../core/input/tv_device_layout.dart';
+ 
+ /// Barra de navegação global do Nexo TV no estilo Netflix / Prime Video.
+ ///
+@@ -18,6 +19,7 @@ import 'tv_focusable.dart';
+ class NexoNavRail extends StatefulWidget {
+   static const double collapsedWidth = 84;
+   static const double expandedWidth = 268;
++  static const double pinnedWidth = 220;
+ 
+   final List<SidebarNavItem> items;
+   final int selectedIndex;
+@@ -34,6 +36,7 @@ class NexoNavRail extends StatefulWidget {
+   final bool bigPictureMode;
+   final VoidCallback? onToggleBigPicture;
+   final bool alwaysExpanded;
++  final bool pinned;
+   final ValueChanged<bool>? onExpandedChanged;
+   final Color? accentColor;
+ 
+@@ -54,6 +57,7 @@ class NexoNavRail extends StatefulWidget {
+     this.bigPictureMode = false,
+     this.onToggleBigPicture,
+     this.alwaysExpanded = false,
++    this.pinned = false,
+     this.onExpandedChanged,
+     this.accentColor,
+   });
+@@ -69,7 +73,7 @@ class _NexoNavRailState extends State<NexoNavRail> {
+   late final Timer _clockTimer;
+   String _timeText = DateFormat('HH:mm').format(DateTime.now());
+ 
+-  bool get _open => widget.alwaysExpanded || _focused || _hovered;
++  bool get _open => widget.pinned || widget.alwaysExpanded || _focused || _hovered;
+ 
+   @override
+   void initState() {
+@@ -116,9 +120,10 @@ class _NexoNavRailState extends State<NexoNavRail> {
+         child: AnimatedContainer(
+           duration: const Duration(milliseconds: 220),
+           curve: Curves.easeOutCubic,
+-          width: _open ? NexoNavRail.expandedWidth : NexoNavRail.collapsedWidth,
++          width: widget.pinned ? NexoNavRail.pinnedWidth : (_open ? NexoNavRail.expandedWidth : NexoNavRail.collapsedWidth),
+           decoration: BoxDecoration(
+-            gradient: LinearGradient(
++            color: widget.pinned ? const Color(0xFF0D0D12) : null,
++            gradient: widget.pinned ? null : LinearGradient(
+               begin: Alignment.centerLeft,
+               end: Alignment.centerRight,
+               colors: _open
+@@ -132,28 +137,21 @@ class _NexoNavRailState extends State<NexoNavRail> {
+             // quando recolhido: nada "quebra" de lugar durante a animação.
+             child: OverflowBox(
+               alignment: Alignment.centerLeft,
+-              minWidth: NexoNavRail.expandedWidth,
+-              maxWidth: NexoNavRail.expandedWidth,
++              minWidth: widget.pinned ? NexoNavRail.pinnedWidth : NexoNavRail.expandedWidth,
++              maxWidth: widget.pinned ? NexoNavRail.pinnedWidth : NexoNavRail.expandedWidth,
+               child: SafeArea(
+-                child: Column(
+-                  crossAxisAlignment: CrossAxisAlignment.start,
+-                  children: [
+-                    _buildHeader(),
+-                    _buildTile(
+-                      icon: Icons.search_rounded,
+-                      label: 'Buscar',
+-                      onTap: widget.onOpenSearch,
+-                    ),
+-                    _buildTile(
+-                      icon: Icons.auto_awesome_rounded,
+-                      label: 'Perguntar',
+-                      onTap: widget.onOpenSearch,
+-                    ),
+-                    const SizedBox(height: 6),
+-                    Expanded(
+-                      child: ListView(
+-                        padding: const EdgeInsets.symmetric(vertical: 2),
+-                        children: [
++                child: widget.pinned
++                    ? SingleChildScrollView(child: _railContents())
++                    : _railContents(),
++              ),
++            ),
++          ),
++        ),
++      ),
++    );
++  }
++
++  List<Widget> _menuItems() => [
+                           for (final item in widget.items)
+                             _buildTile(
+                               key: ValueKey('sidebar_nav_${item.index}'),
+@@ -196,9 +194,32 @@ class _NexoNavRailState extends State<NexoNavRail> {
+                               onTap: widget.onAddSource,
+                             ),
+                           ],
+-                        ],
+-                      ),
++      ];
++
++  Widget _railContents() => Column(
++                  crossAxisAlignment: CrossAxisAlignment.start,
++                  children: [
++                    _buildHeader(),
++                    _buildTile(
++                      icon: Icons.search_rounded,
++                      label: 'Buscar',
++                      onTap: widget.onOpenSearch,
++                    ),
++                    _buildTile(
++                      icon: Icons.auto_awesome_rounded,
++                      label: 'Perguntar',
++                      onTap: widget.onOpenSearch,
+                     ),
++                    const SizedBox(height: 6),
++                    if (widget.pinned)
++                      ..._menuItems()
++                    else
++                      Expanded(
++                        child: ListView(
++                          padding: const EdgeInsets.symmetric(vertical: 2),
++                          children: _menuItems(),
++                        ),
++                      ),
+                     if (_open) ...[
+                       const _RailDivider(),
+                       const Padding(
+@@ -242,14 +263,7 @@ class _NexoNavRailState extends State<NexoNavRail> {
+                     ],
+                     const SizedBox(height: 12),
+                   ],
+-                ),
+-              ),
+-            ),
+-          ),
+-        ),
+-      ),
+-    );
+-  }
++                );
+ 
+   Widget _buildHeader() {
+     return Padding(
+@@ -257,7 +271,7 @@ class _NexoNavRailState extends State<NexoNavRail> {
+       child: Row(
+         children: [
+           SizedBox(
+-            width: NexoNavRail.collapsedWidth - 24,
++            width: widget.pinned ? 40 : NexoNavRail.collapsedWidth - 24,
+             child: Center(
+               child: Container(
+                 width: 38,
+@@ -349,11 +363,12 @@ class _NexoNavRailState extends State<NexoNavRail> {
+         showFocusGlow: false,
+         onActivate: onTap,
+         onMoveRight: widget.onMoveRightToContent,
++        prioritizeDirectionalCallbacks: widget.pinned || TvDeviceLayout.isAndroidTv,
+         builder: (_, isFocused) {
+           final active = selected || isFocused;
+           return AnimatedContainer(
+             duration: const Duration(milliseconds: 150),
+-            height: 46,
++            height: widget.pinned ? 38 : 46,
+             decoration: BoxDecoration(
+               borderRadius: BorderRadius.circular(12),
+               color: isFocused
+@@ -385,7 +400,7 @@ class _NexoNavRailState extends State<NexoNavRail> {
+                 Row(
+                   children: [
+                     SizedBox(
+-                      width: NexoNavRail.collapsedWidth - 24,
++                      width: widget.pinned ? 40 : NexoNavRail.collapsedWidth - 24,
+                       child: Center(
+                         child: Icon(
+                           icon,
+diff --git a/nexotv/lib/ui/widgets/tv_focusable.dart b/nexotv/lib/ui/widgets/tv_focusable.dart
+index 80b4992..e7faebc 100644
+--- a/nexotv/lib/ui/widgets/tv_focusable.dart
++++ b/nexotv/lib/ui/widgets/tv_focusable.dart
+@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
+ import 'package:flutter_riverpod/flutter_riverpod.dart';
+ import '../../core/input/console_input_controller.dart';
+ import '../../core/input/spatial_focus_helper.dart';
++import '../../core/input/tv_device_layout.dart';
+ import '../../core/theme/apple_tv_theme.dart';
+ 
+ /// Wrapper de foco otimizado para controle remoto (Windows + Android TV 14):
+@@ -125,7 +126,9 @@ class _TvFocusableState extends ConsumerState<TvFocusable> {
+       onFocusChange: (v) {
+         if (mounted) setState(() => _focused = v);
+         widget.onFocusChanged?.call(v);
+-        if (v) {
++        if (v && TvDeviceLayout.isAndroidTv) {
++          SpatialFocusHelper.revealOnTv(FocusManager.instance.primaryFocus);
++        } else if (v) {
+           WidgetsBinding.instance.addPostFrameCallback((_) {
+             if (mounted) {
+               Scrollable.ensureVisible(
+@@ -149,7 +152,7 @@ class _TvFocusableState extends ConsumerState<TvFocusable> {
+               widget.onActivate();
+             },
+             child: AnimatedScale(
+-              scale: _focused ? widget.focusScale : 1.0,
++              scale: _focused && !TvDeviceLayout.isAndroidTv ? widget.focusScale : 1.0,
+               duration: const Duration(milliseconds: 165),
+               curve: Curves.easeOutCubic,
+               child: AnimatedContainer(
+diff --git a/nexotv/test/core/shell_navigation_test.dart b/nexotv/test/core/shell_navigation_test.dart
+index f06a028..ca5d5d9 100644
+--- a/nexotv/test/core/shell_navigation_test.dart
++++ b/nexotv/test/core/shell_navigation_test.dart
+@@ -8,6 +8,7 @@ import 'package:nexotv_player/core/models/iptv_models.dart';
+ import 'package:nexotv_player/core/models/user_profile_models.dart';
+ import 'package:nexotv_player/core/storage/playlist_repository.dart';
+ import 'package:nexotv_player/main.dart';
++import 'package:nexotv_player/core/input/tv_device_layout.dart';
+ import 'package:nexotv_player/ui/screens/category_browser_screen.dart';
+ import 'package:nexotv_player/ui/widgets/nexo_nav_rail.dart';
+ 
+@@ -85,7 +86,9 @@ class _TestNotifier extends AppStateNotifier {
+   }
+ }
+ 
+-Future<void> _pumpApp(WidgetTester tester, {Size size = const Size(1920, 1080)}) async {
++Future<void> _pumpApp(WidgetTester tester, {Size size = const Size(1920, 1080), bool tv = true}) async {
++  TvDeviceLayout.isAndroidTv = tv;
++  addTearDown(() => TvDeviceLayout.isAndroidTv = false);
+   // Define o tamanho real da tela (a MediaQuery vem daqui no Flutter atual).
+   tester.view.devicePixelRatio = 1.0;
+   tester.view.physicalSize = size;
+@@ -135,20 +138,20 @@ void main() {
+     await _pumpApp(tester);
+ 
+     expect(find.byType(NexoNavRail), findsOneWidget);
+-    expect(_railWidth(tester), NexoNavRail.expandedWidth);
++    expect(_railWidth(tester), NexoNavRail.pinnedWidth);
+     expect(_focusLabel(), 'sidebar_0');
+     expect(_focusInsideRail(tester), isTrue);
+ 
+     await _dispose(tester);
+   });
+ 
+-  testWidgets('seta para a direita leva o foco ao conteúdo e a barra recolhe', (tester) async {
++  testWidgets('seta para a direita leva o foco ao conteúdo e a barra permanece fixa', (tester) async {
+     await _pumpApp(tester);
+-    expect(_railWidth(tester), NexoNavRail.expandedWidth);
++    expect(_railWidth(tester), NexoNavRail.pinnedWidth);
+ 
+     await _key(tester, LogicalKeyboardKey.arrowRight);
+ 
+-    expect(_railWidth(tester), NexoNavRail.collapsedWidth);
++    expect(_railWidth(tester), NexoNavRail.pinnedWidth);
+     expect(_focusInsideRail(tester), isFalse);
+     expect(_focusLabel(), 'home_first_content',
+         reason: 'o foco deve cair no botão principal do destaque');
+@@ -156,20 +159,20 @@ void main() {
+     await _dispose(tester);
+   });
+ 
+-  testWidgets('seta para a esquerda na borda do conteúdo abre a barra', (tester) async {
++  testWidgets('seta para a esquerda na borda do conteúdo foca a barra fixa', (tester) async {
+     await _pumpApp(tester);
+     await _key(tester, LogicalKeyboardKey.arrowRight);
+-    expect(_railWidth(tester), NexoNavRail.collapsedWidth);
++    expect(_railWidth(tester), NexoNavRail.pinnedWidth);
+ 
+     await _key(tester, LogicalKeyboardKey.arrowLeft);
+ 
+-    expect(_railWidth(tester), NexoNavRail.expandedWidth);
++    expect(_railWidth(tester), NexoNavRail.pinnedWidth);
+     expect(_focusLabel(), 'sidebar_0');
+ 
+     await _dispose(tester);
+   });
+ 
+-  testWidgets('escolher uma seção leva o foco ao conteúdo e a barra recolhe', (tester) async {
++  testWidgets('escolher uma seção leva o foco ao conteúdo e a barra permanece fixa', (tester) async {
+     await _pumpApp(tester);
+ 
+     // Início -> Favoritos, depois OK
+@@ -177,14 +180,14 @@ void main() {
+     expect(_focusLabel(), 'sidebar_9');
+     await _key(tester, LogicalKeyboardKey.enter);
+ 
+-    expect(_railWidth(tester), NexoNavRail.collapsedWidth,
+-        reason: 'ao escolher uma seção, o foco vai para o conteúdo e a barra recolhe');
++    expect(_railWidth(tester), NexoNavRail.pinnedWidth,
++        reason: 'ao escolher uma seção, o foco vai para o conteúdo sem recolher a barra');
+     expect(_focusInsideRail(tester), isFalse);
+ 
+     await _dispose(tester);
+   });
+ 
+-  testWidgets('a barra continua presente na seção Filmes e a borda esquerda a reopen', (tester) async {
++  testWidgets('a barra continua presente na seção Filmes e a borda esquerda retorna o foco', (tester) async {
+     await _pumpApp(tester);
+ 
+     // Início -> Favoritos -> Guia -> TV ao vivo -> Reprises -> Séries -> Filmes
+@@ -197,11 +200,11 @@ void main() {
+     expect(find.byType(CategoryBrowserScreen), findsOneWidget);
+     expect(find.byType(NexoNavRail), findsOneWidget,
+         reason: 'a barra global não pode sumir nas seções de conteúdo');
+-    expect(_railWidth(tester), NexoNavRail.collapsedWidth);
++    expect(_railWidth(tester), NexoNavRail.pinnedWidth);
+ 
+     // Na coluna de grupos (borda esquerda), a seta ◀ abre a barra de novo.
+     await _key(tester, LogicalKeyboardKey.arrowLeft);
+-    expect(_railWidth(tester), NexoNavRail.expandedWidth);
++    expect(_railWidth(tester), NexoNavRail.pinnedWidth);
+     expect(_focusLabel(), 'sidebar_2');
+ 
+     await _dispose(tester);
+@@ -217,7 +220,7 @@ void main() {
+     await _key(tester, LogicalKeyboardKey.escape);
+     expect(_focusLabel(), 'sidebar_9',
+         reason: 'o primeiro Voltar, a partir do conteúdo, foca a seção atual na barra');
+-    expect(_railWidth(tester), NexoNavRail.expandedWidth);
++    expect(_railWidth(tester), NexoNavRail.pinnedWidth);
+ 
+     await _key(tester, LogicalKeyboardKey.escape);
+     expect(_focusLabel(), 'sidebar_0',
+@@ -260,7 +263,7 @@ void main() {
+   });
+ 
+   testWidgets('no celular o menu começa aberto e escolher uma seção fecha', (tester) async {
+-    await _pumpApp(tester, size: const Size(390, 844));
++    await _pumpApp(tester, size: const Size(390, 844), tv: false);
+ 
+     expect(find.byType(NexoNavRail), findsOneWidget,
+         reason: 'o menu lateral deve iniciar aberto também no celular');
+diff --git a/nexotv/test/core/tv_device_layout_test.dart b/nexotv/test/core/tv_device_layout_test.dart
+new file mode 100644
+index 0000000..574b5ee
+--- /dev/null
++++ b/nexotv/test/core/tv_device_layout_test.dart
+@@ -0,0 +1,54 @@
++import 'package:flutter/material.dart';
++import 'package:flutter/services.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:nexotv_player/core/input/spatial_focus_helper.dart';
++import 'package:nexotv_player/core/input/tv_device_layout.dart';
++
++void main() {
++  test('native TV detection wins over small logical display size', () {
++    expect(TvDeviceLayout.isPhoneLayout(360, androidTv: true), isFalse);
++    expect(TvDeviceLayout.isPhoneLayout(360, androidTv: false), isTrue);
++    expect(TvDeviceLayout.isPhoneLayout(720, androidTv: false), isFalse);
++  });
++
++  testWidgets('right reveals the focused item in a horizontal shelf', (tester) async {
++    TvDeviceLayout.isAndroidTv = true;
++    addTearDown(() => TvDeviceLayout.isAndroidTv = false);
++    final controller = ScrollController();
++    final nodes = List.generate(8, (i) => FocusNode(debugLabel: 'card$i'));
++    addTearDown(controller.dispose);
++    addTearDown(() {
++      for (final node in nodes) {
++        node.dispose();
++      }
++    });
++
++    await tester.pumpWidget(MaterialApp(
++      home: Scaffold(body: Align(
++        alignment: Alignment.topLeft,
++        child: SizedBox(width: 220, height: 100,
++          child: SingleChildScrollView(
++            controller: controller, scrollDirection: Axis.horizontal,
++            child: Row(children: [
++              for (final node in nodes)
++                Focus(focusNode: node, child: const SizedBox(width: 100, height: 90)),
++            ]),
++          ),
++        ),
++      )),
++    ));
++    nodes[0].requestFocus();
++    await tester.pump();
++    final context = tester.element(find.byType(Scaffold));
++    for (var i = 1; i < nodes.length; i++) {
++      expect(SpatialFocusHelper.moveFocusInDirection(LogicalKeyboardKey.arrowRight, context), isTrue);
++      await tester.pump();
++      await tester.pump();
++      expect(nodes[i].hasPrimaryFocus, isTrue);
++    }
++    expect(controller.offset, greaterThan(0));
++    expect(SpatialFocusHelper.moveFocusInDirection(LogicalKeyboardKey.arrowRight, context), isFalse);
++    expect(nodes.last.hasPrimaryFocus, isTrue);
++    await tester.pumpWidget(const SizedBox.shrink());
++  });
++}
+diff --git a/nexotv/test/core/xtream_vod_movies_test.dart b/nexotv/test/core/xtream_vod_movies_test.dart
+new file mode 100644
+index 0000000..05ac829
+--- /dev/null
++++ b/nexotv/test/core/xtream_vod_movies_test.dart
+@@ -0,0 +1,38 @@
++import 'dart:convert';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:nexotv_player/core/iptv/xtream_client.dart';
++import 'package:nexotv_player/core/models/iptv_models.dart';
++
++void main() {
++  test('VOD keeps movie type, provider path, profile and encoded credentials', () async {
++    final client = XtreamClient(
++      serverUrl: 'https://example.invalid/panel/player_api.php?foo=bar',
++      username: 'user+1',
++      password: 'x/y?#',
++      textFetcher: (url) async {
++        final action = Uri.parse(url).queryParameters['action'];
++        if (action == 'get_vod_categories') {
++          return jsonEncode([{'category_id': 7, 'category_name': 'Cinema'}]);
++        }
++        if (action == 'get_vod_streams') {
++          return jsonEncode([
++            {'stream_id': 101, 'name': 'Movie', 'category_id': 7, 'container_extension': '.MKV'},
++            {'vod_id': '102', 'title': 'Other movie'},
++            {'name': 'Invalid entry'},
++          ]);
++        }
++        throw StateError('Unexpected action: $action');
++      },
++    );
++    final movies = await client.fetchVodMovies(profileId: 'provider');
++    expect(movies, hasLength(2));
++    expect(movies.first.contentType, MediaContentType.movie);
++    expect(movies.first.sourceProfileId, 'provider');
++    expect(movies.first.groupTitle, 'Cinema');
++    expect(Uri.parse(movies.first.streamUrl).pathSegments,
++        ['panel', 'movie', 'user+1', 'x/y?#', '101.mkv']);
++    expect(Uri.parse(movies[1].streamUrl).pathSegments.last, '102.mp4');
++    expect(Uri.parse(movies.first.streamUrl).query, isEmpty);
++    expect(Uri.parse(movies.first.streamUrl).fragment, isEmpty);
++  });
++}

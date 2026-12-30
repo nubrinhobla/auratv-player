@@ -1,0 +1,65 @@
+NEXO TV — revisão experimental v4 (substitui v2 e v3)
+Base: GitHub nubrinhobla/auratv-player, main, commit 217991510c614d2c146858a626ee3b4af993aadd de 28/12/2026.
+
+NEXO TV MODERNO (Flutter)
+- Android TV: detecção nativa, foco e rolagem, menu compacto.
+- Windows e Android TV: menu aberto, fixo, espaço próprio.
+- Categorias, pesquisa, TV ao vivo: ajustes de largura e desempenho visual.
+- VOD Xtream: URL/ID/extensão, credenciais codificadas, perfil de origem,
+  proteção contra troca de variante, foco no botão Assistir e acionamento duplo.
+- Erros de inicialização do player tratados. Testes Dart incluídos, não executados.
+
+NEXO TV K I T K A T (Android 4.4 / API 19)
+- Layout, tamanhos, menus e navegação visual preservados; nenhum XML ou recurso
+  visual foi alterado.
+- A abertura de filmes deixa de enviar o catálogo completo pelo Binder.
+  A lista permanece disponível na memória do processo para navegar no player.
+  Se o processo for encerrado entre telas, o filme selecionado ainda é enviado
+  como alternativa, mas não a fila completa.
+- URLs VOD construídas com ID alternativo, extensão normalizada e credenciais
+  codificadas. Links M3U com parâmetros após a extensão são reconhecidos.
+- Abertura de filmes usa o hostname original, tenta User-Agent em firmware
+  compatível e faz uma reconexão para erros transitórios. Timeout de preparação/
+  buffering evita carregamento infinito; erro informa o código do player.
+- Mantém VideoView/MediaPlayer nativo e a API mínima 19. Não adiciona bibliotecas.
+  Isso não garante novos codecs: HEVC, áudio multicanal, certos MKV/AV1 ou TLS
+  podem não ser suportados pelo chipset/firmware de um receptor antigo.
+- Teste Java puro executado com sucesso: URLs, query M3U, fila simulada de
+  40.000 itens e consumo do token. Não é teste de reprodução Android.
+
+AURATV ORIGINAL: SEM ALTERAÇÕES.
+NENHUMA alteração foi publicada no GitHub.
+
+COMO APLICAR — escolha uma das opções, não ambas
+A) Git no computador:
+   git switch -c android-tv-layout-v4 217991510c614d2c146858a626ee3b4af993aadd
+   git apply --check /caminho/NexoTV-TV-v4.patch
+   git apply /caminho/NexoTV-TV-v4.patch
+   git add nexotv/
+   git commit -m "NexoTV v4: navegação e reprodução de filmes"
+   git push -u origin android-tv-layout-v4
+B) Site do GitHub:
+   Crie a branch android-tv-layout-v4 a partir da main no commit indicado.
+   Abra essa nova branch. Use Add file > Upload files e envie a pasta nexotv
+   de dentro da pasta arquivos/ para a raiz do repositório, preservando caminhos.
+   Não envie a pasta arquivos/ em si. Confirme a branch antes do commit.
+Este pacote é cumulativo desde a main original. Não aplique sobre v2/v3;
+crie v4 diretamente do commit base. Não faça merge antes de testar.
+
+VALIDAÇÃO
+- Execute Actions > Build Nexo TV na branch nova e baixe os artefatos
+  NexoTV-AndroidTV14-APKs, NexoTV-Windows-x64 e NexoTV-KitKat4.4.
+- KitKat: teste MP4 H.264/AAC, filmes de categoria grande, M3U com parâmetros,
+  retomada, reinício, falha de conexão e retorno ao catálogo. Confirme que o
+  visual e os canais/séries permanecem como na versão anterior.
+- Android TV e Windows: teste todas as seções, controles, pesquisa, EPG, DVR,
+  downloads, favoritos, listas e reprodução. Celular: teste regressão VOD.
+- Se um filme não tocar, registre o código exibido, o aparelho e o formato.
+  Não compartilhe URLs de lista contendo usuário/senha.
+- A causa específica do problema de reprodução não está confirmada sem teste
+  no aparelho usando a lista do usuário. O SDK Android e Flutter não estavam
+  disponíveis neste ambiente. Os APKs e os testes Dart ainda precisam ser
+  construídos/executados pelo workflow.
+- Validação local: git diff --check, patch aplicado sobre snapshot original,
+  22 arquivos revisados, teste Java puro aprovado. Nenhum arquivo AuraTV ou
+  recurso visual KitKat alterado.
